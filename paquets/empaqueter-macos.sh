@@ -12,7 +12,7 @@
 # 3. the .dmg and its .sha256 come back into .cache/paquets/.
 #
 # Variables (passed on to the Mac):
-#   CALEPIN_MAC        the ssh host (an ssh alias from ~/.ssh/config; default: mac)
+#   CALEPIN_MAC        the ssh host (default: macminitc)
 #   CALEPIN_IDENTITE   « Developer ID Application: Name (TEAM) »: real signature
 #                      (otherwise ad hoc, for testing only)
 #   CALEPIN_NOTARY     notarytool profile in the Mac's keychain: notarization and
@@ -25,7 +25,7 @@ umask 022
 ICI="$(cd "$(dirname "$0")" && pwd)"
 PROJET="$(dirname "$ICI")"
 SORTIE="${CALEPIN_PAQUETS:-$PROJET/.cache/paquets}"
-MAC="${CALEPIN_MAC:-mac}"
+MAC="${CALEPIN_MAC:-macminitc}"
 DISTANT="Developer/calepin-macos"
 mkdir -p "$SORTIE"
 cd "$PROJET"
