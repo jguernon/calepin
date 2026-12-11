@@ -1,0 +1,584 @@
+package ca.calepin.ui
+
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ca.calepin.Analyse
+import ca.calepin.Depot
+import ca.calepin.Langue
+import ca.calepin.Note
+import ca.calepin.Secrets
+import ca.calepin.t
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** The open note's text being edited (saved 500 ms after the last keystroke, as the desktop). */
+class Edition(n: Note) {
+    val id = n.id
+    var titre by mutableStateOf(n.title)
+    var corps by mutableStateOf(TextFieldValue(n.body))
+    var sale by mutableStateOf(false)
+    /** Phone layout: the note's tasks instead of its text. */
+    var vueTaches by mutableStateOf(false)
+    /** A new note: the text takes the keyboard. */
+    val nouvelle = n.title.isEmpty() && Depot.m.note(n.id) == null
+
+    fun enregistrer() {
+        if (!sale) return
+        sale = false
+        Depot.enregistrer(id, titre, corps.text)
+    }
+
+    /** Replaces the whole text (task toggles, conversions) and saves right away. */
+    fun remplacer(texte: String) {
+        corps = TextFieldValue(texte, TextRange(corps.selection.start.coerceAtMost(texte.length)))
+        sale = true
+        enregistrer()
+    }
+}
+
+// ------------------------------------------------------------ the note's bar
+
+@Composable
+fun BarreNote(note: Note, edition: Edition) {
+    val ctx = LocalContext.current
+    var confirmer by remember { mutableStateOf(false) }
+    var dossier by remember { mutableStateOf(false) }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val octets = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return@rememberLauncherForActivityResult
+        edition.enregistrer()
+        val nouveau = Depot.ajouterImage(edition.id, octets, edition.titre, edition.corps.text)
+        if (nouveau != null) {
+            edition.corps = TextFieldValue(nouveau, TextRange(nouveau.length))
+            edition.sale = false
+        }
+    }
+    BarreHaut(
+        navigationIcon = {
+            IconeBouton(Icones.retour, t("Retour"), P.iconeBarre, taille = 26.dp) {
+                edition.enregistrer()
+                Depot.ouverte = null
+            }
+        },
+        title = {
+            Column(Modifier.clip(forme(8.dp)).clickable { dossier = true }.padding(vertical = 2.dp, horizontal = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icones.dossier, null, tint = P.textePale, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        note.folder.ifEmpty { t("Aucun dossier") }, color = P.texte, fontSize = 14.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    (if (Langue.anglais) "edited " else "modifiée ") + dateLongue(note.modified),
+                    color = P.textePale, fontSize = 12.sp, maxLines = 1,
+                )
+            }
+        },
+        actions = {
+            IconeBouton(Icones.ajouterImage, t("Ajouter une photo"), P.iconeBarre, taille = 20.dp) {
+                photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+            IconeBouton(
+                if (note.pinned) Icones.desepingler else Icones.epingle, t("Épingler"),
+                if (note.pinned) P.averti else P.iconeBarre, taille = 20.dp,
+            ) {
+                edition.enregistrer()
+                if (Depot.m.note(note.id) != null) Depot.epingler(note.id)
+            }
+            IconeBouton(Icones.corbeille, t("Mettre à la corbeille"), P.iconeBarre, taille = 20.dp) { confirmer = true }
+        },
+    )
+    if (confirmer) {
+        Confirmation(
+            titre = t("Mettre à la corbeille ?"),
+            texte = t("La note va dans la corbeille : on peut la restaurer de là."),
+            action = t("Corbeille"),
+            fermer = { confirmer = false },
+        ) {
+            edition.enregistrer()
+            Depot.mettreALaCorbeille(note.id)
+        }
+    }
+    if (dossier) DialogueDossier(note) { dossier = false }
+}
+
+/** Files the note in a folder ("Travail/Clients"): typed, or picked among the existing ones. */
+@Composable
+private fun DialogueDossier(note: Note, fermer: () -> Unit) {
+    var texte by remember { mutableStateOf(note.folder) }
+    AlertDialog(
+        onDismissRequest = fermer,
+        containerColor = P.menu,
+        title = { Text(t("Dossier"), color = P.texteFort) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ChampTexte(texte, t("Aucun dossier (ex. : Travail/Clients)")) { texte = it }
+                Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
+                    for ((f, _) in Depot.dossiers) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(forme(8.dp)).clickable { texte = f }.padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icones.dossier, null, tint = P.icone, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text(f, color = if (f == texte) P.texteFort else P.texte, fontSize = 15.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                fermer()
+                Depot.changerDossier(note.id, texte)
+            }) { Text(t("Classer"), color = P.accent) }
+        },
+        dismissButton = { TextButton(onClick = fermer) { Text(t("Annuler")) } },
+    )
+}
+
+// ------------------------------------------------------------ the note's page
+
+/** Editor line height (the desktop's `inline::LINE`). */
+private val LIGNE = 25.sp
+
+@Composable
+fun EcranNote(note: Note, edition: Edition) {
+    // Autosave, 500 ms after the last change.
+    LaunchedEffect(edition, edition.titre, edition.corps.text) {
+        if (edition.sale) {
+            delay(500)
+            edition.enregistrer()
+        }
+    }
+    DisposableEffect(edition) { onDispose { edition.enregistrer() } }
+    // An outside change (sync) follows, unless the note is being edited.
+    LaunchedEffect(note.body, note.title) {
+        if (!edition.sale) {
+            if (note.body != edition.corps.text) {
+                edition.corps = TextFieldValue(note.body, TextRange(edition.corps.selection.start.coerceAtMost(note.body.length)))
+            }
+            if (note.title != edition.titre) edition.titre = note.title
+        }
+    }
+    val texte = edition.corps.text
+    val taches = remember(texte) { Analyse.taches(texte) }
+    val enTaches = edition.vueTaches && taches.isNotEmpty()
+    val defile = rememberScrollState()
+    Column(
+        Modifier.fillMaxSize().background(P.fil).ombreHaut(defile).verticalScroll(defile)
+            .padding(start = 18.dp, end = 18.dp, top = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // The big title.
+        Box {
+            if (edition.titre.isEmpty()) {
+                Text(
+                    note.titreAffiche.ifEmpty { t("Titre") }, color = P.textePale.copy(alpha = 0.6f), fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold, lineHeight = 34.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                edition.titre,
+                {
+                    edition.titre = it.replace("\n", " ")
+                    edition.sale = true
+                },
+                textStyle = TextStyle(color = P.texteFort, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp),
+                cursorBrush = SolidColor(P.accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Bannieres(note, edition)
+        if (taches.isNotEmpty()) {
+            val faites = taches.count { it.faite }
+            Segments {
+                Segment(Icones.carnet, t("Note"), !enTaches) { edition.vueTaches = false }
+                Segment(Icones.taches, (if (Langue.anglais) "Tasks " else "Tâches ") + "$faites/${taches.size}", enTaches) {
+                    edition.enregistrer()
+                    edition.vueTaches = true
+                }
+            }
+        }
+        if (enTaches) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (tache in taches) {
+                    RangeeTache(tache) { edition.remplacer(Analyse.basculer(edition.corps.text, tache.ligne)) }
+                }
+            }
+        } else {
+            Editeur(note, edition)
+            val images = Depot.images[note.id].orEmpty()
+            if (images.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (i in images) Vignette(i, Modifier.fillMaxWidth().heightIn(max = 420.dp).clip(forme(10.dp)), ajuster = true)
+                }
+            }
+        }
+        Spacer(Modifier.height(160.dp))
+    }
+}
+
+/** A task row (the desktop's `task_row`): checkbox, text that wraps under its first line, due chip. */
+@Composable
+fun RangeeTache(tache: Analyse.Tache, onClick: () -> Unit) {
+    val due = remember(tache.texte) { if (tache.faite) null else ca.calepin.Echeances.dansTexte(tache.texte, java.time.LocalDate.now()) }
+    Row(
+        Modifier.fillMaxWidth().clip(forme(8.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(
+            if (tache.faite) Icones.caseCochee else Icones.caseVide, null,
+            tint = if (tache.faite) P.succes else P.icone, modifier = Modifier.padding(top = 1.dp).size(19.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                tache.texte, color = if (tache.faite) P.textePale else P.texteFort, fontSize = 15.sp, lineHeight = 21.sp,
+                textDecoration = if (tache.faite) TextDecoration.LineThrough else null,
+            )
+            if (due != null) PuceEcheance(due)
+        }
+    }
+}
+
+/** The smart banners (the desktop's `render_banners`): password question, bullets → tasks. */
+@Composable
+private fun Bannieres(note: Note, edition: Edition) {
+    val texte = edition.corps.text
+    val idents = remember(texte) { Secrets.detecter(texte) }
+    val question = idents.firstOrNull {
+        val e = Secrets.empreinte(it.valeur)
+        it.genre == Secrets.Genre.MOT_DE_PASSE && e !in note.secretsYes && e !in note.secretsNo
+    }
+    if (question != null) {
+        val montre = question.valeur.take(3) + "•••"
+        Bandeau(P.averti) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (Langue.anglais) "“$montre” looks like a password. Is it one?"
+                    else "« $montre » ressemble à un mot de passe. Est-ce un mot de passe?",
+                    color = P.texte, fontSize = 14.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Bouton(t("Oui, le cacher"), primaire = true) {
+                        edition.sale = true
+                        edition.enregistrer()
+                        Depot.repondreSecret(note.id, question.valeur, true)
+                    }
+                    Bouton(t("Non")) {
+                        edition.sale = true
+                        edition.enregistrer()
+                        Depot.repondreSecret(note.id, question.valeur, false)
+                    }
+                }
+            }
+        }
+    }
+    var ecartees by remember(note.id) { mutableStateOf(setOf<Int>()) }
+    val suites = remember(texte) { Analyse.suitesDePuces(texte) }
+    val suite = suites.firstOrNull { it.first !in ecartees }
+    if (suite != null) {
+        val n = suite.last - suite.first + 1
+        Bandeau(P.succes) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (Langue.anglais) "$n bullet points found. Make them tasks?" else "$n points détectés. En faire des tâches?",
+                    color = P.texte, fontSize = 14.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Bouton(t("Transformer"), primaire = true) {
+                        edition.remplacer(Analyse.pucesEnTaches(edition.corps.text, suite))
+                        Depot.annoncer(t("Transformé en tâches"))
+                    }
+                    Bouton(t("Non merci")) { ecartees = ecartees + suite.first }
+                }
+            }
+        }
+    }
+}
+
+/** Hashtags in the tag color, picture lines pale (the desktop's text decorations). */
+private object TransfoNote : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val b = AnnotatedString.Builder(text)
+        for (tg in Analyse.tags(text.text)) b.addStyle(SpanStyle(color = P.tag, fontWeight = FontWeight.Medium), tg.debut, tg.fin)
+        var debut = 0
+        for (l in Analyse.decoupeInclusive(text.text)) {
+            if (Analyse.idImage(l) != null) b.addStyle(SpanStyle(color = P.textePale.copy(alpha = 0.6f), fontSize = 12.sp), debut, debut + l.trimEnd('\n').length)
+            debut += l.length
+        }
+        return TransformedText(b.toAnnotatedString(), OffsetMapping.Identity)
+    }
+}
+
+/**
+ * The note's text: hashtags colored, confirmed passwords covered by a frosted
+ * pill (touch and hold shows it, a tap copies it), and a « Copier » pill of the
+ * same height at the end of every credential line.
+ */
+@Composable
+private fun Editeur(note: Note, edition: Edition) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(edition.id) { if (edition.nouvelle) runCatching { focus.requestFocus() } }
+    var mise by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val texte = edition.corps.text
+    Box(Modifier.fillMaxWidth()) {
+        if (texte.isEmpty()) {
+            Text(t("Écris… #hashtag pour classer, - pour une liste"), color = P.textePale, fontSize = 16.sp, lineHeight = LIGNE)
+        }
+        BasicTextField(
+            edition.corps,
+            {
+                if (it.text != edition.corps.text) edition.sale = true
+                edition.corps = it
+            },
+            textStyle = TextStyle(color = P.texte, fontSize = 16.sp, lineHeight = LIGNE),
+            cursorBrush = SolidColor(P.accent),
+            visualTransformation = TransfoNote,
+            onTextLayout = { mise = it },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp).focusRequester(focus),
+        )
+        val m = mise
+        if (m != null && m.layoutInput.text.text == texte) Superpositions(note, texte, m)
+    }
+}
+
+private fun copier(ctx: Context, valeur: String, quoi: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val clip = ClipData.newPlainText(quoi, valeur)
+    // Android 13+: a password stays out of the clipboard preview.
+    if (Build.VERSION.SDK_INT >= 24) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE", true)
+        }
+    }
+    cm.setPrimaryClip(clip)
+    Depot.annoncer(if (Langue.anglais) "$quoi copied" else "$quoi copié")
+}
+
+/** What is drawn over the text (the desktop's `render_inline`): password pills and copy pills. */
+@Composable
+private fun Superpositions(note: Note, texte: String, m: TextLayoutResult) {
+    val ctx = LocalContext.current
+    val densite = LocalDensity.current
+    val idents = remember(texte) { Secrets.detecter(texte) }
+    val un = with(densite) { 1.dp.toPx() }
+    val lignesCopie = HashSet<Int>()
+    val debuts = remember(texte) {
+        buildList {
+            add(0)
+            texte.forEachIndexed { i, c -> if (c == '\n') add(i + 1) }
+        }
+    }
+    for ((k, c) in idents.withIndex()) {
+        val e = Secrets.empreinte(c.valeur)
+        val confirme = e in note.secretsYes
+        if (c.genre == Secrets.Genre.MOT_DE_PASSE && !confirme) continue
+        if (c.genre != Secrets.Genre.MOT_DE_PASSE && e in note.secretsNo) continue
+        if (c.fin > texte.length) continue
+        if (c.genre == Secrets.Genre.MOT_DE_PASSE) {
+            // One pill per visual line the password spans.
+            val l0 = m.getLineForOffset(c.debut)
+            val l1 = m.getLineForOffset((c.fin - 1).coerceAtLeast(c.debut))
+            for (l in l0..l1) {
+                val x0 = if (l == l0) m.getHorizontalPosition(c.debut, true) else m.getLineLeft(l)
+                val x1 = if (l == l1) m.getHorizontalPosition(c.fin, true).let { if (it <= x0) m.getLineRight(l) else it } else m.getLineRight(l)
+                val haut = m.getLineTop(l) + un
+                val h = m.getLineBottom(l) - m.getLineTop(l) - 2 * un
+                key(k, l) {
+                    PiluleSecrete(
+                        x = x0 - 2 * un, y = haut, largeur = (x1 - x0) + 6 * un, hauteur = h,
+                        graine = k * 7 + l,
+                    ) { copier(ctx, c.valeur, t("Mot de passe")) }
+                }
+            }
+        }
+        // One copy pill per line, after its text.
+        val li = debuts.indexOfLast { it <= c.debut }
+        if (!lignesCopie.add(li)) continue
+        val finLigne = debuts.getOrNull(li + 1)?.minus(1) ?: texte.length
+        val lv = m.getLineForOffset(if (finLigne > debuts[li]) finLigne - 1 else finLigne)
+        val quoi = when (c.genre) {
+            Secrets.Genre.MOT_DE_PASSE -> t("Mot de passe")
+            Secrets.Genre.COURRIEL -> t("Courriel")
+            Secrets.Genre.UTILISATEUR -> t("Utilisateur")
+        }
+        key("c", k) {
+            PiluleCopier(
+                x = m.getLineRight(lv) + 12 * un, y = m.getLineTop(lv) + un,
+                hauteur = m.getLineBottom(lv) - m.getLineTop(lv) - 2 * un, largeurMax = m.size.width.toFloat(),
+            ) { copier(ctx, c.valeur, quoi) }
+        }
+    }
+}
+
+/**
+ * A hidden password: soft blurred smears drifting slowly *under* a frosted
+ * pill, so they only show softened through the frost (the desktop's `blur()`,
+ * with a real blur here: Modifier.blur, API 31+; radial gradients keep them soft below).
+ * Touch and hold shows the password; a tap copies it.
+ */
+@Composable
+private fun PiluleSecrete(x: Float, y: Float, largeur: Float, hauteur: Float, graine: Int, copier: () -> Unit) {
+    val densite = LocalDensity.current
+    var revele by remember { mutableStateOf(false) }
+    val transition = rememberInfiniteTransition(label = "secret")
+    val temps by transition.animateFloat(
+        0f, 1f, infiniteRepeatable(tween(4000, easing = LinearEasing), RepeatMode.Restart), label = "flou",
+    )
+    Box(
+        Modifier
+            .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+            .size(with(densite) { largeur.toDp() }, with(densite) { hauteur.toDp() })
+            .clip(formePilule)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        tryAwaitRelease()
+                        revele = false
+                    },
+                    onLongPress = { revele = true },
+                    onTap = { copier() },
+                )
+            },
+    ) {
+        if (!revele) {
+            Box(Modifier.fillMaxSize().background(P.champ))
+            Canvas(Modifier.fillMaxSize().blur(3.dp, BlurredEdgeTreatment.Rectangle)) {
+                val w = size.width
+                val h = size.height
+                val marge = 8.dp.toPx()
+                val n = ceil((w - 2 * marge) / 20.dp.toPx()).toInt().coerceAtLeast(2)
+                val pas = (w - 2 * marge) / n
+                val tau = (2 * PI).toFloat()
+                for (i in 0 until n) {
+                    val phase = i * 2.1f + graine
+                    val cx = marge + i * pas + pas / 2 + sin(temps * tau + phase) * 2.5.dp.toPx()
+                    val a = 0.75f + cos(temps * tau + phase) * 0.15f
+                    val lw = (pas * 0.9f).coerceAtLeast(10.dp.toPx())
+                    val lh = 10.dp.toPx()
+                    val gris = Color(0.85f, 0.85f, 0.85f)
+                    drawOval(
+                        Brush.radialGradient(
+                            0f to gris.copy(alpha = a), 0.55f to gris.copy(alpha = a * 0.45f), 1f to gris.copy(alpha = 0f),
+                            center = Offset(cx, h / 2), radius = lw / 2,
+                        ),
+                        topLeft = Offset(cx - lw / 2, h / 2 - lh / 2), size = Size(lw, lh),
+                    )
+                }
+            }
+            // The frost on top: the pill itself, see-through, softening what moves under it.
+            Box(
+                Modifier.fillMaxSize().background(P.champ.copy(alpha = 0.35f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), formePilule),
+            )
+        }
+    }
+}
+
+/** The « Copier » pill at the end of a credential line, the hidden password's height. */
+@Composable
+private fun PiluleCopier(x: Float, y: Float, hauteur: Float, largeurMax: Float, copier: () -> Unit) {
+    val densite = LocalDensity.current
+    var largeur by remember { mutableIntStateOf(0) }
+    Row(
+        Modifier
+            .offset { IntOffset(x.roundToInt().coerceAtMost((largeurMax - largeur).roundToInt()).coerceAtLeast(0), y.roundToInt()) }
+            .onSizeChanged { largeur = it.width }
+            .height(with(densite) { hauteur.toDp() })
+            .clip(formePilule)
+            .background(P.surface)
+            .clickable(onClick = copier)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icones.copier, null, tint = P.icone, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(t("Copier"), color = P.texte, fontSize = 12.sp, maxLines = 1)
+    }
+}

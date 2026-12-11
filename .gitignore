@@ -1,0 +1,11 @@
+.cache/
+# Android (android/): build outputs (normally in .cache/, kept out anyway)
+android/**/build/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+
+# Release signing keys (never published)
+signing/
+*.jks
+*.keystore

@@ -1,0 +1,64 @@
+# Calepin
+
+Notes and tasks, for Linux, Android, Windows, macOS and iPhone — with the dark
+look of [Jasette](https://jasette.net/).
+
+A free, open-source (AGPL-3.0) notebook with no account and no ads: your notes
+live on your own devices, and sync between them through your own always-on
+computer.
+
+Overview page and downloads: https://jonathanguernon.net/calepin/
+
+## What it does on its own
+
+- **Hashtags**: type `#` and your tags complete; the rail lists them.
+- **Tasks**: write a list any way you like and it offers to turn it into
+  checkboxes; every task of every note in one view, with a score bar.
+- **Due dates**: « demain 17h », « vendredi », « le 3 décembre » in a task go
+  to the Due tab.
+- **Passwords**: a password in a note? It asks, then hides it behind a
+  blurred pill (Copy keeps working).
+- **Pictures**: paste a screenshot and scribble on it; all pictures in Photos.
+- **Timeline**: every note by month and day.
+- **✨ (optional)**: with your own Claude API key, Claude reads the open note and
+  lights up when there are appointments or promises to remember.
+- **MCP connector**: `calepin mcp` lets Claude (Desktop or Code) search, read,
+  write and tick your notes and tasks.
+- **Import**: Standard Notes, Google Keep, Evernote, Simplenote, Obsidian,
+  Joplin, Bear, Notion, Notesnook, Markdown folders. Re-importing never
+  duplicates.
+
+## Sync, as in Jasette
+
+One computer that stays on (Linux) is the **Calepin server**: in Settings →
+Sync, pick « Calepin server », then « Pair a device ». It shows a 6-digit code
+valid for 10 minutes. On the phone or another computer, type the server's
+address (its Tailscale name) and that code. Done: every device syncs through
+the server, from anywhere.
+
+- Notes are sealed end to end with AES-256-GCM; the vault key never leaves your
+  devices (pairing hands it over Tailscale only, never in the clear on a LAN).
+- The server is `calepin-serveur`, a small headless program run by systemd
+  (`calepin mode serveur` does the same from a terminal).
+- On the same Wi-Fi, devices also find each other without a server.
+
+## Build
+
+Desktop (Rust + GPUI):
+
+```bash
+cargo build --release          # calepin, calepin-serveur
+./installer-linux.sh           # into ~/.local (menu entry, icon)
+```
+
+Android (Kotlin + Compose):
+
+```bash
+android/compiler.sh            # debug APK into .cache/
+```
+
+Everything generated stays in `.cache/` (see `.cargo/config.toml`).
+
+## License
+
+AGPL-3.0-or-later. © Jonathan Guernon.

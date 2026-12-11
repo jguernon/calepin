@@ -1,0 +1,3082 @@
+//! The main window: rail (navigation, folders, hashtags), note list,
+//! editor with its smart banners, timeline, tasks, settings, and the score
+//! bar at the bottom.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, AppContext, ClipboardItem, Context, Entity, FontWeight, HighlightStyle, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, PathPromptOptions, Render, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px,
+};
+use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, TextDecoration, TextDecorationCollection};
+
+use calepin::analysis;
+use calepin::i18n::{is_english, tr, trs};
+use calepin::secrets::{self, Kind};
+use calepin::store::{ImageInfo, Note, Store};
+
+#[path = "ai.rs"]
+mod ai;
+#[path = "inline.rs"]
+mod inline;
+#[path = "photos.rs"]
+mod photos;
+#[path = "trash.rs"]
+mod trash;
+
+use super::scribble::{Scribble, ScribbleEvent};
+use super::tags::{TagCompletion, TagList};
+use super::theme::{alpha, icon, th};
+
+/// After this long with a note open, a multi-topic note gets the "split"
+/// suggestion.
+const SPLIT_AFTER: Duration = Duration::from_secs(180);
+const SAVE_DELAY: Duration = Duration::from_millis(500);
+/// How long a clicked password stays visible.
+const REVEAL_FOR: Duration = Duration::from_secs(8);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum View {
+    Timeline,
+    Notes,
+    Tasks,
+    Photos,
+    Trash,
+    Settings,
+}
+
+/// The two tabs at the top of the list column.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ListTab {
+    Notes,
+    /// Everything due across all notes.
+    Due,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Tag(String),
+    Folder(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TaskFilter {
+    Todo,
+    Done,
+    All,
+}
+
+/// The animated counters of the bottom bar.
+struct Score {
+    words: usize,
+    shown: f64,
+    done: usize,
+    total: usize,
+    /// The last word gain, shown as "+N" for a moment.
+    gain: Option<(i64, Instant)>,
+    animating: bool,
+}
+
+/// What the analysis found in the open note (recomputed on each change).
+#[derive(Default)]
+struct Insights {
+    bullets: Vec<std::ops::Range<usize>>,
+    split: Option<Vec<analysis::Section>>,
+    creds: Vec<secrets::Credential>,
+}
+
+pub struct Calepin {
+    store: Store,
+    data_version: i64,
+    notes: Vec<Note>,
+    images: HashMap<String, Vec<ImageInfo>>,
+    tags: TagList,
+    folders: Vec<(String, usize)>,
+
+    view: View,
+    filter: Filter,
+    task_filter: TaskFilter,
+    selected: Option<String>,
+    opened_at: Instant,
+
+    title: Entity<InputState>,
+    editor: Entity<EditorState>,
+    search: Entity<InputState>,
+    new_task: Entity<InputState>,
+    relay_input: Entity<InputState>,
+    join_input: Entity<InputState>,
+    decorations: Option<TextDecorationCollection>,
+    /// True while the app itself sets the editor's text (no autosave).
+    loading: bool,
+    dirty: bool,
+    save_seq: u64,
+
+    insights: Insights,
+    dismissed_bullets: HashSet<(String, usize)>,
+    dismissed_split: HashSet<String>,
+    revealed: HashMap<String, Instant>,
+    pasted_image: Option<String>,
+
+    score: Score,
+    scribble: Option<Entity<Scribble>>,
+    image_cache: HashMap<(String, i64), Arc<gpui::Image>>,
+    toast: Option<(String, Instant)>,
+    /// The timeline, drawn as a virtual list (only what's on screen):
+    /// its rows (month headers and cards), and a key to know when to rebuild.
+    timeline_list: gpui::ListState,
+    /// The notes list, drawn as a virtual list: its ids and a key to rebuild.
+    list_state: gpui::ListState,
+    list_ids: std::rc::Rc<Vec<String>>,
+    list_key: u64,
+    timeline_rows: std::rc::Rc<Vec<TimelineRow>>,
+    timeline_key: u64,
+    /// Serving, announcing and pulling (src/sync.rs); started once.
+    sync: Option<calepin::sync::Node>,
+    sync_applied: usize,
+    claude: calepin::claude_link::Status,
+    lang: String,
+
+    // Claude (src/ui/ai.rs)
+    api_key_input: Entity<InputState>,
+    points: HashMap<String, Vec<calepin::remember::Point>>,
+    /// Point lists already looked at: the ✨ stops shining.
+    seen_points: HashSet<String>,
+    ai_open: bool,
+    /// Phone layout (narrow window): one column, the rail in a drawer.
+    compact: bool,
+    drawer: bool,
+    /// Phone layout: the open note is shown instead of the list.
+    phone_note: bool,
+    /// Phone layout, in a note: its tasks instead of its text.
+    phone_tasks: bool,
+    /// The note's width changed: re-measure the room under its pictures.
+    refit_pending: bool,
+    ai_busy: HashSet<String>,
+    ai_error: Option<String>,
+    ai_seq: u64,
+    list_tab: ListTab,
+
+    // Inline pictures and credentials (src/ui/inline.rs)
+    img_dims: HashMap<String, (u32, u32)>,
+    hover_secret: Option<String>,
+    // Photos (src/ui/photos.rs)
+    photo_open: Option<String>,
+    photo_search: Entity<InputState>,
+    photo_word_input: Entity<InputState>,
+    // Confirmations
+    confirm_delete: bool,
+    confirm_empty: bool,
+    confirm_purge: Option<String>,
+    editor_scroll: gpui::Pixels,
+    /// Window bounds of the editor's wrapper (for the inline overlay).
+    editor_frame: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Where the list's notes were drawn last frame (window coords, active?),
+    /// for the frosted copy under the phone drawer.
+    row_rects: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, bool)>>>,
+    drawer_frame: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+}
+
+fn fmt_int(n: usize) -> String {
+    let s = n.to_string();
+    let sep = if is_english() { ',' } else { '\u{202f}' };
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(sep);
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn local(ms: i64) -> chrono::DateTime<chrono::Local> {
+    chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default().with_timezone(&chrono::Local)
+}
+
+const MOIS: [&str; 12] =
+    ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+const MONTHS: [&str; 12] =
+    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const JOURS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+fn month_label(y: i32, m: u32) -> String {
+    if is_english() { format!("{} {y}", MONTHS[m as usize - 1]) } else { format!("{} {y}", MOIS[m as usize - 1]) }
+}
+
+fn day_label(d: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    let today = chrono::Local::now().date_naive();
+    if d == today {
+        return tr("Aujourd'hui", "Today").into();
+    }
+    if Some(d) == today.pred_opt() {
+        return tr("Hier", "Yesterday").into();
+    }
+    let wd = d.weekday().num_days_from_monday() as usize;
+    if is_english() {
+        format!("{}, {} {}", DAYS[wd], MONTHS[d.month0() as usize], d.day())
+    } else {
+        format!("{} {} {}", JOURS[wd], d.day(), MOIS[d.month0() as usize])
+    }
+}
+
+fn short_date(ms: i64) -> String {
+    let d = local(ms);
+    let today = chrono::Local::now().date_naive();
+    if d.date_naive() == today {
+        d.format("%H:%M").to_string()
+    } else {
+        use chrono::Datelike;
+        if is_english() {
+            format!("{} {}", &MONTHS[d.month0() as usize][..3], d.day())
+        } else {
+            format!("{} {}", d.day(), &MOIS[d.month0() as usize].chars().take(4).collect::<String>())
+        }
+    }
+}
+
+/// A small text button.
+fn button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, primary: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(12.))
+        .py(px(5.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .text_size(px(13.))
+        .bg(if primary { th().accent } else { th().selected })
+        .text_color(th().text_strong)
+        .hover(|s| s.opacity(0.85))
+        .child(label.into())
+}
+
+fn field() -> gpui::Div {
+    div().bg(th().field).rounded(px(8.)).px(px(10.)).py(px(2.))
+}
+
+impl Calepin {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let store = Store::open_default().expect("database");
+        let lang = store.meta("lang").unwrap_or_else(|| "auto".into());
+        calepin::i18n::set_language(&lang);
+
+        let tags: TagList = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Titre", "Title")));
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .line_number(false)
+                .soft_wrap(true)
+                .placeholder(tr("Écris… #hashtag pour classer, - pour une liste", "Write… #hashtag to file, - for a list"))
+        });
+        let provider = Rc::new(TagCompletion { tags: tags.clone() });
+        editor.update(cx, |e, cx| {
+            e.lsp_mut().completion_provider = Some(provider);
+            cx.notify();
+        });
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Rechercher", "Search")));
+        let new_task = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Nouvelle tâche…", "New task…")));
+        let peers = calepin::sync::manual_peers(&store).join(", ");
+        let relay_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(tr("ex. : mon-serveur.tail1234.ts.net", "e.g. mon-serveur.tail1234.ts.net"))
+        });
+        relay_input.update(cx, |s, cx| s.set_value(peers, window, cx));
+        let join_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Code à 6 chiffres", "6-digit code")));
+        let api_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("sk-ant-…").masked(true));
+        let photo_search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Chercher (mots, note…)", "Search (words, note…)")));
+        let photo_word_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Ajouter un mot…", "Add a word…")));
+        cx.subscribe_in(&photo_search, window, |_: &mut Self, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe_in(&photo_word_input, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                this.add_photo_word(window, cx);
+            }
+        })
+        .detach();
+
+        cx.subscribe_in(&editor, window, |this: &mut Self, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) && !this.loading {
+                this.edited(cx);
+            }
+        })
+        .detach();
+        // The cut lines are drawn over the editor: follow its scrolling.
+        // Only on a real scroll: the editor notifies on every frame it paints.
+        cx.observe(&editor, |this: &mut Self, editor, cx| {
+            let y = editor.read(cx).scroll_offset().y;
+            if this.editor_scroll != y {
+                if std::env::var_os("CALEPIN_DEBUG_RENDERS").is_some() {
+                    eprintln!("scroll {:?} -> {:?}", this.editor_scroll, y);
+                }
+                this.editor_scroll = y;
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe_in(&title, window, |this: &mut Self, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) && !this.loading {
+                this.edited(cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&search, window, |this: &mut Self, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) {
+                if this.view != View::Notes {
+                    this.view = View::Notes;
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe_in(&new_task, window, |this: &mut Self, state, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                let text = state.read(cx).value().trim().to_string();
+                if !text.is_empty() {
+                    this.add_task(&text, window, cx);
+                    state.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+            }
+        })
+        .detach();
+
+        let mut this = Calepin {
+            data_version: store.data_version(),
+            store,
+            notes: vec![],
+            images: HashMap::new(),
+            tags,
+            folders: vec![],
+            view: View::Timeline,
+            filter: Filter::All,
+            task_filter: TaskFilter::Todo,
+            selected: None,
+            opened_at: Instant::now(),
+            title,
+            editor,
+            search,
+            new_task,
+            relay_input,
+            join_input,
+            decorations: None,
+            loading: false,
+            dirty: false,
+            save_seq: 0,
+            insights: Insights::default(),
+            dismissed_bullets: HashSet::new(),
+            dismissed_split: HashSet::new(),
+            revealed: HashMap::new(),
+            pasted_image: None,
+            score: Score { words: 0, shown: 0., done: 0, total: 0, gain: None, animating: false },
+            scribble: None,
+            image_cache: HashMap::new(),
+            toast: None,
+            timeline_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(600.)),
+            list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(600.)),
+            list_ids: Default::default(),
+            list_key: 0,
+            timeline_rows: Default::default(),
+            timeline_key: 0,
+            sync: None,
+            sync_applied: 0,
+            claude: calepin::claude_link::status(),
+            lang,
+            api_key_input,
+            points: HashMap::new(),
+            seen_points: HashSet::new(),
+            ai_open: false,
+            compact: false,
+            drawer: false,
+            phone_note: false,
+            phone_tasks: false,
+            refit_pending: false,
+            ai_busy: HashSet::new(),
+            ai_error: None,
+            ai_seq: 0,
+            list_tab: ListTab::Notes,
+            img_dims: HashMap::new(),
+            hover_secret: None,
+            photo_open: None,
+            photo_search,
+            photo_word_input,
+            confirm_delete: false,
+            confirm_empty: false,
+            confirm_purge: None,
+            editor_scroll: px(0.),
+            editor_frame: Default::default(),
+            row_rects: Default::default(),
+            drawer_frame: Default::default(),
+        };
+        this.reload(cx);
+        this.score.shown = this.score.words as f64;
+        if this.notes.is_empty() {
+            this.welcome(window, cx);
+        }
+        // On a phone, start on the list (not on the note selected for the desktop).
+        this.phone_note = false;
+        ICON_IS_WHITE.store(this.store.meta("icone").as_deref() == Some("blanche"), std::sync::atomic::Ordering::Relaxed);
+        this.test_state(window, cx);
+        this.first_run_link();
+        this.start_watch(cx);
+        this.start_sync();
+        this
+    }
+
+    // ------------------------------------------------------------ data
+
+    /// Reloads everything from the database (after an import, a sync or an
+    /// edit made through MCP).
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let reload_started = std::time::Instant::now();
+        self.notes = self.store.notes().unwrap_or_default();
+        self.notes.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.modified.cmp(&a.modified)));
+        self.images.clear();
+        for i in self.store.all_images().unwrap_or_default() {
+            self.images.entry(i.note_id.clone()).or_default().push(i);
+        }
+        *self.tags.borrow_mut() = self.store.hashtag_counts().unwrap_or_default();
+        // Every folder with its notes (subfolders included), and the parent
+        // folders that only hold subfolders, so the tree shows whole.
+        let mut f: BTreeMap<String, usize> = BTreeMap::new();
+        for n in &self.notes {
+            let parts: Vec<&str> = n.folder.split('/').filter(|p| !p.is_empty()).collect();
+            for k in 1..=parts.len() {
+                *f.entry(parts[..k].join("/")).or_default() += 1;
+            }
+        }
+        self.folders = f.into_iter().collect();
+        self.points = self.notes.iter().map(|n| (n.id.clone(), self.store.points_of(&n.id).unwrap_or_default())).collect();
+        self.data_version = self.store.data_version();
+        if std::env::var_os("CALEPIN_DEBUG_RENDERS").is_some() {
+            eprintln!("reload in {:?}", reload_started.elapsed());
+        }
+        self.update_score(cx);
+    }
+
+    fn update_score(&mut self, cx: &mut Context<Self>) {
+        let words: usize = self.notes.iter().map(|n| analysis::word_count(&n.title) + analysis::word_count(&n.body)).sum();
+        let tasks: Vec<analysis::Task> = self.notes.iter().flat_map(|n| analysis::tasks(&n.body)).collect();
+        self.score.done = tasks.iter().filter(|t| t.done).count();
+        self.score.total = tasks.len();
+        if words != self.score.words {
+            let delta = words as i64 - self.score.words as i64;
+            if self.score.words > 0 && delta > 0 {
+                self.score.gain = Some((delta, Instant::now()));
+            }
+            self.score.words = words;
+            self.animate_score(cx);
+        }
+    }
+
+    /// Rolls the displayed word count toward the real one, like an odometer.
+    fn animate_score(&mut self, cx: &mut Context<Self>) {
+        if self.score.animating {
+            return;
+        }
+        self.score.animating = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                let done = this
+                    .update(cx, |this, cx| {
+                        let target = this.score.words as f64;
+                        let diff = target - this.score.shown;
+                        if diff.abs() < 0.5 {
+                            this.score.shown = target;
+                            this.score.animating = false;
+                        } else {
+                            this.score.shown += diff * 0.12 + diff.signum() * 0.4;
+                            if (target - this.score.shown).signum() != diff.signum() {
+                                this.score.shown = target;
+                            }
+                        }
+                        cx.notify();
+                        !this.score.animating
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Polls for outside changes (MCP server, sync thread), expires toasts
+    /// and revealed passwords, and wakes the split suggestion.
+    fn start_watch(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(1000)).await;
+                let alive = this
+                    .update_in(cx, |this, window, cx| {
+                        let applied = this.sync.as_ref().map_or(0, |n| n.applied_total());
+                        if this.store.data_version() != this.data_version || applied != this.sync_applied {
+                            this.sync_applied = applied;
+                            this.reload(cx);
+                            this.refresh_open_note(window, cx);
+                        }
+                        this.revealed.retain(|_, t| t.elapsed() < REVEAL_FOR);
+                        if this.toast.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(4)) {
+                            this.toast = None;
+                        }
+                        cx.notify();
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn start_sync(&mut self) {
+        // Server mode: the always-on service syncs; the window just shows the notes.
+        if calepin::server_mode::is_server(&self.store) {
+            return;
+        }
+        if self.sync.is_none() {
+            self.sync = Some(calepin::sync::Node::start(self.store.dir().to_path_buf()));
+        }
+    }
+
+    /// A local change: peers on the network pull it right away.
+    fn kick_sync(&self) {
+        if let Some(n) = &self.sync {
+            n.changed(&self.store);
+        }
+    }
+
+    /// The sync line of the bottom bar.
+    fn sync_status(&self) -> String {
+        let Some(n) = &self.sync else { return String::new() };
+        if calepin::sync::current(&self.store).is_none() {
+            return String::new();
+        }
+        let st = n.status();
+        let mut parts = st.splitn(4, ' ');
+        match parts.next() {
+            Some("ok") => {
+                let (reached, peers, at) = (parts.next().unwrap_or("0"), parts.next().unwrap_or("0"), parts.next().unwrap_or(""));
+                trs(format!("Synchro {at} · {reached}/{peers} appareil(s)"), format!("Synced {at} · {reached}/{peers} device(s)"))
+            }
+            Some("err") => trs(format!("Synchro : {}", &st[4..]), format!("Sync: {}", &st[4..])),
+            _ => tr("Synchro : cherche tes appareils…", "Sync: looking for your devices…").into(),
+        }
+    }
+
+    /// The very first launch: connect the MCP server to Claude.
+    fn first_run_link(&mut self) {
+        // CALEPIN_NO_LINK: test runs must not register a build-folder path.
+        if self.store.meta("claude_linked").is_none() && std::env::var_os("CALEPIN_NO_LINK").is_none() {
+            let msgs = calepin::claude_link::link_all();
+            eprintln!("calepin : {}", msgs.join(" ; "));
+            let _ = self.store.set_meta("claude_linked", "1");
+            self.claude = calepin::claude_link::status();
+        }
+    }
+
+    fn welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let body = if is_english() {
+            "Welcome to Calepin! #welcome\n\nWhat it does on its own:\n- type # and your hashtags autocomplete\n- write a list any way you like and it offers to turn it into tasks\n- paste a screenshot and scribble on it\n- a password in a note? It asks, then hides it\n\n- [ ] Import my Standard Notes (Settings)\n- [ ] Connect another device with a code\n"
+        } else {
+            "Bienvenue dans Calepin! #bienvenue\n\nCe qu'il fait tout seul :\n- tape # et tes hashtags se complètent\n- écris une liste n'importe comment et il propose d'en faire des tâches\n- colle une capture d'écran et gribouille dessus\n- un mot de passe dans une note? Il te demande, puis le cache\n\n- [ ] Importer mes notes Standard Notes (Réglages)\n- [ ] Brancher un autre appareil avec un code\n"
+        };
+        let mut n = Note::new("Calepin", body, "");
+        let _ = self.store.save_note(&mut n);
+        self.reload(cx);
+        self.open(&n.id, window, cx);
+        self.view = View::Notes;
+    }
+
+    /// Development screenshots: CALEPIN_OPEN=<title>, CALEPIN_VIEW=tasks|settings,
+    /// CALEPIN_TAB=due, CALEPIN_AI_OPEN=1, CALEPIN_SPLIT_NOW=1.
+    fn test_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(t) = std::env::var("CALEPIN_OPEN")
+            && let Some(id) = self.notes.iter().find(|n| n.title.starts_with(&t)).map(|n| n.id.clone())
+        {
+            self.open(&id, window, cx);
+        }
+        match std::env::var("CALEPIN_VIEW").as_deref() {
+            Ok("tasks") => self.view = View::Tasks,
+            Ok("settings") => self.view = View::Settings,
+            Ok("notes") => self.view = View::Notes,
+            Ok("photos") => self.view = View::Photos,
+            Ok("trash") => self.view = View::Trash,
+            _ => {}
+        }
+        if std::env::var("CALEPIN_TAB").as_deref() == Ok("due") {
+            self.list_tab = ListTab::Due;
+            self.view = View::Notes;
+        }
+        if std::env::var_os("CALEPIN_PHONE_TASKS").is_some() {
+            self.phone_tasks = true;
+        }
+        if std::env::var_os("CALEPIN_AI_OPEN").is_some() {
+            self.ai_open = true;
+        }
+        if std::env::var_os("CALEPIN_SPLIT_NOW").is_some() {
+            self.opened_at = Instant::now() - SPLIT_AFTER;
+        }
+    }
+
+    fn toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    // ---------------------------------------------------------- notes
+
+    fn current(&self) -> Option<&Note> {
+        self.selected.as_ref().and_then(|id| self.notes.iter().find(|n| &n.id == id))
+    }
+
+    fn open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_now(cx);
+        let Some(n) = self.notes.iter().find(|n| n.id == id).cloned() else { return };
+        self.selected = Some(n.id.clone());
+        self.opened_at = Instant::now();
+        self.pasted_image = None;
+        self.ai_open = false;
+        self.phone_note = true;
+        self.phone_tasks = false;
+        self.set_editor(&n.title, &n.body, window, cx);
+        self.schedule_ai(cx);
+        if self.view != View::Notes {
+            self.view = View::Notes;
+        }
+        cx.notify();
+    }
+
+    fn set_editor(&mut self, title: &str, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.loading = true;
+        self.title.update(cx, |s, cx| s.set_value(title.to_string(), window, cx));
+        let text = self.to_editor(body);
+        self.editor.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.loading = false;
+        self.analyze(cx);
+    }
+
+    /// After an outside change: the open note follows, unless it is being edited.
+    fn refresh_open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dirty {
+            return;
+        }
+        let Some(n) = self.current().cloned() else {
+            self.selected = None;
+            return;
+        };
+        let body = self.editor_body(cx);
+        let title = self.title.read(cx).value().to_string();
+        if body != n.body || title != n.title {
+            self.set_editor(&n.title, &n.body, window, cx);
+        }
+    }
+
+    fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_now(cx);
+        let folder = match &self.filter {
+            Filter::Folder(f) => f.clone(),
+            _ => String::new(),
+        };
+        let body = match &self.filter {
+            Filter::Tag(t) => format!("\n\n#{t}"),
+            _ => String::new(),
+        };
+        let mut n = Note::new("", &body, &folder);
+        let _ = self.store.save_note(&mut n);
+        self.reload(cx);
+        self.open(&n.id, window, cx);
+        self.editor.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    fn delete_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected.take() {
+            let _ = self.store.delete_note(&id);
+            self.reload(cx);
+            self.set_editor("", "", window, cx);
+            self.toast(tr("Note mise à la corbeille", "Note moved to trash"));
+            self.kick_sync();
+        }
+    }
+
+    /// Called on every keystroke: schedule a save, re-run the analysis.
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        self.dirty = true;
+        self.analyze(cx);
+        self.save_seq += 1;
+        let seq = self.save_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.save_seq == seq {
+                    this.save_now(cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn save_now(&mut self, cx: &mut Context<Self>) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        let Some(id) = self.selected.clone() else { return };
+        let Some(mut n) = self.store.note(&id).ok().flatten() else { return };
+        n.body = self.editor_body(cx);
+        n.title = self.title.read(cx).value().to_string();
+        let _ = self.store.save_note(&mut n);
+        if let Some(slot) = self.notes.iter_mut().find(|x| x.id == id) {
+            *slot = n;
+        }
+        *self.tags.borrow_mut() = self.store.hashtag_counts().unwrap_or_default();
+        self.data_version = self.store.data_version();
+        self.update_score(cx);
+        self.kick_sync();
+        self.schedule_ai(cx);
+    }
+
+    /// Hashtag colors, hidden passwords, and the suggestions.
+    fn analyze(&mut self, cx: &mut Context<Self>) {
+        let text = self.editor.read(cx).value().to_string();
+        let body = inline::to_body(&text);
+        let marks = self.current().map(|n| n.secrets.clone()).unwrap_or_default();
+        self.insights = Insights {
+            bullets: analysis::bullet_runs(&body),
+            split: analysis::split_suggestion(&body),
+            creds: secrets::detect(&body),
+        };
+        let mut decos: Vec<TextDecoration> = analysis::tag_matches(&text)
+            .into_iter()
+            .map(|m| {
+                TextDecoration::new(m.range, HighlightStyle { color: Some(th().tag), font_weight: Some(FontWeight::MEDIUM), ..Default::default() })
+            })
+            .collect();
+        // A picture's own line is covered by the picture: hide its text.
+        let mut off = 0;
+        for line in text.split_inclusive('\n') {
+            if inline::picture_id(line).is_some() {
+                let r = off..off + line.trim_end_matches('\n').len();
+                decos.push(TextDecoration::new(r, HighlightStyle { color: Some(th().main), ..Default::default() }));
+            }
+            off += line.len();
+        }
+        let _ = &marks;
+        match &self.decorations {
+            Some(coll) => coll.set(decos, cx),
+            None => {
+                let coll = self.editor.update(cx, |e, cx| e.create_decorations_collection(decos, cx));
+                self.decorations = Some(coll);
+            }
+        }
+    }
+
+    /// Replaces the open note's body (task toggles, conversions, splits).
+    fn replace_body(&mut self, body: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.loading = true;
+        let text = self.to_editor(&body);
+        self.editor.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.loading = false;
+        self.edited(cx);
+        self.save_now(cx);
+    }
+
+    fn set_secret_answer(&mut self, value: &str, is_password: bool, cx: &mut Context<Self>) {
+        self.save_now(cx);
+        let Some(id) = self.selected.clone() else { return };
+        let Some(mut n) = self.store.note(&id).ok().flatten() else { return };
+        let fp = secrets::fingerprint(value);
+        n.secrets.yes.retain(|f| f != &fp);
+        n.secrets.no.retain(|f| f != &fp);
+        if is_password { n.secrets.yes.push(fp) } else { n.secrets.no.push(fp) }
+        let _ = self.store.save_note(&mut n);
+        if let Some(slot) = self.notes.iter_mut().find(|x| x.id == id) {
+            *slot = n;
+        }
+        self.data_version = self.store.data_version();
+        self.analyze(cx);
+        self.kick_sync();
+        cx.notify();
+    }
+
+    fn copy(&mut self, value: &str, what: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));
+        self.toast(trs(format!("{what} copié"), format!("{what} copied")));
+        cx.notify();
+    }
+
+    /// Splits the open note by topic: the first section stays, the others
+    /// become new notes filed where notes with the same hashtags live.
+    fn split_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sections) = self.insights.split.clone() else { return };
+        self.save_now(cx);
+        let Some(cur) = self.current().cloned() else { return };
+        let body = cur.body.clone();
+        let index: Vec<(String, Vec<String>)> =
+            self.notes.iter().filter(|n| n.id != cur.id).map(|n| (n.folder.clone(), analysis::hashtags(&n.body))).collect();
+        let mut created = 0;
+        for s in sections.iter().skip(1) {
+            let text = analysis::section_text(&body, &s.lines);
+            let folder = analysis::folder_for_tags(&index, &s.tags).unwrap_or_else(|| cur.folder.clone());
+            let mut n = Note::new(&s.title, &text, &folder);
+            n.secrets = cur.secrets.clone();
+            let _ = self.store.save_note(&mut n);
+            created += 1;
+        }
+        let first = analysis::section_text(&body, &sections[0].lines);
+        self.dismissed_split.insert(cur.id.clone());
+        self.replace_body(first, window, cx);
+        self.reload(cx);
+        self.toast(trs(format!("{created} nouvelle(s) note(s) créée(s) et classée(s)"), format!("{created} new note(s) created and filed")));
+        cx.notify();
+    }
+
+    fn convert_bullets(&mut self, run: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let body = self.editor_body(cx);
+        self.replace_body(analysis::bullets_to_tasks(&body, run), window, cx);
+        self.toast(tr("Transformé en tâches", "Turned into tasks"));
+    }
+
+    fn toggle_task(&mut self, note_id: &str, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.as_deref() == Some(note_id) {
+            let body = self.editor_body(cx);
+            self.replace_body(analysis::toggle_task(&body, line), window, cx);
+        } else if let Some(mut n) = self.store.note(note_id).ok().flatten() {
+            n.body = analysis::toggle_task(&n.body, line);
+            let _ = self.store.save_note(&mut n);
+            self.kick_sync();
+        }
+        self.reload(cx);
+        cx.notify();
+    }
+
+    /// Marks every task of a note as done.
+    fn check_all_tasks(&mut self, note_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let all_done = |body: &str| {
+            analysis::tasks(body).iter().filter(|t| !t.done).fold(body.to_string(), |b, t| analysis::set_task(&b, t.line, Some(true)))
+        };
+        if self.selected.as_deref() == Some(note_id) {
+            let body = self.editor_body(cx);
+            self.replace_body(all_done(&body), window, cx);
+        } else if let Some(mut n) = self.store.note(note_id).ok().flatten() {
+            n.body = all_done(&n.body);
+            let _ = self.store.save_note(&mut n);
+            self.kick_sync();
+        }
+        self.toast(tr("Toutes les tâches sont faites", "All tasks done"));
+        self.reload(cx);
+        cx.notify();
+    }
+
+    fn add_task(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_now(cx);
+        let Ok(mut n) = calepin::mcp::tasks_note(&self.store) else { return };
+        if !n.body.is_empty() && !n.body.ends_with('\n') {
+            n.body.push('\n');
+        }
+        n.body.push_str(&format!("- [ ] {text}"));
+        let _ = self.store.save_note(&mut n);
+        self.reload(cx);
+        if self.selected.as_deref() == Some(n.id.as_str()) {
+            self.set_editor(&n.title, &n.body, window, cx);
+        }
+        self.kick_sync();
+    }
+
+    // ---------------------------------------------------------- images
+
+    /// Ctrl+V with an image: store it, reference it in the note, and offer
+    /// to scribble on it. Returns false when there is no image (text paste).
+    fn paste_image(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(bytes) = super::clipboard::image(cx) else { return false };
+        if self.selected.is_none() {
+            self.new_note(window, cx);
+        }
+        let Some(id) = self.selected.clone() else { return false };
+        match self.store.add_image(&id, &bytes) {
+            Ok(info) => {
+                // Room for the picture under its line (see inline.rs).
+                let room = format!("{}\n", inline::SPACER).repeat(self.spacers_for(&info.id));
+                self.editor.update(cx, |s, cx| s.insert(format!("\n![capture](calepin:{})\n{room}", info.id), window, cx));
+                self.pasted_image = Some(info.id.clone());
+                self.reload(cx);
+                self.kick_sync();
+                cx.notify();
+                true
+            }
+            Err(e) => {
+                self.toast(trs(format!("Image illisible : {e}"), format!("Unreadable image: {e}")));
+                false
+            }
+        }
+    }
+
+    fn image_handle(&mut self, info: &ImageInfo) -> Option<Arc<gpui::Image>> {
+        let key = (info.id.clone(), info.modified);
+        if let Some(h) = self.image_cache.get(&key) {
+            return Some(h.clone());
+        }
+        let bytes = std::fs::read(self.store.image_path(&info.id)).ok()?;
+        let h = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
+        self.image_cache.retain(|(id, _), _| id != &info.id);
+        self.image_cache.insert(key, h.clone());
+        Some(h)
+    }
+
+    fn open_scribble(&mut self, image_id: &str, cx: &mut Context<Self>) {
+        let Ok(Some(info)) = self.store.image(image_id) else { return };
+        let Ok(orig) = std::fs::read(self.store.image_original_path(image_id)) else { return };
+        let view = cx.new(|_| Scribble::new(image_id.to_string(), orig, info.strokes));
+        cx.subscribe(&view, |this, view, ev: &ScribbleEvent, cx| {
+            if let ScribbleEvent::Done(strokes) = ev {
+                let id = view.read(cx).image_id.clone();
+                if let Err(e) = this.store.save_strokes(&id, strokes.clone()) {
+                    this.toast(e.to_string());
+                }
+                this.reload(cx);
+                this.kick_sync();
+            }
+            this.scribble = None;
+            this.pasted_image = None;
+            cx.notify();
+        })
+        .detach();
+        self.scribble = Some(view);
+        cx.notify();
+    }
+
+    // ---------------------------------------------------------- settings actions
+
+    fn import(&mut self, cx: &mut Context<Self>) {
+        let choice = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: true,
+            prompt: Some(tr("Importer", "Import").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = choice.await {
+                let _ = this.update(cx, |this, cx| {
+                    let mut msgs = Vec::new();
+                    for p in paths {
+                        match calepin::import::import_path(&this.store, &p) {
+                            Ok(r) => {
+                                msgs.push(trs(
+                                    format!("{} : {} créées, {} mises à jour", r.formats.join(", "), r.created, r.updated),
+                                    format!("{}: {} created, {} updated", r.formats.join(", "), r.created, r.updated),
+                                ));
+                                msgs.extend(r.errors.into_iter().take(3));
+                            }
+                            Err(e) => msgs.push(e.to_string()),
+                        }
+                    }
+                    this.reload(cx);
+                    this.kick_sync();
+                    this.toast(msgs.join(" · "));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn set_lang(&mut self, lang: &str, cx: &mut Context<Self>) {
+        self.lang = lang.into();
+        let _ = self.store.set_meta("lang", lang);
+        calepin::i18n::set_language(lang);
+        cx.notify();
+    }
+
+    /// « Client » or « Serveur » (computers only).
+    fn set_server_mode(&mut self, server: bool, cx: &mut Context<Self>) {
+        let r = if server {
+            // The window's own sync steps aside for the service.
+            self.sync = None;
+            if calepin::sync::current(&self.store).is_none() {
+                let _ = calepin::sync::join(&self.store, &calepin::sync::Vault::generate());
+            }
+            calepin::server_mode::become_server(&self.store)
+        } else {
+            calepin::server_mode::become_client(&self.store)
+        };
+        match r {
+            Ok(()) => self.toast(if server { tr("Cet ordinateur est le serveur Calepin", "This computer is the Calepin server") } else { tr("Cet ordinateur est un client", "This computer is a client") }),
+            Err(e) => self.toast(e.to_string()),
+        }
+        if !server {
+            self.start_sync();
+        }
+        cx.notify();
+    }
+
+
+
+    /// Client: pairs with the server (its address and 6-digit code), as in Jasette.
+    fn join_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let addr = self.relay_input.read(cx).value().trim().to_string();
+        let code = self.join_input.read(cx).value().to_string();
+        if addr.is_empty() {
+            self.toast(tr("Écris d'abord l'adresse du serveur", "Type the server's address first"));
+            return;
+        }
+        self.join_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.toast(tr("Jumelage…", "Pairing…"));
+        let dir = self.store.dir().to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move { calepin::store::Store::open(&dir).and_then(|s| calepin::sync::pair_with(&s, &addr, &code)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match r {
+                    Ok(()) => {
+                        this.start_sync();
+                        if let Some(n) = &this.sync {
+                            n.sync_now();
+                        }
+                        this.toast(tr("Jumelé : synchro en cours", "Paired: syncing"));
+                    }
+                    Err(e) => this.toast(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Client: leaves the server (the notes stay here).
+    fn unpair(&mut self, cx: &mut Context<Self>) {
+        let _ = calepin::sync::leave(&self.store);
+        let _ = calepin::sync::set_manual_peers(&self.store, &[]);
+        cx.notify();
+    }
+
+    fn export(&mut self, cx: &mut Context<Self>) {
+        let dir = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
+        let name = format!("calepin-{}.zip", chrono::Local::now().format("%Y-%m-%d"));
+        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = rx.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                match calepin::sync::export(&this.store, &path) {
+                    Ok(n) => this.toast(trs(format!("{n} note(s) exportée(s) : {}", path.display()), format!("{n} note(s) exported: {}", path.display()))),
+                    Err(e) => this.toast(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---------------------------------------------------------- render: rail
+
+    fn nav_item(
+        &self,
+        id: &'static str,
+        icon_name: &str,
+        label: String,
+        count: Option<usize>,
+        active: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .when(active, |d| d.bg(th().selected))
+            .when(!active, |d| d.hover(|s| s.bg(th().hover)))
+            .child(icon(icon_name, 16., if active { th().text_strong } else { th().icon }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_size(px(14.))
+                    .text_color(if active { th().text_strong } else { th().text })
+                    .child(label),
+            )
+            .when_some(count, |d, n| d.child(div().text_size(px(12.)).text_color(th().text_pale).child(n.to_string())))
+    }
+
+    /// Frosted glass under the phone drawer, as in Jasette's header and
+    /// footer: GPUI has no backdrop blur, so the notes under the drawer are
+    /// redrawn as soft color blobs at their exact places, under a frost.
+    fn frosted_copy(&self) -> AnyElement {
+        let origin = self.drawer_frame.get().map(|b| b.origin).unwrap_or_default();
+        let blob = |x: gpui::Pixels, y: gpui::Pixels, w: gpui::Pixels, h: gpui::Pixels, color: gpui::Hsla, r: f32| {
+            div().absolute().left(x).top(y).w(w).h(h).shadow(vec![gpui::BoxShadow {
+                color,
+                offset: gpui::point(px(0.), px(0.)),
+                blur_radius: px(r),
+                spread_radius: px(-2.),
+                inset: false,
+            }])
+        };
+        let mut layer = div().absolute().inset_0().bg(th().list);
+        if self.view == View::Notes && !self.phone_note {
+            for (b, active) in self.row_rects.borrow().iter() {
+                let (x, y) = (b.origin.x - origin.x, b.origin.y - origin.y);
+                if *active {
+                    layer = layer.child(blob(x, y, b.size.width, b.size.height, super::theme::alpha(th().selected, 0.9), 16.));
+                }
+                layer = layer
+                    .child(blob(x + px(12.), y + px(10.), (b.size.width - px(24.)).min(px(150.)), px(14.), super::theme::alpha(th().text_strong, 0.45), 14.))
+                    .child(blob(x + px(12.), y + px(34.), b.size.width - px(24.), px(12.), super::theme::alpha(th().text, 0.25), 14.));
+            }
+        }
+        div()
+            .absolute()
+            .inset_0()
+            .child(layer)
+            // The frost over the blobs.
+            .child(div().absolute().inset_0().bg(super::theme::alpha(th().rail, 0.78)))
+            .into_any_element()
+    }
+
+    /// Phone layout: ☰ (or ‹ back from a note), where you are, and +.
+    fn render_phone_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let in_note = self.view == View::Notes && self.phone_note && self.selected.is_some();
+        let title: SharedString = match self.view {
+            View::Timeline => tr("Ligne du temps", "Timeline").into(),
+            View::Tasks => tr("Tâches", "Tasks").into(),
+            View::Photos => tr("Photos", "Photos").into(),
+            View::Trash => tr("Corbeille", "Trash").into(),
+            View::Settings => tr("Réglages", "Settings").into(),
+            View::Notes => match &self.filter {
+                Filter::All => "Calepin".into(),
+                Filter::Tag(t) => format!("#{t}").into(),
+                Filter::Folder(f) => f.clone().into(),
+            },
+        };
+        let square = |id: &'static str, name: &'static str| {
+            div()
+                .id(id)
+                .size(px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(10.))
+                .cursor_pointer()
+                .hover(|s| s.bg(th().hover))
+                .child(icon(name, 20., th().icon))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .h(px(52.))
+            .px(px(8.))
+            .bg(th().rail)
+            .border_b_1()
+            .border_color(th().rule)
+            .child(if in_note {
+                square("retour", "chevron-left")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_now(cx);
+                        this.phone_note = false;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            } else {
+                square("menu", "menu")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.drawer = !this.drawer;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(th().text_strong)
+                    .child(if in_note { tr("Notes", "Notes").into() } else { title }),
+            )
+            .into_any_element()
+    }
+
+    /// Phone layout: Jasette's « new » button, floating at the bottom right
+    /// (Android's BoutonNouveau): clear liquid glass tinted with the accent,
+    /// a highlight on the top half, a light rim, a soft shadow, a white +.
+    fn render_glass_plus(&self, cx: &mut Context<Self>) -> AnyElement {
+        let r = px(16.);
+        let white = |a: f32| gpui::hsla(0., 0., 1., a);
+        div()
+            .id("nouvelle-verre")
+            .absolute()
+            .right(px(16.))
+            .bottom(px(16.))
+            .size(px(56.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(r)
+            .cursor_pointer()
+            .occlude()
+            .bg(white(0.16))
+            .shadow(vec![
+                gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.4), offset: gpui::point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false },
+                gpui::BoxShadow { color: white(0.2), offset: gpui::point(px(0.), px(0.)), blur_radius: px(4.), spread_radius: px(0.), inset: false },
+            ])
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(r)
+                    .bg(super::theme::alpha(th().accent, 0.55))
+                    .border_1()
+                    .border_color(white(0.3)),
+            )
+            // The highlight: the top 45 %, fading out.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(25.))
+                    .rounded_t(r)
+                    .bg(gpui::linear_gradient(180., gpui::linear_color_stop(white(0.25), 0.), gpui::linear_color_stop(white(0.), 1.))),
+            )
+            .child(icon("plus", 28., white(1.)))
+            .hover(|s| s.opacity(0.92))
+            .active(|s| s.opacity(0.8))
+            .on_click(cx.listener(|this, _, window, cx| this.new_note(window, cx)))
+            .into_any_element()
+    }
+
+    fn render_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let v = self.view;
+        let all_active = v == View::Notes && self.filter == Filter::All;
+        let open_tasks = self.score.total - self.score.done;
+        let photo_count = self.images.values().flatten().filter(|i| self.notes.iter().any(|n| n.id == i.note_id)).count();
+        let trash_count = self.store.trash().map(|t| t.len()).unwrap_or(0);
+        let mut rail = div()
+            .flex()
+            .flex_col()
+            .w(px(230.))
+            .flex_none()
+            .h_full()
+            .when(!self.compact, |d| d.bg(th().rail))
+            .px(px(10.))
+            .pt(px(14.))
+            .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    // Lined up with the menu items below (no icon).
+                    .px(px(10.))
+                    .pb(px(12.))
+                    .child(div().text_size(px(19.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child("Calepin"))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("nouvelle")
+                            .p(px(6.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .bg(th().accent)
+                            .child(icon("plus", 16., th().text_strong))
+                            .on_click(cx.listener(|this, _, window, cx| this.new_note(window, cx))),
+                    ),
+            )
+            .child(self.nav_item("nav-temps", "gallery-vertical-end", tr("Ligne du temps", "Timeline").into(), None, v == View::Timeline).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.save_now(cx);
+                    this.view = View::Timeline;
+                    cx.notify();
+                }),
+            ))
+            .child(
+                self.nav_item("nav-notes", "notebook", tr("Toutes les notes", "All notes").into(), Some(self.notes.len()), all_active)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.view = View::Notes;
+                        this.filter = Filter::All;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                self.nav_item("nav-taches", "list-checks", tr("Tâches", "Tasks").into(), Some(open_tasks), v == View::Tasks)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_now(cx);
+                        this.view = View::Tasks;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                self.nav_item("nav-photos", "images", tr("Photos", "Photos").into(), Some(photo_count), v == View::Photos)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_now(cx);
+                        this.view = View::Photos;
+                        cx.notify();
+                    })),
+            );
+
+        let mut lists = div().id("rail-listes").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().gap(px(2.)).pt(px(14.));
+        if !self.folders.is_empty() {
+            lists = lists.child(section_title(tr("Dossiers", "Folders")));
+            for (i, (f, n)) in self.folders.iter().enumerate() {
+                let active = v == View::Notes && self.filter == Filter::Folder(f.clone());
+                let f2 = f.clone();
+                let depth = f.matches('/').count();
+                let name = f.rsplit('/').next().unwrap_or(f).to_string();
+                lists = lists.child(
+                    self.nav_item("dossier", "folder", name, Some(*n), active)
+                        .id(("dossier", i))
+                        .pl(px(10. + depth as f32 * 14.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.view = View::Notes;
+                            this.filter = Filter::Folder(f2.clone());
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        let tags = self.tags.borrow().clone();
+        if !tags.is_empty() {
+            lists = lists.child(section_title("Hashtags"));
+            for (i, (t, n)) in tags.iter().take(60).enumerate() {
+                let active = v == View::Notes && self.filter == Filter::Tag(t.clone());
+                let t2 = t.clone();
+                lists = lists.child(
+                    self.nav_item("tag", "hash", t.clone(), Some(*n), active).id(("tag", i)).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.view = View::Notes;
+                            this.filter = Filter::Tag(t2.clone());
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+        }
+        rail = rail.child(lists).child(
+            div().pb(px(8.)).child(
+                self.nav_item("nav-corbeille", "trash", tr("Corbeille", "Trash").into(), (trash_count > 0).then_some(trash_count), v == View::Trash)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_now(cx);
+                        this.confirm_empty = false;
+                        this.confirm_purge = None;
+                        this.view = View::Trash;
+                        cx.notify();
+                    })),
+            ).child(
+                self.nav_item("nav-reglages", "settings", tr("Réglages", "Settings").into(), None, v == View::Settings)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_now(cx);
+                        this.claude = calepin::claude_link::status();
+                        this.view = View::Settings;
+                        cx.notify();
+                    })),
+            ),
+        );
+        rail
+    }
+
+    // ---------------------------------------------------------- render: list
+
+    fn filtered(&self, cx: &App) -> Vec<&Note> {
+        let q = self.search.read(cx).value().trim().to_lowercase();
+        self.notes
+            .iter()
+            .filter(|n| match &self.filter {
+                Filter::All => true,
+                Filter::Tag(t) => analysis::hashtags(&format!("{}\n{}", n.title, n.body)).contains(t),
+                Filter::Folder(f) => &n.folder == f || n.folder.starts_with(&format!("{f}/")),
+            })
+            .filter(|n| q.is_empty() || n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q))
+            .collect()
+    }
+
+    /// One note of the list.
+    fn note_row(&self, i: usize, n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
+            let active = self.selected.as_deref() == Some(n.id.as_str());
+            let id = n.id.clone();
+            let preview: String = n.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect();
+            let preview = calepin::mcp::redact(&Note { body: preview, ..n.clone() });
+            let tasks = analysis::tasks(&n.body);
+        let n = n;
+        div().pb(px(if i + 1 == self.list_ids.len() { 12. } else { 0. })).child(
+                div()
+                    .id(("note", i))
+                    .relative()
+                    .child({
+                        let rects = self.row_rects.clone();
+                        gpui::canvas(move |b, _, _| rects.borrow_mut().push((b, active)), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+                    })
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .px(px(12.))
+                    .py(px(9.))
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .when(active, |d| d.bg(th().selected))
+                    .when(!active, |d| d.hover(|s| s.bg(th().hover)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .when(n.pinned, |d| d.child(icon("pin", 12., th().warn)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(th().text_strong)
+                                    .child({
+                                        let t = n.display_title();
+                                        if t.is_empty() { tr("Nouvelle note", "New note").to_string() } else { t }
+                                    }),
+                            )
+                            .child(div().text_size(px(12.)).text_color(th().text_pale).child(short_date(n.modified))),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(th().preview)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(preview),
+                    )
+                    .when(!tasks.is_empty() || !n.folder.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .gap(px(10.))
+                                .text_size(px(11.))
+                                .text_color(th().text_pale)
+                                .when(!n.folder.is_empty(), |d| {
+                                    d.child(div().flex().items_center().gap(px(4.)).child(icon("folder", 11., th().text_pale)).child(n.folder.clone()))
+                                })
+                                .when(!tasks.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .child(icon("square-check", 11., th().text_pale))
+                                            .child(format!("{}/{}", tasks.iter().filter(|t| t.done).count(), tasks.len())),
+                                    )
+                                })
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| this.open(&id, window, cx))),
+        )
+    }
+
+    fn render_list(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let header = match &self.filter {
+            Filter::All => tr("Toutes les notes", "All notes").to_string(),
+            Filter::Tag(t) => format!("#{t}"),
+            Filter::Folder(f) => f.clone(),
+        };
+        let tab = self.list_tab;
+        // Only the rows on screen are drawn (a virtual list): thousands of
+        // notes stay smooth.
+        use std::hash::{Hash, Hasher};
+        let ids: Vec<String> = self.filtered(cx).into_iter().map(|n| n.id.clone()).collect();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        ids.hash(&mut h);
+        let key = h.finish();
+        if key != self.list_key {
+            self.list_key = key;
+            self.list_state.reset(ids.len());
+            self.list_ids = std::rc::Rc::new(ids);
+        }
+        let ids = self.list_ids.clone();
+        let item = cx.processor(move |this: &mut Self, i: usize, _window, cx| -> AnyElement {
+            let Some(n) = ids.get(i).and_then(|id| this.notes.iter().find(|n| &n.id == id)).cloned() else {
+                return div().into_any_element();
+            };
+            this.note_row(i, &n, cx).into_any_element()
+        });
+        let rects = self.row_rects.clone();
+        let mut list = div()
+            .relative()
+            .flex_1()
+            .min_h(px(0.))
+            .px(px(14.))
+            // Rows record where they land (for the frosted drawer); this clears first.
+            .child(gpui::canvas(move |_, _, _| rects.borrow_mut().clear(), |_, _, _, _| {}).absolute().size_0())
+            .child(gpui::list(self.list_state.clone(), item).size_full());
+        let empty = self.list_ids.is_empty();
+        if empty {
+            list = list.child(div().p(px(20.)).text_size(px(13.)).text_color(th().text_pale).child(tr("Aucune note", "No notes")));
+        }
+        // Open, undone items due today or earlier: the tab's badge.
+        let today = chrono::Local::now().date_naive();
+        let urgent = calepin::remember::due_items(&self.store, &self.notes, today)
+            .iter()
+            .filter(|i| !i.done && i.due.as_deref().and_then(calepin::remember::parse_due).is_some_and(|(d, _)| d <= today))
+            .count();
+        let tab_button = |id: &'static str, ic: &'static str, label: &'static str, me: ListTab, badge: usize| {
+            let on = tab == me;
+            div()
+                .id(id)
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .bg(if on { th().selected } else { th().list })
+                .hover(|s| s.bg(th().hover))
+                .child(icon(ic, 15., if on { th().text_strong } else { th().icon }))
+                .child(div().text_size(px(13.)).text_color(if on { th().text_strong } else { th().text }).child(label))
+                .when(badge > 0, |d| {
+                    d.child(
+                        div()
+                            .px(px(6.))
+                            .rounded_full()
+                            .bg(th().danger)
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(th().text_strong)
+                            .child(badge.to_string()),
+                    )
+                })
+        };
+        let tabs = div()
+            .flex()
+            .gap(px(4.))
+            .p(px(3.))
+            .rounded(px(10.))
+            .bg(th().surface)
+            .child(tab_button("onglet-notes", "notebook", tr("Notes", "Notes"), ListTab::Notes, 0).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.list_tab = ListTab::Notes;
+                    cx.notify();
+                },
+            )))
+            .child(tab_button("onglet-echeances", "calendar-clock", tr("Échéances", "Due"), ListTab::Due, urgent).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.save_now(cx);
+                    this.list_tab = ListTab::Due;
+                    cx.notify();
+                }),
+            ));
+        let body: AnyElement = if tab == ListTab::Due { self.render_due(cx) } else { list.into_any_element() };
+        let compact = self.compact;
+        div()
+            .flex()
+            .flex_col()
+            .map(|d| if compact { d.w_full() } else { d.w(px(330.)).flex_none() })
+            .h_full()
+            .bg(th().list)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .px(px(14.))
+                    .pt(px(14.))
+                    .pb(px(10.))
+                    .child(tabs)
+                    .when(tab == ListTab::Notes, |d| {
+                        // Lined up with the notes' titles below.
+                        d.child(div().pl(px(12.)).text_size(px(17.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(header))
+                            .child(
+                                field()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(icon("search", 14., th().text_pale))
+                                    .child(div().flex_1().child(Input::new(&self.search).appearance(false))),
+                            )
+                    }),
+            )
+            .child(body)
+    }
+
+    // ---------------------------------------------------------- render: editor
+
+    fn banner(&self, id: &'static str, icon_name: &str, color: gpui::Hsla, text: String) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .flex()
+            // Narrow: the buttons drop under the text instead of running off.
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(px(10.))
+            .px(px(14.))
+            .py(px(8.))
+            .flex_none()
+            .min_w(px(0.))
+            .rounded(px(10.))
+            .bg(th().surface)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .flex_1()
+                    .min_w(px(180.))
+                    .child(div().flex_none().child(icon(icon_name, 16., color)))
+                    .child(div().flex_1().min_w(px(0.)).text_size(px(13.)).text_color(th().text).child(text)),
+            )
+    }
+
+    fn render_banners(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        let Some(note) = self.current().cloned() else { return out };
+
+        // Pasted image: offer to scribble.
+        if let Some(img_id) = self.pasted_image.clone() {
+            out.push(
+                self.banner("b-image", "image", th().accent, tr("Image collée. Gribouiller dessus?", "Image pasted. Scribble on it?").into())
+                    .child(button("b-image-oui", tr("Gribouiller", "Scribble"), true).on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_scribble(&img_id, cx)
+                    })))
+                    .child(button("b-image-non", tr("Non merci", "No thanks"), false).on_click(cx.listener(|this, _, _, cx| {
+                        this.pasted_image = None;
+                        cx.notify();
+                    })))
+                    .into_any_element(),
+            );
+        }
+
+        // A password-looking value not answered yet.
+        if let Some(c) = self.insights.creds.iter().find(|c| {
+            let fp = secrets::fingerprint(&c.value);
+            c.kind == Kind::Password && !note.secrets.yes.contains(&fp) && !note.secrets.no.contains(&fp)
+        }) {
+            let shown: String = c.value.chars().take(3).collect::<String>() + "•••";
+            let (v1, v2) = (c.value.clone(), c.value.clone());
+            out.push(
+                self.banner(
+                    "b-mdp",
+                    "key-round",
+                    th().warn,
+                    trs(
+                        format!("« {shown} » ressemble à un mot de passe. Est-ce un mot de passe?"),
+                        format!("“{shown}” looks like a password. Is it one?"),
+                    ),
+                )
+                .child(button("b-mdp-oui", tr("Oui, le cacher", "Yes, hide it"), true).on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_secret_answer(&v1, true, cx)
+                })))
+                .child(button("b-mdp-non", tr("Non", "No"), false).on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_secret_answer(&v2, false, cx)
+                })))
+                .into_any_element(),
+            );
+        }
+
+        // Loose bullets → tasks.
+        if let Some(run) = self.insights.bullets.iter().find(|r| !self.dismissed_bullets.contains(&(note.id.clone(), r.start))).cloned() {
+            let n = run.len();
+            let (r1, key) = (run.clone(), (note.id.clone(), run.start));
+            out.push(
+                self.banner(
+                    "b-puces",
+                    "list-checks",
+                    th().success,
+                    trs(format!("{n} points détectés. En faire des tâches?"), format!("{n} bullet points found. Make them tasks?")),
+                )
+                .child(button("b-puces-oui", tr("Transformer", "Convert"), true).on_click(cx.listener(move |this, _, window, cx| {
+                    this.convert_bullets(r1.clone(), window, cx)
+                })))
+                .child(button("b-puces-non", tr("Non merci", "No thanks"), false).on_click(cx.listener(move |this, _, _, cx| {
+                    this.dismissed_bullets.insert(key.clone());
+                    cx.notify();
+                })))
+                .into_any_element(),
+            );
+        }
+
+        // Several topics, open for a while → split and refile.
+        if self.split_shown(&note.id)
+            && let Some(secs) = &self.insights.split
+        {
+            let names: Vec<String> = secs
+                .iter()
+                .map(|s| if let Some(t) = s.tags.first() { format!("#{t}") } else { format!("« {} »", s.title) })
+                .collect();
+            let id = note.id.clone();
+            out.push(
+                self.banner(
+                    "b-sujets",
+                    "scissors",
+                    th().tag,
+                    trs(
+                        format!("Cette note touche {} sujets ({}). Séparer et reclasser?", secs.len(), names.join(", ")),
+                        format!("This note covers {} topics ({}). Split and refile?", secs.len(), names.join(", ")),
+                    ),
+                )
+                .child(button("b-sujets-oui", tr("Séparer", "Split"), true).on_click(cx.listener(|this, _, window, cx| {
+                    this.split_current(window, cx)
+                })))
+                .child(button("b-sujets-non", tr("Plus tard", "Later"), false).on_click(cx.listener(move |this, _, _, cx| {
+                    this.dismissed_split.insert(id.clone());
+                    cx.notify();
+                })))
+                .into_any_element(),
+            );
+        }
+        out
+    }
+
+    /// The split suggestion is on screen for this note.
+    fn split_shown(&self, note_id: &str) -> bool {
+        self.opened_at.elapsed() >= SPLIT_AFTER && !self.dismissed_split.contains(note_id) && self.insights.split.is_some()
+    }
+
+    fn render_note_tasks(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.selected.clone()?;
+        let body = self.editor.read(cx).value().to_string();
+        let tasks = analysis::tasks(&body);
+        if tasks.is_empty() {
+            return None;
+        }
+        let done = tasks.iter().filter(|t| t.done).count();
+        let mut col = div().flex().flex_col().gap(px(2.)).child(
+            div()
+                .text_size(px(12.))
+                .text_color(th().text_pale)
+                .child(trs(format!("Tâches de la note · {done}/{}", tasks.len()), format!("Tasks in this note · {done}/{}", tasks.len()))),
+        );
+        let undone = tasks.iter().filter(|t| !t.done).count();
+        for t in tasks {
+            col = col.child(task_row(("tache-note", t.line), &t, None).on_click({
+                let id = id.clone();
+                cx.listener(move |this, _, window, cx| this.toggle_task(&id, t.line, window, cx))
+            }));
+        }
+        // At the end of the list: check them all.
+        if undone >= 2 {
+            col = col.child(check_all_row("tout-cocher-note").on_click(cx.listener(move |this, _, window, cx| this.check_all_tasks(&id, window, cx))));
+        }
+        Some(col.into_any_element())
+    }
+
+    /// Gives each picture the room it needs at the note's current width
+    /// (spacer lines), keeping the cursor on the same text.
+    fn refit_pictures(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.editor.read(cx).value().to_string();
+        if !current.contains("](calepin:") {
+            return;
+        }
+        let fitted = self.to_editor(&inline::to_body(&current));
+        if fitted == current {
+            return;
+        }
+        // The cursor's (line, column) in body terms, put back after.
+        let cur = self.editor.read(cx).cursor().min(current.len());
+        let li = current[..cur].matches('\n').count();
+        let col = cur - current[..cur].rfind('\n').map_or(0, |p| p + 1);
+        let body_line = current.split('\n').take(li + 1).filter(|l| !inline::is_spacer(l)).count().saturating_sub(1);
+        self.loading = true;
+        self.editor.update(cx, |s, cx| s.set_value(fitted.clone(), window, cx));
+        self.loading = false;
+        self.analyze(cx);
+        let pos = inline::editor_line(&fitted, body_line)
+            .and_then(|el| {
+                let start = fitted.split('\n').take(el).map(|l| l.len() + 1).sum::<usize>();
+                let line = fitted[start..].split('\n').next()?;
+                let c = (0..=col.min(line.len())).rev().find(|c| line.is_char_boundary(*c))?;
+                Some(start + c)
+            })
+            .unwrap_or(0);
+        self.editor.update(cx, |s, cx| s.set_selected_range(pos..pos, cx));
+        cx.notify();
+    }
+
+    /// Phone layout: switch between a note's text and its tasks.
+    fn note_switch(&self, (done, total): (usize, usize), cx: &mut Context<Self>) -> AnyElement {
+        let on_tasks = self.phone_tasks;
+        let seg = |id: &'static str, ic: &'static str, label: SharedString, on: bool| {
+            div()
+                .id(id)
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .bg(if on { th().selected } else { th().list })
+                .hover(|s| s.bg(th().hover))
+                .child(icon(ic, 15., if on { th().text_strong } else { th().icon }))
+                .child(div().text_size(px(13.)).text_color(if on { th().text_strong } else { th().text }).child(label))
+        };
+        div()
+            .flex()
+            .gap(px(4.))
+            .p(px(3.))
+            .rounded(px(10.))
+            .bg(th().surface)
+            .child(seg("bascule-note", "notebook", tr("Note", "Note").into(), !on_tasks).on_click(cx.listener(|this, _, _, cx| {
+                this.phone_tasks = false;
+                cx.notify();
+            })))
+            .child(
+                seg("bascule-taches", "list-checks", trs(format!("Tâches {done}/{total}"), format!("Tasks {done}/{total}")).into(), on_tasks)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_now(cx);
+                        this.phone_tasks = true;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn render_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(note) = self.current().cloned() else {
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(12.))
+                .child(div().text_color(th().text_pale).child(tr("Choisis une note ou crée-en une (Ctrl+N)", "Pick a note or create one (Ctrl+N)")))
+                .child(button("vide-nouvelle", tr("Nouvelle note", "New note"), true).on_click(cx.listener(|this, _, window, cx| this.new_note(window, cx))))
+                .into_any_element();
+        };
+        if std::mem::take(&mut self.refit_pending) {
+            cx.defer_in(window, |this, window, cx| this.refit_pictures(window, cx));
+        }
+        let banners = self.render_banners(cx);
+        let tasks = self.render_note_tasks(cx);
+        // Phone: a Note / Tasks switch instead of the tasks under the text.
+        let compact = self.compact;
+        let counts = {
+            let t = analysis::tasks(&self.editor.read(cx).value().to_string());
+            (t.iter().filter(|t| t.done).count(), t.len())
+        };
+        let switch = (compact && counts.1 > 0).then(|| self.note_switch(counts, cx));
+        let only_tasks = compact && self.phone_tasks && counts.1 > 0;
+        let tasks = if compact { tasks.filter(|_| only_tasks) } else { tasks };
+        let inline = self.render_inline(cx);
+        let confirm = self.confirm_delete;
+        let sparkle = self.sparkle_button(cx);
+        let sparkle_box = self.sparkle_box(cx);
+        // The ✨ floats top right: the meta row keeps clear of it.
+        let sparkle_room: f32 = if sparkle.is_some() { 46. + 18. + 8. - if compact { 16. } else { 28. } } else { 0. };
+        // Deep folders: keep the last two levels, the part that tells them apart.
+        let folder_label = if note.folder.is_empty() {
+            tr("Aucun dossier", "No folder").to_string()
+        } else {
+            let parts: Vec<&str> = note.folder.split('/').collect();
+            if parts.len() > 2 { format!("…/{}", parts[parts.len() - 2..].join("/")) } else { note.folder.clone() }
+        };
+        let pinned = note.pinned;
+        let vue = cx.entity().downgrade();
+
+        let page = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .px(px(if compact { 16. } else { 28. }))
+            .pt(px(if compact { 12. } else { 18. }))
+            .pb(px(10.))
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .min_h(px(30.))
+                    .pr(px(sparkle_room.max(0.)))
+                    .text_size(px(12.))
+                    .text_color(th().text_pale)
+                    // While asking « Mettre à la corbeille? », the question takes the room.
+                    .when(!confirm, |d| {
+                        d.child(div().flex_none().child(icon("folder", 13., th().text_pale)))
+                            // The folder gives way first; the date and buttons always show.
+                            .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(folder_label))
+                            .child(div().flex_none().child("·"))
+                            .child(div().flex_none().whitespace_nowrap().child(edited_label(note.modified)))
+                    })
+                    // Pin and trash sit by the date, far from the ✨.
+                    .child(
+                        div()
+                            .id("epingler")
+                            .flex_none()
+                            .ml(px(6.))
+                            .p(px(4.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(th().hover))
+                            .child(icon(if pinned { "pin-off" } else { "pin" }, 14., if pinned { th().warn } else { th().icon }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.save_now(cx);
+                                if let Some(id) = this.selected.clone()
+                                    && let Some(mut n) = this.store.note(&id).ok().flatten()
+                                {
+                                    n.pinned = !n.pinned;
+                                    let _ = this.store.save_note(&mut n);
+                                    this.reload(cx);
+                                    this.kick_sync();
+                                }
+                            })),
+                    )
+                    .when(!confirm, |d| {
+                        d.child(
+                            div()
+                                .id("supprimer")
+                                .flex_none()
+                                .p(px(4.))
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(th().hover))
+                                .child(icon("trash", 14., th().icon))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_delete = true;
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(confirm, |d| {
+                        d.child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(th().danger).child(tr("Mettre à la corbeille?", "Move to trash?")))
+                            .child(button("supprimer-oui", tr("Oui", "Yes"), false).text_color(th().danger).on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.confirm_delete = false;
+                                    this.delete_current(window, cx);
+                                },
+                            )))
+                            .child(button("supprimer-non", tr("Annuler", "Cancel"), false).on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_delete = false;
+                                cx.notify();
+                            })))
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(24.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(th().text_strong)
+                    .child(Input::new(&self.title).appearance(false).text_size(px(26.)).line_height(px(36.)).font_weight(FontWeight::BOLD)),
+            )
+            .children(banners)
+            .children(switch)
+            .child(
+                div()
+                    .when(only_tasks, |d| d.hidden())
+                    .flex_1()
+                    .min_h(px(120.))
+                    .text_size(px(15.))
+                    .text_color(th().text)
+                    .line_height(px(24.))
+                    .capture_action(move |_: &gpui_component::input::Paste, window, cx| {
+                        if vue.update(cx, |this, cx| this.paste_image(window, cx)).unwrap_or(false) {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .size_full()
+                            .child(
+                                Editor::new(&self.editor)
+                                    .appearance(false)
+                                    .font_family(super::theme::FONT)
+                                    .text_size(px(16.))
+                                    .line_height(px(inline::LINE))
+                                    .h_full(),
+                            )
+                            // Pictures, hidden passwords, copy buttons, cut lines.
+                            // (clipped short of the scrollbar, so nothing slides under it)
+                            .child(div().absolute().top_0().left_0().bottom_0().right(px(14.)).overflow_hidden().children(inline))
+                            .child({
+                                let frame = self.editor_frame.clone();
+                                let vue = cx.entity().downgrade();
+                                gpui::canvas(
+                                    move |bounds, _, cx| {
+                                        let old = frame.get();
+                                        if old != Some(bounds) {
+                                            frame.set(Some(bounds));
+                                            let resized = old.is_none_or(|o| o.size.width != bounds.size.width);
+                                            // First measure (or a resize): draw again in place.
+                                            let _ = vue.update(cx, |this, cx| {
+                                                this.refit_pending |= resized;
+                                                cx.notify()
+                                            });
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                            }),
+                    ),
+            )
+            .when_some(tasks, |d, c| {
+                d.child(
+                    div()
+                        .id("taches-note")
+                        .when(only_tasks, |d| d.flex_1().min_h(px(0.)))
+                        .when(!only_tasks, |d| d.max_h(px(180.)))
+                        .overflow_y_scroll()
+                        .child(c),
+                )
+            })
+            .into_any_element();
+        // The ✨ floats at the top right of the note, its list under it.
+        div()
+            .relative()
+            .size_full()
+            .child(page)
+            .when(sparkle.is_some(), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(18.))
+                        .right(px(18.))
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap(px(8.))
+                        .children(sparkle)
+                        .children(sparkle_box),
+                )
+            })
+            .into_any_element()
+    }
+
+    // ---------------------------------------------------------- render: timeline
+
+    fn render_timeline(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        use chrono::Datelike;
+        use std::hash::{Hash, Hasher};
+        // Newest first, without copying the notes.
+        let mut order: Vec<usize> = (0..self.notes.len()).collect();
+        order.sort_by(|&a, &b| self.notes[b].modified.cmp(&self.notes[a].modified));
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for &i in &order {
+            self.notes[i].id.hash(&mut h);
+            self.notes[i].modified.hash(&mut h);
+        }
+        let key = h.finish();
+        if key != self.timeline_key || self.timeline_rows.is_empty() != order.is_empty() {
+            // Month header, then each card (the first of its day carries the day).
+            let mut rows = Vec::new();
+            let mut last_month = None;
+            let mut last_day = None;
+            for &i in &order {
+                let n = &self.notes[i];
+                let d = local(n.modified).date_naive();
+                let m = (d.year(), d.month());
+                if last_month != Some(m) {
+                    rows.push(TimelineRow::Month(m.0, m.1));
+                    last_month = Some(m);
+                    last_day = None;
+                }
+                let first = last_day != Some(d);
+                last_day = Some(d);
+                rows.push(TimelineRow::Card { id: n.id.clone(), day: first.then_some(d) });
+            }
+            self.timeline_rows = std::rc::Rc::new(rows);
+            self.timeline_key = key;
+            self.timeline_list.reset(self.timeline_rows.len());
+        }
+        if order.is_empty() {
+            return div()
+                .size_full()
+                .p(px(36.))
+                .text_color(th().text_pale)
+                .child(tr("Rien encore. Écris ta première note!", "Nothing yet. Write your first note!"))
+                .into_any_element();
+        }
+
+        let compact = self.compact;
+        let pad = px(if compact { 14. } else { 36. });
+        let rows = self.timeline_rows.clone();
+        let item = cx.processor(move |this: &mut Self, ix: usize, _window, cx| -> AnyElement {
+            let Some(row) = rows.get(ix) else { return div().into_any_element() };
+            let body = match row {
+                TimelineRow::Month(y, m) => div()
+                    .pt(px(if ix == 0 { 0. } else { 26. }))
+                    .pb(px(14.))
+                    .text_size(px(22.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(th().text_strong)
+                    .child(month_label(*y, *m))
+                    .into_any_element(),
+                TimelineRow::Card { id, day } => {
+                    let Some(n) = this.notes.iter().find(|n| &n.id == id).cloned() else { return div().into_any_element() };
+                    let label = day.map(day_label);
+                    let card = this.timeline_card(ix, &n, cx).into_any_element();
+                    if compact {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .pb(px(10.))
+                            .when_some(label, |d, l| d.child(div().text_size(px(13.)).text_color(th().text_pale).child(l)))
+                            .child(card)
+                            .into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .gap(px(18.))
+                            .child(
+                                div()
+                                    .w(px(120.))
+                                    .flex_none()
+                                    .pt(px(if day.is_some() { 10. } else { 0. }))
+                                    .text_size(px(13.))
+                                    .text_color(th().text_pale)
+                                    .children(label),
+                            )
+                            // The day's line runs along its cards.
+                            .child(div().flex_1().min_w(px(0.)).border_l_2().border_color(th().rule).pl(px(18.)).pb(px(10.)).child(card))
+                            .into_any_element()
+                    }
+                }
+            };
+            div().px(pad).when(ix == 0, |d| d.pt(px(if compact { 16. } else { 24. }))).child(body).into_any_element()
+        });
+        let column = div().flex_1().min_w(px(0.)).h_full().child(gpui::list(self.timeline_list.clone(), item).size_full());
+
+        // The month scrubber on the right: click to jump.
+        let mut scrub = div().id("mois").flex().flex_col().w(px(130.)).flex_none().h_full().overflow_y_scroll().py(px(24.)).pr(px(12.)).gap(px(2.));
+        let mut last_year = None;
+        let rows = self.timeline_rows.clone();
+        for (row_ix, row) in rows.iter().enumerate() {
+            let TimelineRow::Month(y, m) = row else { continue };
+            let (y, m) = (*y, *m);
+            if last_year != Some(y) {
+                scrub = scrub.child(div().pt(px(8.)).pb(px(2.)).text_size(px(12.)).font_weight(FontWeight::BOLD).text_color(th().text_pale).child(y.to_string()));
+                last_year = Some(y);
+            }
+            let count = rows[row_ix + 1..].iter().take_while(|r| matches!(r, TimelineRow::Card { .. })).count();
+            const ABR: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+            let name = if is_english() { MONTHS[m as usize - 1][..3].to_string() } else { ABR[m as usize - 1].to_string() };
+            scrub = scrub.child(
+                div()
+                    .id(("mois", row_ix))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(th().hover))
+                    .child(div().flex_1().text_size(px(13.)).text_color(th().text).child(name))
+                    // A bar whose length shows how busy the month was.
+                    .child(div().h(px(4.)).w(px((count as f32 * 4.).min(48.))).rounded_full().bg(th().accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.timeline_list.scroll_to(gpui::ListOffset { item_ix: row_ix, offset_in_item: px(0.) });
+                        cx.notify();
+                    })),
+            );
+        }
+        div().flex().size_full().child(column).when(!compact, |d| d.child(scrub)).into_any_element()
+    }
+
+    fn timeline_card(&mut self, ix: usize, n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = n.id.clone();
+        let body = calepin::mcp::redact(n);
+        let lines: Vec<String> = body
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("![") && !l.starts_with('#') || l.starts_with("#") && !l.starts_with("# "))
+            .take(3)
+            .map(|l| l.chars().take(140).collect())
+            .collect();
+        let tags = analysis::hashtags(&n.body);
+        let tasks = analysis::tasks(&n.body);
+        let thumbs: Vec<Arc<gpui::Image>> =
+            self.images.get(&n.id).cloned().unwrap_or_default().iter().take(4).filter_map(|i| self.image_handle(i)).collect();
+        let words = analysis::word_count(&n.body);
+        div()
+            .id(("carte", ix))
+            .flex()
+            .gap(px(14.))
+            .p(px(14.))
+            .rounded(px(12.))
+            .bg(th().surface)
+            .cursor_pointer()
+            .hover(|s| s.bg(th().selected))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(th().text_strong).child({
+                                let t = n.display_title();
+                                if t.is_empty() { tr("Nouvelle note", "New note").to_string() } else { t }
+                            }))
+                            .child(div().text_size(px(12.)).text_color(th().text_pale).child(local(n.modified).format("%H:%M").to_string())),
+                    )
+                    .children(lines.into_iter().map(|l| {
+                        div().text_size(px(13.)).text_color(th().preview).overflow_hidden().text_ellipsis().whitespace_nowrap().child(l)
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .pt(px(4.))
+                            .text_size(px(11.))
+                            .children(tags.into_iter().take(6).map(|t| div().text_color(th().tag).child(format!("#{t}"))))
+                            .when(!n.folder.is_empty(), |d| d.child(div().text_color(th().text_pale).child(n.folder.clone())))
+                            .when(!tasks.is_empty(), |d| {
+                                d.child(div().text_color(th().success).child(format!(
+                                    "✓ {}/{}",
+                                    tasks.iter().filter(|t| t.done).count(),
+                                    tasks.len()
+                                )))
+                            })
+                            .child(div().text_color(th().text_pale).child(trs(format!("{words} mots"), format!("{words} words")))),
+                    ),
+            )
+            .when(!thumbs.is_empty(), |d| {
+                d.child(div().flex().gap(px(6.)).children(thumbs.into_iter().map(|h| {
+                    div().w(px(84.)).h(px(64.)).rounded(px(8.)).overflow_hidden().child(img(h).size_full().object_fit(gpui::ObjectFit::Cover))
+                })))
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.filter = Filter::All;
+                this.open(&id, window, cx)
+            }))
+    }
+
+    // ---------------------------------------------------------- render: tasks
+
+    fn render_tasks(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let f = self.task_filter;
+        let mut col = div().id("toutes-taches").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().gap(px(14.)).pb(px(20.));
+        let mut any = false;
+        for (ni, n) in self.notes.iter().enumerate() {
+            let tasks: Vec<analysis::Task> = analysis::tasks(&n.body)
+                .into_iter()
+                .filter(|t| match f {
+                    TaskFilter::Todo => !t.done,
+                    TaskFilter::Done => t.done,
+                    TaskFilter::All => true,
+                })
+                .collect();
+            if tasks.is_empty() {
+                continue;
+            }
+            any = true;
+            let id = n.id.clone();
+            let mut group = div().flex().flex_col().gap(px(2.)).child(
+                div()
+                    .id(("groupe", ni))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .pb(px(2.))
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(th().text_strong)
+                    .hover(|s| s.text_color(th().accent))
+                    .child(icon("notebook", 15., th().icon))
+                    .child(n.display_title())
+                    .on_click(cx.listener(move |this, _, window, cx| this.open(&id, window, cx))),
+            );
+            for t in tasks {
+                let id = n.id.clone();
+                let line = t.line;
+                group = group.child(
+                    task_row(SharedString::from(format!("t-{}-{}", n.id, t.line)), &t, None)
+                        .on_click(cx.listener(move |this, _, window, cx| this.toggle_task(&id, line, window, cx))),
+                );
+            }
+            // At the end of the list: check them all.
+            if analysis::tasks(&n.body).iter().filter(|t| !t.done).count() >= 2 {
+                let id = n.id.clone();
+                group = group.child(
+                    check_all_row(SharedString::from(format!("tout-{}", n.id)))
+                        .on_click(cx.listener(move |this, _, window, cx| this.check_all_tasks(&id, window, cx))),
+                );
+            }
+            col = col.child(group);
+        }
+        if !any {
+            col = col.child(div().text_color(th().text_pale).child(match f {
+                TaskFilter::Done => tr("Aucune tâche faite pour l'instant", "No finished tasks yet"),
+                _ => tr("Rien à faire. Bravo!", "Nothing to do. Nice!"),
+            }));
+        }
+        let tab = |id: &'static str, label: &'static str, me: TaskFilter| {
+            div()
+                .id(id)
+                .px(px(12.))
+                .py(px(5.))
+                .rounded(px(8.))
+                .cursor_pointer()
+                .text_size(px(13.))
+                .bg(if f == me { th().selected } else { th().surface })
+                .text_color(if f == me { th().text_strong } else { th().text })
+                .child(label)
+        };
+        let pct = if self.score.total == 0 { 0. } else { self.score.done as f32 / self.score.total as f32 };
+        let compact = self.compact;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .px(px(if compact { 14. } else { 32. }))
+            .pt(px(if compact { 14. } else { 22. }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    // On a phone the top bar already says « Tâches ».
+                    .when(!compact, |d| d.child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(tr("Tâches", "Tasks"))))
+                    .child(div().flex_1())
+                    .child(tab("f-afaire", tr("À faire", "To do"), TaskFilter::Todo).on_click(cx.listener(|this, _, _, cx| {
+                        this.task_filter = TaskFilter::Todo;
+                        cx.notify();
+                    })))
+                    .child(tab("f-faites", tr("Faites", "Done"), TaskFilter::Done).on_click(cx.listener(|this, _, _, cx| {
+                        this.task_filter = TaskFilter::Done;
+                        cx.notify();
+                    })))
+                    .child(tab("f-toutes", tr("Toutes", "All"), TaskFilter::All).on_click(cx.listener(|this, _, _, cx| {
+                        this.task_filter = TaskFilter::All;
+                        cx.notify();
+                    }))),
+            )
+            .child(
+                div()
+                    .h(px(6.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(th().surface)
+                    .child(div().h_full().w(gpui::relative(pct)).rounded_full().bg(th().success)),
+            )
+            .child(
+                field()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .py(px(4.))
+                    .child(icon("plus", 15., th().text_pale))
+                    .child(div().flex_1().child(Input::new(&self.new_task).appearance(false))),
+            )
+            .child(col)
+            .into_any_element()
+    }
+
+    // ---------------------------------------------------------- render: settings
+
+    fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let card = |title: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(18.))
+                .rounded(px(12.))
+                .bg(th().rail)
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(th().text_strong).child(title))
+        };
+        let note = |t: String| div().text_size(px(13.)).text_color(th().text_pale).child(t);
+
+        let lang_btn = |id: &'static str, label: &'static str, code: &'static str, cur: &str| {
+            button(id, label, cur == code).on_click(cx.listener(move |this, _, _, cx| this.set_lang(code, cx)))
+        };
+        let langue = card(tr("Langue", "Language")).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(lang_btn("l-auto", "Auto", "auto", &self.lang))
+                .child(lang_btn("l-fr", "Français", "fr", &self.lang))
+                .child(lang_btn("l-en", "English", "en", &self.lang)),
+        );
+
+        let st = self.claude;
+        let dot = |ok: bool, label: &'static str| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(13.))
+                .text_color(th().text)
+                .child(div().size(px(8.)).rounded_full().bg(if ok { th().success } else { th().text_pale }))
+                .child(label)
+        };
+        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+        let claude = card(tr("Connecteur MCP pour Claude", "MCP connector for Claude"))
+            .child(note(tr(
+                "Calepin inclut son propre serveur MCP : Claude peut chercher, lire, créer et modifier tes notes et tes tâches.",
+                "Calepin ships its own MCP server: Claude can search, read, create and edit your notes and tasks.",
+            ).into()))
+            .child(div().flex().flex_wrap().gap(px(16.)).child(dot(st.desktop, "Claude Desktop")).child(dot(st.code, "Claude Code")))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(button("brancher", tr("Brancher à Claude", "Connect to Claude"), true).on_click(cx.listener(|this, _, _, cx| {
+                        let msgs = calepin::claude_link::link_all();
+                        this.claude = calepin::claude_link::status();
+                        this.toast(msgs.join(" · "));
+                        cx.notify();
+                    })))
+                    .child(button("copier-cmd", tr("Copier la commande", "Copy command"), false).on_click({
+                        let cmd = format!("{exe} mcp");
+                        cx.listener(move |this, _, _, cx| this.copy(&cmd, tr("Commande", "Command"), cx))
+                    })),
+            )
+            .child(note(format!("{exe} mcp")))
+            .when(cfg!(target_os = "linux"), |d| d.child({
+                // Open at login: Calepin is there for Claude (and syncing) all day.
+                let on = autostart_path().is_some_and(|p| p.exists());
+                div()
+                    .id("demarrage")
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(10.))
+                    .pt(px(4.))
+                    .cursor_pointer()
+                    .child(icon(if on { "square-check" } else { "square" }, 17., if on { th().accent } else { th().icon }))
+                    .child(div().text_size(px(13.)).text_color(th().text).child(tr("Ouvrir au démarrage", "Open at login")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(e) = set_autostart(!on) {
+                            this.toast(e);
+                        }
+                        cx.notify();
+                    }))
+            }));
+
+        let vault = calepin::sync::current(&self.store);
+        let status = self.sync_status();
+        let server = calepin::server_mode::is_server(&self.store);
+        let mode_btn = |id: &'static str, label: &'static str, on: bool, to_server: bool| {
+            button(id, label, on).on_click(cx.listener(move |this, _, _, cx| {
+                if calepin::server_mode::is_server(&this.store) != to_server {
+                    this.set_server_mode(to_server, cx);
+                }
+            }))
+        };
+        let mut sync = card(tr("Synchro entre appareils", "Sync between devices"))
+            .child(note(tr(
+                "Tes notes restent chez toi, chiffrées de bout en bout. Un code relie tes appareils; un ordinateur toujours allumé peut servir de serveur pour synchroniser de partout.",
+                "Your notes stay with you, end-to-end encrypted. A code links your devices; an always-on computer can be the server to sync from anywhere.",
+            ).into()))
+            // Client or server: Linux only (the server is a systemd service).
+            .when(calepin::server_mode::SUPPORTED, |d| d.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().text_size(px(13.)).text_color(th().text).child(tr("Cet ordinateur :", "This computer:")))
+                    .child(mode_btn("mode-client", tr("Client Calepin", "Calepin client"), !server, false))
+                    .child(mode_btn("mode-serveur", tr("Serveur Calepin", "Calepin server"), server, true)),
+            ));
+        if server {
+            let running = calepin::server_mode::running();
+            let addr = calepin::server_mode::address();
+            let pairing = calepin::sync::pairing(&self.store);
+            sync = sync
+                .child(note(if running {
+                    tr("● Le serveur tourne, même fenêtre fermée. Garde cet ordinateur allumé.", "● The server is running, even with the window closed. Keep this computer on.").into()
+                } else {
+                    tr("Le serveur ne tourne pas. Choisis « Serveur Calepin » à nouveau pour le relancer.", "The server isn't running. Pick « Calepin server » again to restart it.").into()
+                }))
+                .child(note(tr("Adresse à écrire sur tes autres appareils :", "Address to type on your other devices:").into()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().px(px(12.)).py(px(8.)).rounded(px(8.)).bg(th().surface).text_size(px(14.)).text_color(th().text_strong).child(addr.clone()))
+                        .child(button("copier-adresse", tr("Copier", "Copy"), false).on_click(cx.listener(move |this, _, _, cx| {
+                            this.copy(&addr, tr("Adresse", "Address"), cx)
+                        }))),
+                );
+            sync = match pairing {
+                Some(p) => sync
+                    .child(note(tr("Code de jumelage, à taper sur l'autre appareil :", "Pairing code, to type on the other device:").into()))
+                    .child(div().text_size(px(30.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(p.shown()))
+                    .child(note(trs(
+                        format!("Valable jusqu'à {} · un seul appareil", local(p.until).format("%H:%M")),
+                        format!("Valid until {} · one device", local(p.until).format("%H:%M")),
+                    ))),
+                None => sync.child(div().flex().child(button("jumeler", tr("Jumeler un appareil", "Pair a device"), true).on_click(cx.listener(|this, _, _, cx| {
+                    if let Err(e) = calepin::sync::start_pairing(&this.store) {
+                        this.toast(e.to_string());
+                    }
+                    cx.notify();
+                })))),
+            };
+        } else if vault.is_some() {
+            let peers = calepin::sync::manual_peers(&self.store).join(", ");
+            sync = sync
+                .child(note(if peers.is_empty() {
+                    tr("Jumelé · sur le même Wi-Fi seulement", "Paired · same Wi-Fi only").into()
+                } else {
+                    trs(format!("Jumelé au serveur {peers}"), format!("Paired with the server {peers}"))
+                }))
+                .when(!status.is_empty(), |d| d.child(note(status)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(button("synchro-maint", tr("Synchroniser", "Sync now"), true).on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(n) = &this.sync {
+                                n.sync_now();
+                            }
+                            this.toast(tr("Synchro lancée", "Sync started"));
+                            cx.notify();
+                        })))
+                        .child(button("quitter", tr("Se déjumeler", "Unpair"), false).on_click(cx.listener(|this, _, _, cx| this.unpair(cx)))),
+                );
+        } else {
+            sync = sync
+                .child(note(tr(
+                    "Sur le serveur, clique « Jumeler un appareil », puis écris ici son adresse et le code affiché :",
+                    "On the server, click « Pair a device », then type its address and the code shown here:",
+                ).into()))
+                .child(field().child(Input::new(&self.relay_input).appearance(false)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(field().flex_1().min_w(px(160.)).child(Input::new(&self.join_input).appearance(false)))
+                        .child(button("rejoindre", tr("Jumeler", "Pair"), true).on_click(cx.listener(|this, _, window, cx| this.join_vault(window, cx)))),
+                );
+        }
+
+        let key_set = self.api_key().is_some();
+        let ai_error = self.ai_error.clone();
+        let api = card(tr("Clé API Claude (facultatif)", "Claude API key (optional)"))
+            .child(note(tr(
+                "Avec ta clé, Claude lit la note ouverte et fait briller le bouton ✨ quand il y a des choses à retenir (rendez-vous, promesses, dates). Les mots de passe confirmés sont masqués avant l'envoi.",
+                "With your key, Claude reads the open note and lights the ✨ button when there are things to remember (appointments, promises, dates). Confirmed passwords are masked before sending.",
+            ).into()))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(field().flex_1().child(Input::new(&self.api_key_input).appearance(false)))
+                    .child(button("cle-garder", tr("Enregistrer", "Save"), true).on_click(cx.listener(|this, _, window, cx| {
+                        let k = this.api_key_input.read(cx).value().trim().to_string();
+                        let _ = this.store.set_meta("claude_api_key", &k);
+                        this.api_key_input.update(cx, |s, cx| s.set_value("", window, cx));
+                        this.toast(if k.is_empty() { tr("Clé retirée", "Key removed") } else { tr("Clé enregistrée", "Key saved") });
+                        this.schedule_ai(cx);
+                        cx.notify();
+                    }))),
+            )
+            .child(note(if key_set {
+                trs(format!("Clé enregistrée · modèle {}", calepin::remember::MODEL), format!("Key saved · model {}", calepin::remember::MODEL))
+            } else {
+                tr("Aucune clé : la détection des dates dans les tâches marche quand même.", "No key: dates in tasks are still detected.").into()
+            }))
+            .when_some(ai_error, |d, e| d.child(div().text_size(px(12.)).text_color(th().danger).child(e)));
+
+        let import = card(tr("Importer", "Import"))
+            .child(note(tr(
+                "Standard Notes (sauvegarde décryptée), Google Keep (Takeout), Evernote (.enex), Simplenote, Obsidian, Joplin, Bear, Notion, Notesnook ou tout dossier de fichiers Markdown/texte. Fichier, dossier ou .zip. Réimporter met à jour sans doublons.",
+                "Standard Notes (decrypted backup), Google Keep (Takeout), Evernote (.enex), Simplenote, Obsidian, Joplin, Bear, Notion, Notesnook or any folder of Markdown/text files. File, folder or .zip. Re-importing updates without duplicates.",
+            ).into()))
+            .child(div().flex().child(button("importer", tr("Choisir un fichier ou un dossier…", "Choose a file or folder…"), true).on_click(cx.listener(|this, _, _, cx| this.import(cx)))));
+
+        let data = card(tr("Données", "Data"))
+            .child(note(tr(
+                "Tout est sur cet appareil. Exporte une copie complète (notes, corbeille, photos) en .zip; « Importer » la relit sans doublons.",
+                "Everything is on this device. Export a full copy (notes, trash, photos) as a .zip; « Import » reads it back without duplicates.",
+            ).into()))
+            .child(div().flex().child(button("exporter", tr("Exporter tout…", "Export everything…"), true).on_click(cx.listener(|this, _, _, cx| this.export(cx)))))
+            .child(note(self.store.dir().display().to_string()));
+
+        // App icon, as in Jasette: dark or white tile.
+        let white = self.store.meta("icone").as_deref() == Some("blanche");
+        let tile = |id: &'static str, name: &'static str, chosen: bool, value: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .p(px(10.))
+                .rounded(px(14.))
+                .cursor_pointer()
+                .border_2()
+                .border_color(if chosen { th().accent } else { gpui::hsla(0., 0., 0., 0.) })
+                .hover(|s| s.bg(th().hover))
+                .child(img(icon_variant(value == "blanche", 128)).size(px(64.)))
+                .child(div().text_size(px(13.)).text_color(th().text).child(name))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.store.set_meta("icone", value);
+                    if let Err(e) = install_icon(value == "blanche") {
+                        this.toast(e);
+                    }
+                    cx.notify();
+                }))
+        };
+        let icon_card = card(tr("Icône de l'app", "App icon")).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(12.))
+                .child(tile("icone-sombre", tr("Sombre", "Dark"), !white, "sombre"))
+                .child(tile("icone-blanche", tr("Blanche", "White"), white, "blanche")),
+        );
+
+        let about = card(tr("À propos", "About"))
+            .child(div().text_size(px(13.)).text_color(th().text).child(format!("Calepin {}", env!("CARGO_PKG_VERSION"))))
+            .child(note(format!("{} Jonathan Guernon", tr("Par", "By"))));
+
+        div()
+            .id("reglages")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .max_w(px(760.))
+                    .px(px(if self.compact { 14. } else { 32. }))
+                    .py(px(24.))
+                    .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(tr("Réglages", "Settings")))
+                    .child(langue)
+                    .child(claude)
+                    .child(api)
+                    .child(sync)
+                    .child(import)
+                    .child(data)
+                    .child(icon_card)
+                    .child(about),
+            )
+            .into_any_element()
+    }
+
+    // ---------------------------------------------------------- render: score bar
+
+    fn render_score(&self) -> impl IntoElement {
+        let gain = self.score.gain.filter(|(_, t)| t.elapsed() < Duration::from_millis(1800));
+        let fade = gain.map(|(_, t)| 1. - t.elapsed().as_secs_f32() / 1.8).unwrap_or(0.);
+        let words = self.score.shown.round().max(0.) as usize;
+        let status = self.sync_status();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .h(px(34.))
+            .px(px(16.))
+            .bg(th().rail)
+            .border_t_1()
+            .border_color(th().rule)
+            .text_size(px(13.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("pencil", 14., th().accent))
+                    .child(div().font_weight(FontWeight::BOLD).text_color(th().text_strong).child(fmt_int(words)))
+                    .child(div().text_color(th().text_pale).child(tr("mots", "words")))
+                    .when_some(gain, |d, (g, _)| {
+                        d.child(div().font_weight(FontWeight::BOLD).text_color(alpha(th().success, fade)).child(format!("+{g}")))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("square-check", 14., th().success))
+                    .child(div().font_weight(FontWeight::BOLD).text_color(th().text_strong).child(format!(
+                        "{}/{}",
+                        fmt_int(self.score.done),
+                        fmt_int(self.score.total)
+                    )))
+                    .child(div().text_color(th().text_pale).child(tr("tâches", "tasks"))),
+            )
+            .child(div().flex_1())
+            .when_some(self.toast.as_ref(), |d, (msg, _)| {
+                d.child(div().px(px(10.)).py(px(2.)).rounded(px(6.)).bg(th().selected).text_color(th().text_strong).child(msg.clone()))
+            })
+            .when(!status.is_empty(), |d| {
+                d.child(div().flex().items_center().gap(px(6.)).text_color(th().text_pale).child(icon("refresh-cw", 12., th().text_pale)).child(status))
+            })
+    }
+}
+
+fn section_title(t: &'static str) -> impl IntoElement {
+    div().px(px(10.)).pt(px(10.)).pb(px(4.)).text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(th().text_pale).child(t.to_uppercase())
+}
+
+fn task_row(id: impl Into<gpui::ElementId>, t: &analysis::Task, _note: Option<&str>) -> gpui::Stateful<gpui::Div> {
+    let today = chrono::Local::now().date_naive();
+    let chip = if t.done {
+        None
+    } else {
+        calepin::remember::due_in_text(&t.text, today).and_then(|d| ai::due_chip(&d, today, chrono::Local::now().naive_local()))
+    };
+    div()
+        .id(id.into())
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .px(px(8.))
+        .py(px(5.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(|s| s.bg(th().hover))
+        .child(div().flex_none().pt(px(1.)).child(icon(if t.done { "square-check" } else { "square" }, 17., if t.done { th().success } else { th().icon })))
+        .child(
+            // Long tasks wrap, aligned under their first line.
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .text_size(px(14.))
+                .text_color(if t.done { th().text_pale } else { th().text_strong })
+                .when(t.done, |d| d.line_through())
+                .child(t.text.clone()),
+        )
+        .children(chip.map(|c| div().flex_none().child(c)))
+}
+
+/// « modifiée 11 déc. 12:48 »: short, with the year only when it isn't this one.
+fn edited_label(ms: i64) -> String {
+    use chrono::Datelike;
+    let t = local(ms);
+    const FR: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+    let month = if is_english() { MONTHS[t.month0() as usize][..3].to_string() } else { FR[t.month0() as usize].to_string() };
+    let year = if t.year() == chrono::Local::now().year() { String::new() } else { format!(" {}", t.year()) };
+    let when = if is_english() { format!("{month} {}{year} {}", t.day(), t.format("%H:%M")) } else { format!("{} {month}{year} {}", t.day(), t.format("%H:%M")) };
+    format!("{} {when}", tr("modifiée", "edited"))
+}
+
+/// « Tout marquer fait » at the end of a task list, lined up with the tasks.
+fn check_all_row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .px(px(8.))
+        .py(px(5.))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .text_size(px(13.))
+        .text_color(th().text_pale)
+        .hover(|s| s.bg(th().hover).text_color(th().success))
+        .child(icon("check-check", 17., th().text_pale))
+        .child(tr("Tout marquer fait", "Mark all done"))
+}
+
+gpui::actions!(calepin, [NewNote, FocusSearch]);
+
+/// One row of the timeline's virtual list.
+enum TimelineRow {
+    Month(i32, u32),
+    /// A note's card; `day` is set on the first card of its day.
+    Card { id: String, day: Option<chrono::NaiveDate> },
+}
+
+/// The app icon on its white tile (assets/icon/calepin-mono-*.png), for the title bar.
+/// The XDG autostart entry (~/.config/autostart/calepin.desktop).
+fn autostart_path() -> Option<std::path::PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+    Some(config.join("autostart/calepin.desktop"))
+}
+
+/// Opens Calepin at login (or stops).
+fn set_autostart(on: bool) -> Result<(), String> {
+    let path = autostart_path().ok_or("config folder not found")?;
+    if !on {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Calepin\nExec=\"{}\"\nIcon=calepin\nStartupWMClass=calepin\nX-GNOME-Autostart-enabled=true\n",
+        exe.display()
+    );
+    std::fs::write(&path, entry).map_err(|e| e.to_string())
+}
+
+/// Calepin's two icons (dark and white), at every icon theme size.
+macro_rules! icon_sizes {
+    ($name:literal) => {
+        [
+            (16, include_bytes!(concat!("../../assets/icon/", $name, "-16.png")).as_slice()),
+            (32, include_bytes!(concat!("../../assets/icon/", $name, "-32.png")).as_slice()),
+            (48, include_bytes!(concat!("../../assets/icon/", $name, "-48.png")).as_slice()),
+            (64, include_bytes!(concat!("../../assets/icon/", $name, "-64.png")).as_slice()),
+            (128, include_bytes!(concat!("../../assets/icon/", $name, "-128.png")).as_slice()),
+            (256, include_bytes!(concat!("../../assets/icon/", $name, "-256.png")).as_slice()),
+            (512, include_bytes!(concat!("../../assets/icon/", $name, "-512.png")).as_slice()),
+        ]
+    };
+}
+const ICON_DARK: [(u32, &[u8]); 7] = icon_sizes!("calepin");
+const ICON_WHITE: [(u32, &[u8]); 7] = icon_sizes!("calepin-mono");
+const ICON_DARK_SVG: &[u8] = include_bytes!("../../assets/icon/calepin.svg");
+const ICON_WHITE_SVG: &[u8] = include_bytes!("../../assets/icon/calepin-mono.svg");
+
+static ICON_IS_WHITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The dark or white icon at a given size, as a GPUI image.
+fn icon_variant(white: bool, size: u32) -> Arc<gpui::Image> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(bool, u32), Arc<gpui::Image>>>> = std::sync::OnceLock::new();
+    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .entry((white, size))
+        .or_insert_with(|| {
+            let list = if white { &ICON_WHITE } else { &ICON_DARK };
+            let bytes = list.iter().find(|(t, _)| *t == size).map(|(_, b)| *b).unwrap_or(list[3].1);
+            Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.to_vec()))
+        })
+        .clone()
+}
+
+/// The title bar's icon: the one chosen in the settings.
+fn title_icon() -> Arc<gpui::Image> {
+    icon_variant(ICON_IS_WHITE.load(std::sync::atomic::Ordering::Relaxed), 64)
+}
+
+/// Installs the chosen icon into the user's icon theme
+/// (~/.local/share/icons/hicolor): the menu, dock and taskbar pick it up.
+/// The launcher is touched so GNOME rereads it.
+fn install_icon(white: bool) -> Result<(), String> {
+    ICON_IS_WHITE.store(white, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    return Ok(());
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
+        .ok_or("data folder not found")?;
+    let theme = data.join("icons/hicolor");
+    for (t, bytes) in if white { &ICON_WHITE } else { &ICON_DARK } {
+        let d = theme.join(format!("{t}x{t}/apps"));
+        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        std::fs::write(d.join("calepin.png"), bytes).map_err(|e| e.to_string())?;
+    }
+    let d = theme.join("scalable/apps");
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    std::fs::write(d.join("calepin.svg"), if white { ICON_WHITE_SVG } else { ICON_DARK_SVG }).map_err(|e| e.to_string())?;
+    let _ = std::process::Command::new("gtk-update-icon-cache")
+        .args(["-q", "-t", "-f"])
+        .arg(&theme)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    let launcher = data.join("applications/calepin.desktop");
+    if let Ok(c) = std::fs::read(&launcher) {
+        let _ = std::fs::write(&launcher, c);
+    }
+    Ok(())
+}
+
+impl Render for Calepin {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::env::var_os("CALEPIN_DEBUG_RENDERS").is_some() {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static N: AtomicU64 = AtomicU64::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            if n % 50 == 0 {
+                eprintln!("render #{n} at {:?}", std::time::SystemTime::now());
+            }
+        }
+        let compact = window.viewport_size().width < px(700.);
+        if compact != self.compact {
+            self.compact = compact;
+            self.drawer = false;
+        }
+        let started = std::time::Instant::now();
+        let main: AnyElement = match self.view {
+            View::Timeline => self.render_timeline(cx),
+            View::Tasks => self.render_tasks(cx),
+            View::Photos => self.render_photos(cx),
+            View::Trash => self.render_trash(cx),
+            View::Settings => self.render_settings(cx),
+            View::Notes if compact && self.phone_note && self.selected.is_some() => self.render_editor(window, cx),
+            View::Notes if compact => self.render_list(cx).into_any_element(),
+            View::Notes => div()
+                .flex()
+                .size_full()
+                .child(self.render_list(cx))
+                .child(div().flex_1().min_w(px(0.)).h_full().child(self.render_editor(window, cx)))
+                .into_any_element(),
+        };
+        let viewer = self.render_photo_viewer(cx);
+        let score = self.render_score().into_any_element();
+        let rail = (!compact || self.drawer).then(|| self.render_rail(cx).into_any_element());
+        if std::env::var_os("CALEPIN_DEBUG_RENDERS").is_some() {
+            eprintln!("render {:?} in {:?}", self.view, started.elapsed());
+        }
+        let top_bar = compact.then(|| self.render_phone_bar(cx));
+        let app = div()
+            .id("calepin")
+            .key_context("Calepin")
+            .on_action(cx.listener(|this, _: &NewNote, window, cx| this.new_note(window, cx)))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.view = View::Notes;
+                this.search.update(cx, |s, cx| s.focus(window, cx));
+                cx.notify();
+            }))
+            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(th().bg)
+            .text_color(th().text)
+            .font_family(super::theme::FONT)
+            .children(top_bar)
+            .child(if compact {
+                // Phone: one column; the rail slides over it.
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(div().relative().size_full().overflow_hidden().bg(th().main).child(main).children(viewer))
+                    .when(!(self.view == View::Notes && self.phone_note && self.selected.is_some()), |d| d.child(self.render_glass_plus(cx)))
+                    .when_some(rail, |d, rail| {
+                        d.child(
+                            div()
+                                .id("tiroir-fond")
+                                .absolute()
+                                .inset_0()
+                                .bg(gpui::hsla(0., 0., 0., 0.3))
+                                // Clicks stop here: nothing underneath reacts.
+                                .occlude()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.drawer = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("tiroir")
+                                .occlude()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .h_full()
+                                .overflow_hidden()
+                                .border_r_1()
+                                .border_color(th().rule)
+                                .shadow_lg()
+                                .child(self.frosted_copy())
+                                .child({
+                                    let frame = self.drawer_frame.clone();
+                                    let vue = cx.entity().downgrade();
+                                    gpui::canvas(
+                                        move |b, _, cx| {
+                                            if frame.get().map(|f| f.origin) != Some(b.origin) {
+                                                frame.set(Some(b));
+                                                let _ = vue.update(cx, |_, cx| cx.notify());
+                                            }
+                                        },
+                                        |_, _, _, _| {},
+                                    )
+                                    .absolute()
+                                    .size_full()
+                                })
+                                // Any choice in the drawer closes it (before the item acts).
+                                .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                                    this.drawer = false;
+                                    this.phone_note = false;
+                                    cx.notify();
+                                }))
+                                .child(rail),
+                        )
+                    })
+            } else {
+                div().flex().flex_1().min_h(px(0.)).children(rail).child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .h_full()
+                        .p(px(8.))
+                        .pl(px(0.))
+                        .child(div().relative().size_full().rounded(px(12.)).overflow_hidden().bg(th().main).child(main).children(viewer)),
+                )
+            })
+            .child(score)
+            .when_some(self.scribble.clone(), |d, s| d.child(s));
+        if !super::client_frame() {
+            return app.into_any_element();
+        }
+        // Jasette's frame: our title bar (move, double-click, window buttons)
+        // and resizable edges.
+        gpui_component::window_border().shadow_size(px(0.)).child(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .bg(th().bg)
+                .child(
+                    gpui_component::TitleBar::new().bg(th().rail).border_color(th().rule).child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .font_family(super::theme::FONT)
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(th().text)
+                            // The white-tile app icon, as Jasette's title bar.
+                            .child(img(title_icon()).size(px(18.)))
+                            .child("Calepin"),
+                    ),
+                )
+                .child(div().flex_1().min_h(px(0.)).child(app)),
+        )
+        .into_any_element()
+    }
+}

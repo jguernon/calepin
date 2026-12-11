@@ -1,0 +1,57 @@
+[package]
+name = "calepin"
+version = "0.1.0"
+authors = ["Jonathan Guernon"]
+edition = "2024"
+description = "Calepin : notes et tâches, avec connecteur MCP, synchro par code et look sombre de Jasette (Rust + GPUI)"
+license = "AGPL-3.0-or-later"
+default-run = "calepin"
+
+[lib]
+name = "calepin"
+path = "src/lib.rs"
+
+[[bin]]
+name = "calepin"
+path = "src/main.rs"
+
+# Calepin without a window, always on: the other devices sync through it
+# from anywhere (Tailscale). No GPUI: runs on a headless machine.
+[[bin]]
+name = "calepin-serveur"
+path = "src/bin/calepin-serveur.rs"
+
+
+[dependencies]
+# Interface (mêmes versions que Jasette)
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui-component = "0.11.0"
+gpui-base = "0.11.0"
+gpui-kit-assets = "0.11.0"
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["wayland", "x11", "font-kit"] }
+lsp-types = { version = "0.97", features = ["proposed"] }
+anyhow = "1"
+
+# Données
+rusqlite = { version = "0.42", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+uuid = { version = "1", features = ["v4"] }
+dirs = "6"
+
+# Synchro chiffrée par code
+ring = "0.17"
+base64 = "0.22"
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip", "json"] }
+tiny_http = "0.12"
+
+# Import
+zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
+flate2 = "1"
+walkdir = "2"
+quick-xml = "0.41"
+
+# Images collées et gribouillis
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+tiny-skia = "0.11"

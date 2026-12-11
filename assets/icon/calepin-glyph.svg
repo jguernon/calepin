@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="76 72 368 368" width="368" height="368">
+  <!-- Calepin's icon glyph in one colour (the UI tints it): the notebook and
+       the pen of calepin.svg, without the tile. Where the icon has white
+       (the pen's band, the gap before its sharpened tip) and the cut-out
+       border around the pen, this one is empty. -->
+  <defs>
+    <g id="stylo" transform="translate(322 276) rotate(40)">
+      <path d="M-48 40V-112A48 48 0 0 1 48 -112V40L8 132Q0 148 -8 132Z"/>
+    </g>
+    <mask id="mCarnet" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#fff"/>
+      <use href="#stylo" fill="#000" stroke="#000" stroke-width="28" stroke-linejoin="round"/>
+    </mask>
+    <mask id="mStylo" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#fff"/>
+      <g transform="translate(322 276) rotate(40)" fill="#000">
+        <rect x="-60" y="-96" width="120" height="22"/>
+        <rect x="-60" y="30" width="120" height="16"/>
+      </g>
+    </mask>
+  </defs>
+  <g fill="#fff" mask="url(#mCarnet)">
+    <rect x="112" y="104" width="220" height="300" rx="44"/>
+    <rect x="84" y="154" width="64" height="30" rx="15"/>
+    <rect x="84" y="239" width="64" height="30" rx="15"/>
+    <rect x="84" y="324" width="64" height="30" rx="15"/>
+  </g>
+  <use href="#stylo" fill="#fff" mask="url(#mStylo)"/>
+</svg>
