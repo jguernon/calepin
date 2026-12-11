@@ -183,7 +183,7 @@ instead, or an email asks), paste:
 
 ## 5. Content rating (IARC questionnaire)
 
-- Email: **TO FILL IN** (same as Jasette's)
+- Email: guernon@gmail.com (same as Jasette)
 - Category: **« Utility, Productivity, Communication, or Other »**.
 
 | Question | Answer |

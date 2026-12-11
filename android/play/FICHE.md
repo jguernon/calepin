@@ -35,7 +35,7 @@ or screenshots.
 | Type | App (not a game) |
 | Category | **Productivity** |
 | Tags | Note taking, To-do list, Productivity (pick from the proposed list, up to 5) |
-| Contact email (public, required) | **TO FILL IN** (an address you are willing to show publicly; the same as Jasette's is fine) |
+| Contact email (public, required) | guernon@gmail.com (same as Jasette) |
 | Phone | (leave empty) |
 | Website | https://jonathanguernon.net/calepin/ |
 | Privacy policy | https://jonathanguernon.net/calepin/confidentialite.html (Play takes one URL per app: make the French page link to `privacy.html` for English) |
