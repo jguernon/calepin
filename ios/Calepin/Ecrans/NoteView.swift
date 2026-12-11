@@ -1,0 +1,362 @@
+import PhotosUI
+import SwiftUI
+
+/// The open note's text being edited (saved 500 ms after the last keystroke, as the desktop).
+@MainActor
+@Observable
+final class Edition {
+    let id: String
+    var titre: String
+    var corps: String
+    var sale = false
+    /// The note's tasks instead of its text.
+    var vueTaches = false
+    /// A new note: the text takes the keyboard.
+    let nouvelle: Bool
+    /// Goes up when the text is replaced from outside the editor (toggle, conversion, sync).
+    private(set) var remplacements = 0
+    @ObservationIgnored private var minuterie: Task<Void, Never>?
+
+    init(_ n: Note) {
+        id = n.id
+        titre = n.title
+        corps = n.body
+        nouvelle = n.title.isEmpty && Depot.shared.m.note(n.id) == nil
+        #if DEBUG
+        vueTaches = Essai.tachesNote
+        #endif
+    }
+
+    func enregistrer() {
+        minuterie?.cancel()
+        guard sale else { return }
+        sale = false
+        Depot.shared.enregistrer(id, titre, corps)
+    }
+
+    /// Typed: saved 500 ms after the last change.
+    func modifie() {
+        sale = true
+        minuterie?.cancel()
+        minuterie = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            if !Task.isCancelled { self?.enregistrer() }
+        }
+    }
+
+    /// Replaces the whole text (task toggles, conversions) and saves right away.
+    func remplacer(_ texte: String) {
+        corps = texte
+        remplacements += 1
+        sale = true
+        enregistrer()
+    }
+
+    /// An outside change (sync) follows, unless the note is being edited.
+    func suivre(_ n: Note) {
+        guard !sale else { return }
+        if n.body != corps {
+            corps = n.body
+            remplacements += 1
+        }
+        if n.title != titre { titre = n.title }
+    }
+}
+
+// MARK: - the note's bar
+
+struct BarreNote: View {
+    let note: Note
+    let edition: Edition
+    @State private var confirmer: Confirmation?
+    @State private var dossier = false
+    @State private var photo: PhotosPickerItem?
+
+    var body: some View {
+        BarreHaut(gauche: AnyView(IconeBouton(icone: Icone.retour, description: t("Retour"), taille: 22) {
+            edition.enregistrer()
+            Depot.shared.ouverte = nil
+        })) {
+            Button { dossier = true } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Image(systemName: Icone.dossier).font(.system(size: 12)).foregroundStyle(P.textePale)
+                        Text(note.folder.isEmpty ? t("Aucun dossier") : note.folder).font(.system(size: 14)).foregroundStyle(P.texte).lineLimit(1)
+                    }
+                    Text(fe("modifiée ", "edited ") + dateLongue(note.modified)).font(.system(size: 12)).foregroundStyle(P.textePale).lineLimit(1)
+                }
+                .padding(.horizontal, 4).padding(.vertical, 2)
+            }
+            .buttonStyle(.plain)
+        } actions: {
+            PhotosPicker(selection: $photo, matching: .images) {
+                Image(systemName: Icone.ajouterImage).font(.system(size: 18)).foregroundStyle(P.icone).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(t("Ajouter une photo"))
+            IconeBouton(icone: note.pinned ? Icone.desepingler : Icone.epingle, description: t("Épingler"),
+                        teinte: note.pinned ? P.averti : P.icone, taille: 18) {
+                edition.enregistrer()
+                if Depot.shared.m.note(note.id) != nil { Depot.shared.epingler(note.id) }
+            }
+            IconeBouton(icone: Icone.corbeille, description: t("Mettre à la corbeille"), taille: 18) {
+                confirmer = Confirmation(titre: t("Mettre à la corbeille ?"), texte: t("La note va dans la corbeille : on peut la restaurer de là."),
+                                         action: t("Corbeille")) {
+                    edition.enregistrer()
+                    Depot.shared.mettreALaCorbeille(note.id)
+                }
+            }
+        }
+        .confirmation($confirmer)
+        .sheet(isPresented: $dossier) { DialogueDossier(note: note) }
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            photo = nil
+            Task {
+                guard let octets = try? await item.loadTransferable(type: Data.self) else {
+                    Depot.shared.annoncer(t("Image illisible"))
+                    return
+                }
+                edition.enregistrer()
+                if let nouveau = Depot.shared.ajouterImage(edition.id, octets, edition.titre, edition.corps) {
+                    edition.corps = nouveau
+                    edition.sale = false
+                    edition.remplacer(nouveau)
+                }
+            }
+        }
+    }
+}
+
+/// Files the note in a folder ("Travail/Clients"): typed, or picked among the existing ones.
+struct DialogueDossier: View {
+    let note: Note
+    @State private var texte: String
+    @Environment(\.dismiss) private var fermer
+
+    init(note: Note) {
+        self.note = note
+        _texte = State(initialValue: note.folder)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button(t("Annuler")) { fermer() }.foregroundStyle(P.texte)
+                Spacer()
+                Text(t("Dossier")).font(.system(size: 17, weight: .semibold)).foregroundStyle(P.texteFort)
+                Spacer()
+                Button(t("Classer")) {
+                    Depot.shared.changerDossier(note.id, texte)
+                    fermer()
+                }
+                .foregroundStyle(P.accent).fontWeight(.semibold)
+            }
+            ChampTexte(texte: $texte, indication: t("Aucun dossier (ex. : Travail/Clients)"))
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Depot.shared.dossiers, id: \.0) { f, _ in
+                        Button { texte = f } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: Icone.dossier).font(.system(size: 15)).foregroundStyle(P.icone)
+                                Text(f).font(.system(size: 15)).foregroundStyle(f == texte ? P.texteFort : P.texte)
+                                Spacer()
+                                if f == texte { Image(systemName: Icone.coche).foregroundStyle(P.accent) }
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(P.menu.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .presentationBackground(P.menu)
+    }
+}
+
+// MARK: - the note's page
+
+struct EcranNote: View {
+    let note: Note
+    let edition: Edition
+    @State private var depot = Depot.shared
+    @FocusState private var titreActif: Bool
+
+    var body: some View {
+        let texte = edition.corps
+        let taches = Analyse.taches(texte)
+        let enTaches = edition.vueTaches && !taches.isEmpty
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("", text: Binding(get: { edition.titre }, set: {
+                    edition.titre = $0.replacingOccurrences(of: "\n", with: " ")
+                    edition.modifie()
+                }), prompt: Text(note.titreAffiche.isEmpty ? t("Titre") : note.titreAffiche).foregroundStyle(P.textePale.opacity(0.6)),
+                axis: .vertical)
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(P.texteFort)
+                .tint(P.accent)
+                .lineLimit(1...4)
+                .focused($titreActif)
+                .submitLabel(.next)
+                Bannieres(note: note, edition: edition)
+                if !taches.isEmpty {
+                    let faites = taches.filter(\.faite).count
+                    Segments {
+                        Segment(icone: Icone.carnet, libelle: t("Note"), choisi: !enTaches) { edition.vueTaches = false }
+                        Segment(icone: Icone.taches, libelle: fe("Tâches ", "Tasks ") + "\(faites)/\(taches.count)", choisi: enTaches) {
+                            edition.enregistrer()
+                            edition.vueTaches = true
+                        }
+                    }
+                }
+                if enTaches {
+                    VStack(spacing: 2) {
+                        ForEach(taches, id: \.self) { tache in
+                            RangeeTache(tache: tache) { edition.remplacer(Analyse.basculer(edition.corps, tache.ligne)) }
+                        }
+                    }
+                } else {
+                    EditeurNote(edition: edition, secretsOui: note.secretsYes, secretsNon: note.secretsNo)
+                    let images = depot.images[note.id] ?? []
+                    ForEach(images) { i in
+                        Vignette(info: i, ajuster: true)
+                            .frame(maxWidth: .infinity)
+                            .frame(maxHeight: 420)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                }
+                Spacer().frame(height: 160)
+            }
+            .padding(.horizontal, 18).padding(.top, 6)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(P.fil)
+        .onChange(of: note) { _, n in edition.suivre(n) }
+        .onDisappear { edition.enregistrer() }
+    }
+}
+
+/// A task row (the desktop's `task_row`): checkbox, text that wraps under its first line, due chip.
+struct RangeeTache: View {
+    let tache: Analyse.Tache
+    let action: () -> Void
+
+    var body: some View {
+        let due = tache.faite ? nil : Echeances.dansTexte(tache.texte, Jour.aujourdhui)
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: tache.faite ? Icone.caseCochee : Icone.caseVide).font(.system(size: 18))
+                    .foregroundStyle(tache.faite ? P.succes : P.icone).padding(.top, 1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tache.texte).font(.system(size: 15)).foregroundStyle(tache.faite ? P.textePale : P.texteFort)
+                        .strikethrough(tache.faite).lineSpacing(3).multilineTextAlignment(.leading)
+                    if let due { PuceEcheance(due: due) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(RangeeStyle())
+    }
+}
+
+/// The smart banners (the desktop's `render_banners`): password question, bullets → tasks.
+struct Bannieres: View {
+    let note: Note
+    let edition: Edition
+    @State private var ecartees: Set<Int> = []
+
+    var body: some View {
+        let texte = edition.corps
+        let question = Secrets.detecter(texte).first {
+            let e = Secrets.empreinte($0.valeur)
+            return $0.genre == .motDePasse && !note.secretsYes.contains(e) && !note.secretsNo.contains(e)
+        }
+        if let q = question {
+            let montre = String(q.valeur.unicodeScalars.prefix(3)) + "•••"
+            Bandeau(couleur: P.averti) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(fe("« \(montre) » ressemble à un mot de passe. Est-ce un mot de passe?", "“\(montre)” looks like a password. Is it one?"))
+                        .font(.system(size: 14)).foregroundStyle(P.texte)
+                    HStack(spacing: 8) {
+                        Bouton(libelle: t("Oui, le cacher"), primaire: true) {
+                            edition.sale = true
+                            edition.enregistrer()
+                            Depot.shared.repondreSecret(note.id, q.valeur, true)
+                        }
+                        Bouton(libelle: t("Non")) {
+                            edition.sale = true
+                            edition.enregistrer()
+                            Depot.shared.repondreSecret(note.id, q.valeur, false)
+                        }
+                    }
+                }
+            }
+        }
+        if let suite = Analyse.suitesDePuces(texte).first(where: { !ecartees.contains($0.lowerBound) }) {
+            Bandeau(couleur: P.succes) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(fe("\(suite.count) points détectés. En faire des tâches?", "\(suite.count) bullet points found. Make them tasks?"))
+                        .font(.system(size: 14)).foregroundStyle(P.texte)
+                    HStack(spacing: 8) {
+                        Bouton(libelle: t("Transformer"), primaire: true) {
+                            edition.remplacer(Analyse.pucesEnTaches(edition.corps, suite))
+                            Depot.shared.annoncer(t("Transformé en tâches"))
+                        }
+                        Bouton(libelle: t("Non merci")) { ecartees.insert(suite.lowerBound) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - pictures
+
+private let cacheImages = NSCache<NSString, UIImage>()
+
+/// A note's picture (its scribbles burnt in), loaded off the main thread at about `cote` px.
+struct Vignette: View {
+    let info: ImageInfo
+    var ajuster = false
+    var cote: CGFloat = 1080
+    @State private var image: UIImage?
+
+    var body: some View {
+        let cle = "\(info.id)@\(info.modified)@\(Int(cote))" as NSString
+        Group {
+            if let img = image ?? cacheImages.object(forKey: cle) {
+                if ajuster {
+                    Image(uiImage: img).resizable().aspectRatio(contentMode: .fit)
+                } else {
+                    Color.clear.overlay(Image(uiImage: img).resizable().aspectRatio(contentMode: .fill)).clipped()
+                }
+            } else {
+                P.surface.aspectRatio(ajuster ? 4 / 3 : nil, contentMode: .fit)
+            }
+        }
+        .task(id: cle) {
+            if cacheImages.object(forKey: cle) != nil { return }
+            let m = Depot.shared.m!
+            let c = cote
+            let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let fm = FileManager.default
+                let url = fm.fileExists(atPath: m.cheminImage(info.id).path) ? m.cheminImage(info.id) : m.cheminOriginal(info.id)
+                guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: c,
+                                             kCGImageSourceCreateThumbnailWithTransform: true]
+                return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary).map { UIImage(cgImage: $0) }
+            }.value
+            if let img {
+                cacheImages.setObject(img, forKey: cle)
+                image = img
+            }
+        }
+    }
+}

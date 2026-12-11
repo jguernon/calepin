@@ -1,0 +1,414 @@
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+/// Editor line height (the desktop's `inline::LINE`).
+private let LIGNE: CGFloat = 25
+
+/// The note's text (Android's `Editeur` + `Superpositions`): hashtags
+/// colored, picture lines pale, confirmed passwords covered by a frosted
+/// pill (a tap copies, touch and hold shows it), and a « Copier » pill at the
+/// end of every credential line. A UITextView that grows with its text,
+/// inside the note's SwiftUI scroll view.
+struct EditeurNote: UIViewRepresentable {
+    let edition: Edition
+    let secretsOui: [String]
+    let secretsNon: [String]
+
+    func makeCoordinator() -> Coordinateur { Coordinateur(edition) }
+
+    func makeUIView(context: Context) -> ConteneurEditeur {
+        let v = ConteneurEditeur()
+        v.texte.delegate = context.coordinator
+        v.texte.text = edition.corps
+        v.styler()
+        context.coordinator.vue = v
+        context.coordinator.remplacements = edition.remplacements
+        if edition.nouvelle {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { v.texte.becomeFirstResponder() }
+        }
+        return v
+    }
+
+    func updateUIView(_ v: ConteneurEditeur, context: Context) {
+        let c = context.coordinator
+        c.edition = edition
+        // Replaced from outside (task toggle, conversion, picture, sync): the new text, caret kept.
+        if c.remplacements != edition.remplacements || (v.texte.text != edition.corps && !v.texte.isFirstResponder) {
+            c.remplacements = edition.remplacements
+            if v.texte.text != edition.corps {
+                let sel = v.texte.selectedRange
+                v.texte.text = edition.corps
+                v.texte.selectedRange = NSRange(location: min(sel.location, (edition.corps as NSString).length), length: 0)
+                v.styler()
+                v.invalidateIntrinsicContentSize()
+            }
+        }
+        if v.secretsOui != secretsOui || v.secretsNon != secretsNon {
+            v.secretsOui = secretsOui
+            v.secretsNon = secretsNon
+            v.setNeedsLayout()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ConteneurEditeur, context: Context) -> CGSize? {
+        let l = proposal.width ?? UIScreen.main.bounds.width - 36
+        let h = uiView.texte.sizeThatFits(CGSize(width: l, height: .greatestFiniteMagnitude)).height
+        return CGSize(width: l, height: max(320, ceil(h)))
+    }
+
+    @MainActor
+    final class Coordinateur: NSObject, UITextViewDelegate {
+        var edition: Edition
+        weak var vue: ConteneurEditeur?
+        var remplacements = 0
+
+        init(_ e: Edition) { edition = e }
+
+        func textViewDidChange(_ tv: UITextView) {
+            guard let v = vue else { return }
+            if tv.markedTextRange == nil { v.styler() }
+            edition.corps = tv.text
+            edition.modifie()
+            v.invalidateIntrinsicContentSize()
+            v.setNeedsLayout()
+            suivreCurseur(tv)
+        }
+
+        func textViewDidChangeSelection(_ tv: UITextView) { suivreCurseur(tv) }
+
+        func textViewDidEndEditing(_ tv: UITextView) { edition.enregistrer() }
+
+        /// The caret stays visible above the keyboard: the enclosing scroll view follows it.
+        private func suivreCurseur(_ tv: UITextView) {
+            guard tv.isFirstResponder, let fin = tv.selectedTextRange?.end else { return }
+            DispatchQueue.main.async {
+                var s: UIView? = tv.superview
+                while let x = s, !(x is UIScrollView) { s = x.superview }
+                guard let defile = s as? UIScrollView else { return }
+                let r = tv.caretRect(for: fin).insetBy(dx: 0, dy: -24)
+                defile.scrollRectToVisible(tv.convert(r, to: defile), animated: false)
+            }
+        }
+    }
+}
+
+/// The text view and, above it, the layer of pills (they take touches, the rest goes through).
+final class ConteneurEditeur: UIView {
+    let texte = UITextView()
+    private let calque = CalquePassant()
+    var secretsOui: [String] = []
+    var secretsNon: [String] = []
+    private var pilules: [String: UIView] = [:]
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        texte.isScrollEnabled = false
+        texte.backgroundColor = .clear
+        texte.textContainerInset = .zero
+        texte.textContainer.lineFragmentPadding = 0
+        texte.font = .systemFont(ofSize: 16)
+        texte.textColor = P.U.texte
+        texte.tintColor = P.U.accent
+        texte.keyboardAppearance = .dark
+        texte.keyboardDismissMode = .interactive
+        texte.dataDetectorTypes = []
+        texte.typingAttributes = ConteneurEditeur.base
+        addSubview(texte)
+        addSubview(calque)
+        let indication = UILabel()
+        indication.tag = 77
+        indication.text = t("Écris… #hashtag pour classer, - pour une liste")
+        indication.font = .systemFont(ofSize: 16)
+        indication.textColor = P.U.textePale
+        indication.numberOfLines = 0
+        insertSubview(indication, belowSubview: texte)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    static let paragraphe: NSParagraphStyle = {
+        let p = NSMutableParagraphStyle()
+        p.minimumLineHeight = LIGNE
+        p.maximumLineHeight = LIGNE
+        return p
+    }()
+
+    static let base: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: 16), .foregroundColor: P.U.texte, .paragraphStyle: paragraphe,
+        .baselineOffset: (LIGNE - UIFont.systemFont(ofSize: 16).lineHeight) / 4,
+    ]
+
+    /// Hashtags in the tag color, picture lines pale (the desktop's text decorations).
+    func styler() {
+        let s = texte.textStorage
+        let tout = NSRange(location: 0, length: s.length)
+        let sel = texte.selectedRange
+        s.beginEditing()
+        s.setAttributes(ConteneurEditeur.base, range: tout)
+        let corps = texte.text ?? ""
+        for tg in Analyse.tags(corps) where tg.fin <= s.length {
+            s.addAttributes([.foregroundColor: P.U.tag, .font: UIFont.systemFont(ofSize: 16, weight: .medium)],
+                            range: NSRange(location: tg.debut, length: tg.fin - tg.debut))
+        }
+        var debut = 0
+        for l in Analyse.decoupeInclusive(corps) {
+            let n = l.longueur
+            if Analyse.idImage(l) != nil {
+                let lg = l.hasSuffix("\n") ? n - 1 : n
+                s.addAttributes([.foregroundColor: P.U.textePale.withAlphaComponent(0.6), .font: UIFont.systemFont(ofSize: 12)],
+                                range: NSRange(location: debut, length: lg))
+            }
+            debut += n
+        }
+        s.endEditing()
+        texte.selectedRange = sel
+        texte.typingAttributes = ConteneurEditeur.base
+        viewWithTag(77)?.isHidden = !corps.isEmpty
+        setNeedsLayout()
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: texte.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        texte.frame = bounds
+        calque.frame = bounds
+        if let l = viewWithTag(77) {
+            l.frame = CGRect(x: 0, y: 0, width: bounds.width, height: l.sizeThatFits(CGSize(width: bounds.width, height: 200)).height)
+        }
+        placerPilules()
+    }
+
+    /// The password pills and copy pills (Android's `Superpositions`).
+    private func placerPilules() {
+        let corps = texte.text ?? ""
+        let n = (corps as NSString).length
+        var gardees = Set<String>()
+        var lignesCopie = Set<Int>()
+        let debuts: [Int] = {
+            var d = [0]
+            for (i, c) in corps.utf16.enumerated() where c == 10 { d.append(i + 1) }
+            return d
+        }()
+        for (k, c) in Secrets.detecter(corps).enumerated() {
+            let e = Secrets.empreinte(c.valeur)
+            let confirme = secretsOui.contains(e)
+            if c.genre == .motDePasse && !confirme { continue }
+            if c.genre != .motDePasse && secretsNon.contains(e) { continue }
+            if c.fin > n { continue }
+            if c.genre == .motDePasse {
+                for (j, r) in rectangles(c.debut, c.fin).enumerated() {
+                    let cle = "s\(k)-\(j)-\(c.valeur.hashValue)"
+                    gardees.insert(cle)
+                    let p = (pilules[cle] as? PiluleSecrete) ?? {
+                        let x = PiluleSecrete(valeur: c.valeur)
+                        self.calque.addSubview(x)
+                        self.pilules[cle] = x
+                        return x
+                    }()
+                    p.frame = CGRect(x: r.minX - 2, y: r.minY + 1, width: r.width + 6, height: LIGNE - 2)
+                }
+            }
+            // One copy pill per line, after its text.
+            guard let li = debuts.lastIndex(where: { $0 <= c.debut }), lignesCopie.insert(li).inserted else { continue }
+            let finLigne = li + 1 < debuts.count ? debuts[li + 1] - 1 : n
+            guard let pos = texte.position(from: texte.beginningOfDocument, offset: finLigne) else { continue }
+            let caret = texte.caretRect(for: pos)
+            let quoi: String
+            switch c.genre {
+            case .motDePasse: quoi = t("Mot de passe")
+            case .courriel: quoi = t("Courriel")
+            case .utilisateur: quoi = t("Utilisateur")
+            }
+            let cle = "c\(li)-\(c.valeur.hashValue)"
+            gardees.insert(cle)
+            let p = (pilules[cle] as? PiluleCopier) ?? {
+                let x = PiluleCopier()
+                self.calque.addSubview(x)
+                self.pilules[cle] = x
+                return x
+            }()
+            p.configurer(valeur: c.valeur, quoi: quoi, secret: c.genre == .motDePasse)
+            let l = p.largeur
+            let ligneHaut = floor(caret.midY / LIGNE) * LIGNE
+            p.frame = CGRect(x: max(0, min(caret.maxX + 12, bounds.width - l)), y: ligneHaut + 1, width: l, height: LIGNE - 2)
+        }
+        for (cle, v) in pilules where !gardees.contains(cle) {
+            v.removeFromSuperview()
+            pilules[cle] = nil
+        }
+    }
+
+    /// One rectangle per visual line of a range.
+    private func rectangles(_ debut: Int, _ fin: Int) -> [CGRect] {
+        guard let a = texte.position(from: texte.beginningOfDocument, offset: debut),
+              let b = texte.position(from: texte.beginningOfDocument, offset: fin),
+              let r = texte.textRange(from: a, to: b) else { return [] }
+        return texte.selectionRects(for: r).map(\.rect).filter { $0.width > 0.5 && $0.height > 0.5 }
+            .map { CGRect(x: $0.minX, y: floor($0.midY / LIGNE) * LIGNE, width: $0.width, height: LIGNE) }
+    }
+}
+
+/// Lets touches through, except on its pills.
+final class CalquePassant: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let v = super.hitTest(point, with: event)
+        return v === self ? nil : v
+    }
+}
+
+@MainActor
+func copier(_ valeur: String, _ quoi: String, secret: Bool) {
+    if secret {
+        // A password: local only (no Handoff) and gone after two minutes.
+        UIPasteboard.general.setItems([[UTType.plainText.identifier: valeur]],
+                                      options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+    } else {
+        UIPasteboard.general.string = valeur
+    }
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    Depot.shared.annoncer(fe("\(quoi) copié", "\(quoi) copied"))
+}
+
+/// A hidden password: soft smears drifting slowly under a frosted pill, so
+/// they only show softened through the frost (the desktop's `blur()`).
+/// Touch and hold shows the password; a tap copies it.
+final class PiluleSecrete: UIView {
+    let valeur: String
+    private let flou = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let fond = UIView()
+    private var taches: [CAGradientLayer] = []
+
+    init(valeur: String) {
+        self.valeur = valeur
+        super.init(frame: .zero)
+        clipsToBounds = true
+        fond.backgroundColor = P.U.champ
+        addSubview(fond)
+        addSubview(flou)
+        flou.contentView.backgroundColor = P.U.champ.withAlphaComponent(0.35)
+        layer.borderWidth = 0.6
+        layer.borderColor = UIColor.white.withAlphaComponent(0.10).cgColor
+        isAccessibilityElement = true
+        accessibilityLabel = t("Mot de passe")
+        accessibilityHint = t("Toucher : copier · garder le doigt : voir")
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toucher)))
+        let appui = UILongPressGestureRecognizer(target: self, action: #selector(appuyer(_:)))
+        appui.minimumPressDuration = 0.35
+        addGestureRecognizer(appui)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+        fond.frame = bounds
+        flou.frame = bounds
+        let marge: CGFloat = 8
+        let n = max(2, Int(ceil((bounds.width - 2 * marge) / 20)))
+        if taches.count != n {
+            taches.forEach { $0.removeFromSuperlayer() }
+            taches = (0..<n).map { i in
+                let g = CAGradientLayer()
+                g.type = .radial
+                let gris = UIColor(white: 0.85, alpha: 1)
+                g.colors = [gris.withAlphaComponent(0.75).cgColor, gris.withAlphaComponent(0.34).cgColor, gris.withAlphaComponent(0).cgColor]
+                g.locations = [0, 0.55, 1]
+                g.startPoint = CGPoint(x: 0.5, y: 0.5)
+                g.endPoint = CGPoint(x: 1, y: 1)
+                fond.layer.addSublayer(g)
+                // The slow drift (4 s, as on Android), each smear out of phase.
+                let a = CABasicAnimation(keyPath: "position.x")
+                a.byValue = 5
+                a.duration = 2
+                a.autoreverses = true
+                a.repeatCount = .infinity
+                a.timeOffset = Double(i) * 0.67
+                a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                g.add(a, forKey: "derive")
+                let o = CABasicAnimation(keyPath: "opacity")
+                o.fromValue = 0.8
+                o.toValue = 1
+                o.duration = 2
+                o.autoreverses = true
+                o.repeatCount = .infinity
+                o.timeOffset = Double(i) * 1.1
+                g.add(o, forKey: "souffle")
+                return g
+            }
+        }
+        let pas = (bounds.width - 2 * marge) / CGFloat(n)
+        let lw = max(pas * 0.9, 10), lh: CGFloat = 10
+        for (i, g) in taches.enumerated() {
+            let cx = marge + CGFloat(i) * pas + pas / 2 - 2.5
+            g.frame = CGRect(x: cx - lw / 2, y: bounds.midY - lh / 2, width: lw, height: lh)
+        }
+    }
+
+    @objc private func toucher() { copier(valeur, t("Mot de passe"), secret: true) }
+
+    @objc private func appuyer(_ g: UILongPressGestureRecognizer) {
+        switch g.state {
+        case .began:
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            fond.isHidden = true
+            flou.isHidden = true
+            layer.borderWidth = 0
+        case .ended, .cancelled, .failed:
+            fond.isHidden = false
+            flou.isHidden = false
+            layer.borderWidth = 0.6
+        default: break
+        }
+    }
+}
+
+/// The « Copier » pill at the end of a credential line, the hidden password's height.
+final class PiluleCopier: UIView {
+    private let icone = UIImageView(image: UIImage(systemName: Icone.copier, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11)))
+    private let etiquette = UILabel()
+    private var valeur = ""
+    private var quoi = ""
+    private var secret = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = P.U.surface
+        icone.tintColor = P.U.icone
+        etiquette.text = t("Copier")
+        etiquette.font = .systemFont(ofSize: 12)
+        etiquette.textColor = P.U.texte
+        addSubview(icone)
+        addSubview(etiquette)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(toucher)))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configurer(valeur: String, quoi: String, secret: Bool) {
+        self.valeur = valeur
+        self.quoi = quoi
+        self.secret = secret
+        accessibilityLabel = "\(t("Copier")) · \(quoi)"
+        etiquette.text = t("Copier")
+    }
+
+    var largeur: CGFloat { 11 + 13 + 5 + etiquette.sizeThatFits(.zero).width + 11 }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+        icone.frame = CGRect(x: 11, y: (bounds.height - 13) / 2, width: 13, height: 13)
+        icone.contentMode = .scaleAspectFit
+        let w = etiquette.sizeThatFits(.zero).width
+        etiquette.frame = CGRect(x: 29, y: 0, width: w, height: bounds.height)
+    }
+
+    @objc private func toucher() { copier(valeur, quoi, secret: secret) }
+}

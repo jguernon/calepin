@@ -1,0 +1,268 @@
+import Foundation
+
+/// Text analysis of a note (port of Android's Analyse.kt, itself the
+/// desktop's src/analysis.rs): hashtags, word count, checkbox tasks, loose
+/// bullet lists that could become tasks. Ranges are UTF-16 offsets.
+enum Analyse {
+
+    // MARK: hashtags
+
+    private static func estCarTag(_ c: UInt16) -> Bool {
+        Car.estLettreOuChiffre(c) || c == Car.de("_") || c == Car.de("-") || c == Car.de("/")
+    }
+
+    /// Characters after which a `#` starts a word.
+    private static let avantMot = Set("([{,;:!?\"'«".utf16)
+
+    /// A hashtag: its range (including `#`) and its name (without `#`).
+    struct Tag: Equatable {
+        let debut: Int
+        let fin: Int
+        let nom: String
+    }
+
+    /// All hashtags of a text (`#` at the start of a word, letters/digits/`_-/`,
+    /// at least one letter). `# Title`, `#123`, `a#b` and URL fragments are not.
+    static func tags(_ texte: String) -> [Tag] {
+        let t = U16(texte)
+        var out: [Tag] = []
+        var i = 0
+        let diese = Car.de("#")
+        while i < t.count {
+            if t[i] == diese {
+                let debutMot = i == 0 || Car.estBlanc(t[i - 1]) || avantMot.contains(t[i - 1])
+                if debutMot {
+                    var j = i + 1
+                    while j < t.count && estCarTag(t[j]) { j += 1 }
+                    let len = j - (i + 1)
+                    let nom = t.sub(i + 1, j).rognerFin("-/_")
+                    if !nom.isEmpty && nom.utf16.contains(where: Car.estLettre) {
+                        out.append(Tag(debut: i, fin: i + 1 + nom.longueur, nom: nom))
+                        i += 1 + len
+                        continue
+                    }
+                }
+            }
+            i += 1
+        }
+        return out
+    }
+
+    /// The distinct hashtags of a text, lowercased, sorted.
+    static func hashtags(_ texte: String) -> [String] {
+        Array(Set(tags(texte).map { $0.nom.lowercased() })).sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }
+    }
+
+    // MARK: words
+
+    /// Words in a text (runs between ASCII blanks, as Java's `\\s+`, containing a letter or a digit).
+    static func mots(_ texte: String) -> Int {
+        let t = U16(texte)
+        var n = 0, dansMot = false, compte = false
+        for c in t.u {
+            if c == 32 || (9...13).contains(c) {
+                if dansMot && compte { n += 1 }
+                dansMot = false
+                compte = false
+            } else {
+                dansMot = true
+                if Car.estLettreOuChiffre(c) { compte = true }
+            }
+        }
+        if dansMot && compte { n += 1 }
+        return n
+    }
+
+    // MARK: tasks
+
+    /// A checkbox task: `- [ ] text` or `- [x] text`, `ligne` 0-based.
+    struct Tache: Equatable, Hashable {
+        let ligne: Int
+        let faite: Bool
+        let texte: String
+    }
+
+    private static func caseACocher(_ ligne: String) -> (Bool, String)? {
+        var t = ligne.rogneDebut
+        if t.hasPrefix("- ") || t.hasPrefix("* ") || t.hasPrefix("+ ") {
+            t = U16(t).sub(2)
+        } else {
+            return nil
+        }
+        if t.hasPrefix("[ ]") { return (false, U16(t).sub(3).rogne) }
+        if t.hasPrefix("[x]") || t.hasPrefix("[X]") { return (true, U16(t).sub(3).rogne) }
+        return nil
+    }
+
+    /// Lines like Rust's `str::lines()`: split on \n, a trailing \r dropped, no last empty line.
+    static func lignes(_ texte: String) -> [String] {
+        if texte.isEmpty { return [] }
+        var l = decoupe(texte).map { s -> String in
+            var x = s
+            if x.utf16.last == 13 { x = U16(x).sub(0, x.longueur - 1) }
+            return x
+        }
+        if texte.utf16.last == 10 { l.removeLast() }
+        return l
+    }
+
+    /// Splits on "\n" (UTF-16 level: "\r\n" stays "\r" + "\n").
+    private static func decoupe(_ texte: String) -> [String] {
+        let t = U16(texte)
+        var out: [String] = []
+        var debut = 0
+        for (i, c) in t.u.enumerated() where c == 10 {
+            out.append(t.sub(debut, i))
+            debut = i + 1
+        }
+        out.append(t.sub(debut))
+        return out
+    }
+
+    /// All checkbox tasks of a note, in order.
+    static func taches(_ texte: String) -> [Tache] {
+        lignes(texte).enumerated().compactMap { i, l in
+            caseACocher(l).map { Tache(ligne: i, faite: $0.0, texte: $0.1) }
+        }
+    }
+
+    /// Flips the checkbox on `ligne` (unchanged when the line is not a task).
+    static func basculer(_ texte: String, _ ligne: Int) -> String { cocher(texte, ligne, nil) }
+
+    /// Sets the checkbox on `ligne` to `faite` (or flips it when nil).
+    static func cocher(_ texte: String, _ ligne: Int, _ faite: Bool?) -> String {
+        var sb = ""
+        for (i, l) in decoupeInclusive(texte).enumerated() {
+            if i == ligne, let c = caseACocher(l.hasSuffix("\n") ? U16(l).sub(0, l.longueur - 1) : l) {
+                let etait = c.0
+                let maintenant = faite ?? !etait
+                if maintenant != etait {
+                    let (de, vers) = etait ? ("[x]", "[ ]") : ("[ ]", "[x]")
+                    if etait && l.contains("[X]") {
+                        sb += remplacerPremier(l, "[X]", vers)
+                    } else {
+                        sb += remplacerPremier(l, de, vers)
+                    }
+                    continue
+                }
+            }
+            sb += l
+        }
+        return sb
+    }
+
+    static func remplacerPremier(_ s: String, _ de: String, _ vers: String) -> String {
+        guard let r = s.range(of: de) else { return s }
+        return s.replacingCharacters(in: r, with: vers)
+    }
+
+    /// Like Rust's `split_inclusive('\n')`.
+    static func decoupeInclusive(_ texte: String) -> [String] {
+        let t = U16(texte)
+        var out: [String] = []
+        var debut = 0
+        for (i, c) in t.u.enumerated() where c == 10 {
+            out.append(t.sub(debut, i + 1))
+            debut = i + 1
+        }
+        if debut < t.count { out.append(t.sub(debut)) }
+        return out
+    }
+
+    private static let marques = ["[]", "☐", "□", "->", "=>", "→", "•", "◦", "▪", "‣", "·", "-", "*", "+", "–", "—", ">"]
+
+    /// Loose bullet markers people type: the item text, or nil. Checkboxes are not loose bullets.
+    private static func puceLibre(_ ligne: String) -> String? {
+        let t = ligne.rogneDebut
+        if caseACocher(t) != nil { return nil }
+        for m in marques where t.hasPrefix(m) {
+            let r = U16(t).sub(m.longueur).rogneDebut
+            if !r.isEmpty && (m != "-" || !r.hasPrefix("-")) { return r }
+        }
+        if t.hasPrefix("o ") {
+            let r = U16(t).sub(2).rogneDebut
+            return r.isEmpty ? nil : r
+        }
+        // "1. item", "1) item", "a) item", "a. item"
+        let u = U16(t)
+        var k = 0
+        func alnum(_ c: UInt16) -> Bool { (c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) }
+        while k < u.count && alnum(u[k]) { k += 1 }
+        let tete = u.sub(0, k)
+        if !tete.isEmpty && k <= 3 && (tete.utf16.allSatisfy(Car.estAsciiChiffre) || k == 1) {
+            let r = u.sub(k)
+            for s in [". ", ") ", "- "] where r.hasPrefix(s) {
+                let x = U16(r).sub(s.longueur).rogneDebut
+                return x.isEmpty ? nil : x
+            }
+        }
+        return nil
+    }
+
+    /// Runs of at least two consecutive loose bullet lines (0-based, end exclusive).
+    static func suitesDePuces(_ texte: String) -> [Range<Int>] {
+        var runs: [Range<Int>] = []
+        var debut: Int? = nil
+        let l = lignes(texte)
+        for (i, ligne) in l.enumerated() {
+            let puce = puceLibre(ligne) != nil
+            if puce && debut == nil {
+                debut = i
+            } else if !puce, let d = debut {
+                if i - d >= 2 { runs.append(d..<i) }
+                debut = nil
+            }
+        }
+        if let d = debut, l.count - d >= 2 { runs.append(d..<l.count) }
+        return runs
+    }
+
+    /// Turns the loose bullet lines in `lignes` into `- [ ] item`, keeping the indentation.
+    static func pucesEnTaches(_ texte: String, _ lignes: Range<Int>) -> String {
+        var sb = ""
+        for (i, l) in decoupeInclusive(texte).enumerated() {
+            if lignes.contains(i) {
+                let aNl = l.hasSuffix("\n")
+                let corps = aNl ? U16(l).sub(0, l.longueur - 1) : l
+                if let item = puceLibre(corps) {
+                    let u = U16(corps)
+                    var k = 0
+                    while k < u.count && Car.estBlanc(u[k]) { k += 1 }
+                    sb += u.sub(0, k) + "- [ ] " + item.rogneFin + (aNl ? "\n" : "")
+                    continue
+                }
+            }
+            sb += l
+        }
+        return sb
+    }
+
+    // MARK: titles
+
+    private static func titreCourt(_ texte: String) -> String {
+        let premiere = lignes(texte).map { $0.rogne }.first { !$0.isEmpty } ?? ""
+        let p = premiere.rognerDebut("#-* ")
+        let n = p.unicodeScalars.count
+        return n > 48 ? p.prefixe(48) + "…" : p
+    }
+
+    /// The title of a note: its explicit title, else its first non-empty line.
+    static func titreAffiche(_ titre: String, _ corps: String) -> String {
+        titre.estBlanc ? titreCourt(corps) : titre.rogne
+    }
+
+    /// The image id of a `![…](calepin:<id>)` line.
+    static func idImage(_ ligne: String) -> String? {
+        let t = ligne.rogne
+        guard t.hasPrefix("![") else { return nil }
+        let rest = U16(t).sub(2)
+        guard let close = rest.range(of: "](calepin:") else { return nil }
+        let apres = String(rest[close.upperBound...])
+        guard apres.hasSuffix(")") else { return nil }
+        let id = String(apres.dropLast())
+        let ok = !id.isEmpty && id.unicodeScalars.allSatisfy { c in
+            ("0"..."9").contains(c) || ("a"..."f").contains(c) || ("A"..."F").contains(c) || c == "-"
+        }
+        return ok ? id : nil
+    }
+}

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- iOS app icon: full square tile (iOS rounds it), glyph enlarged 12 % like the Play icon. Made from assets/icon/calepin.svg. -->
+  <title>Calepin</title>
+  <defs>
+    <!-- squircle tile (same as Jasette) -->
+    <path id="tuile" d="M156 40H356C440 40 472 72 472 156V356C472 440 440 472 356 472H156C72 472 40 440 40 356V156C40 72 72 40 156 40Z"/>
+    <linearGradient id="gTuile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232327"/>
+      <stop offset="1" stop-color="#141416"/>
+    </linearGradient>
+    <!-- notebook (salmon, behind): cover + binding tabs on the spine -->
+    <g id="arriere">
+      <rect x="112" y="104" width="220" height="300" rx="44"/>
+      <rect x="84" y="154" width="64" height="30" rx="15"/>
+      <rect x="84" y="239" width="64" height="30" rx="15"/>
+      <rect x="84" y="324" width="64" height="30" rx="15"/>
+    </g>
+    <!-- pen (blue, in front), drawn upright then tilted -->
+    <g id="avant" transform="translate(322 276) rotate(40)">
+      <!-- one piece: rounded cap, straight body, sharpened cone -->
+      <path d="M-48 40V-112A48 48 0 0 1 48 -112V40L8 132Q0 148 -8 132Z"/>
+    </g>
+    <!-- cutout: the pen carves a thin border into the notebook -->
+    <mask id="mDecoupe" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="#fff"/>
+      <use href="#avant" fill="#000" stroke="#000" stroke-width="28" stroke-linejoin="round"/>
+    </mask>
+  </defs>
+  <rect width="512" height="512" fill="url(#gTuile)"/>
+  <g transform="translate(256 256) scale(1.12) translate(-256 -256)">
+  <use href="#arriere" fill="#f08a6c" mask="url(#mDecoupe)"/>
+  <use href="#avant" fill="#2f6bff"/>
+  <!-- white accents on the pen, like Jasette's dots: the band, and the
+       sharpened wood with its blue lead point -->
+  <g transform="translate(322 276) rotate(40)">
+    <rect x="-48" y="-96" width="96" height="22" fill="#fff"/>
+    <path d="M-48 40H48L8 132Q0 148 -8 132Z" fill="#fff"/>
+    <path d="M-17.6 110H17.6L8 132Q0 148 -8 132Z" fill="#2f6bff"/>
+  </g>
+  </g>
+</svg>

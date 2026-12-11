@@ -9,3 +9,4 @@ android/local.properties
 signing/
 *.jks
 *.keystore
+ios/AppStore/captures/*/bruts/
