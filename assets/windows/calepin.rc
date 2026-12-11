@@ -1,0 +1,34 @@
+// Calepin — the Windows executable's resources (compiled by build.rs with
+// llvm-rc, only for the Windows target). Icon 1 is the one GPUI gives to
+// windows (gpui_windows: LoadImageW(…, 1, IMAGE_ICON)).
+// CALEPIN_V1..V3 and CALEPIN_VERSION come from build.rs.
+// (no winver.h: VS_VERSION_INFO = 1, VOS_NT_WINDOWS32 = 0x40004, VFT_APP = 1)
+
+1 ICON "calepin.ico"
+// The manifest (per-monitor DPI, Common-Controls 6) comes from GPUI.
+
+1 VERSIONINFO
+FILEVERSION CALEPIN_V1,CALEPIN_V2,CALEPIN_V3,0
+PRODUCTVERSION CALEPIN_V1,CALEPIN_V2,CALEPIN_V3,0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "0c0c04b0"
+    BEGIN
+      VALUE "CompanyName", "Jonathan Guernon"
+      VALUE "FileDescription", "Calepin"
+      VALUE "FileVersion", CALEPIN_VERSION
+      VALUE "InternalName", "calepin"
+      VALUE "LegalCopyright", "AGPL-3.0-or-later"
+      VALUE "OriginalFilename", "calepin.exe"
+      VALUE "ProductName", "Calepin"
+      VALUE "ProductVersion", CALEPIN_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0c0c, 1200
+  END
+END

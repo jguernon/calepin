@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext, ClipboardItem, Context, Entity, FontWeight, HighlightStyle, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, PathPromptOptions, Render, SharedString,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px,
 };
 use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, TextDecoration, TextDecorationCollection};
@@ -129,6 +129,10 @@ pub struct Calepin {
     /// The timeline, drawn as a virtual list (only what's on screen):
     /// its rows (month headers and cards), and a key to know when to rebuild.
     timeline_list: gpui::ListState,
+    /// The compact timeline's month scrubber: its last measured bounds, and
+    /// where the finger/mouse is while dragging it (fraction from the top).
+    timeline_scrub: std::rc::Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
+    timeline_drag: Option<f32>,
     /// The notes list, drawn as a virtual list: its ids and a key to rebuild.
     list_state: gpui::ListState,
     list_ids: std::rc::Rc<Vec<String>>,
@@ -383,6 +387,8 @@ impl Calepin {
             image_cache: HashMap::new(),
             toast: None,
             timeline_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(600.)),
+            timeline_scrub: Default::default(),
+            timeline_drag: None,
             list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(600.)),
             list_ids: Default::default(),
             list_key: 0,
@@ -616,6 +622,10 @@ impl Calepin {
             Ok("photos") => self.view = View::Photos,
             Ok("trash") => self.view = View::Trash,
             _ => {}
+        }
+        // CALEPIN_SCRUB=0.4: the compact timeline's scrubber, held at 40 %.
+        if let Some(f) = std::env::var("CALEPIN_SCRUB").ok().and_then(|v| v.parse::<f32>().ok()) {
+            self.timeline_drag = Some(f.clamp(0., 1.));
         }
         if std::env::var("CALEPIN_TAB").as_deref() == Ok("due") {
             self.list_tab = ListTab::Due;
@@ -2200,7 +2210,147 @@ impl Calepin {
                     })),
             );
         }
-        div().flex().size_full().child(column).when(!compact, |d| d.child(scrub)).into_any_element()
+        if compact {
+            if let (Some(f), true) = (self.timeline_drag, self.timeline_list.logical_scroll_top().item_ix == 0) {
+                let total = self.timeline_rows.len().max(2) - 1;
+                self.timeline_list.scroll_to(gpui::ListOffset { item_ix: (f * total as f32).round() as usize, offset_in_item: px(0.) });
+            }
+            return self.compact_timeline(column, cx);
+        }
+        div().flex().size_full().child(column).child(scrub).into_any_element()
+    }
+
+    /// Compact timeline: the list with a Google Photos-like scrubber along the
+    /// right edge (blue month lines, longer when the month was busy; a dot per
+    /// year). Press or drag on it: the list follows, a bubble names the month.
+    fn compact_timeline(&mut self, column: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.timeline_rows.clone();
+        let total = rows.len().max(2) as f32 - 1.;
+        let months: Vec<(usize, i32, u32, usize)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| match r {
+                TimelineRow::Month(y, m) => {
+                    let n = rows[i + 1..].iter().take_while(|r| matches!(r, TimelineRow::Card { .. })).count();
+                    Some((i, *y, *m, n))
+                }
+                _ => None,
+            })
+            .collect();
+        let most = months.iter().map(|m| m.3).max().unwrap_or(1).max(1) as f32;
+        let dragging = self.timeline_drag;
+        let pos = dragging.unwrap_or(self.timeline_list.logical_scroll_top().item_ix as f32 / total).clamp(0., 1.);
+        let current = {
+            let target = (pos * total) as usize;
+            months.iter().rev().find(|m| m.0 <= target).or(months.first()).copied()
+        };
+        let active = dragging.is_some();
+        let bounds = self.timeline_scrub.clone();
+
+        let mut strip = div()
+            .id("glissiere")
+            .relative()
+            .flex_none()
+            .w(px(if active { 44. } else { 26. }))
+            .h_full()
+            .cursor(gpui::CursorStyle::ResizeUpDown)
+            .child(
+                gpui::canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .inset_0(),
+            )
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.scrub_to(e.position.y, cx)));
+        let mut year = None;
+        let inner = |f: f32| gpui::relative(0.03 + f * 0.94);
+        for &(ix, y, _, n) in &months {
+            let f = ix as f32 / total;
+            let near = active && current.map(|c| c.0) == Some(ix);
+            let len = (4. + n as f32 / most * 14.).min(if active { 38. } else { 20. });
+            strip = strip.child(
+                div()
+                    .absolute()
+                    .top(inner(f))
+                    .right(px(3.))
+                    .w(px(len))
+                    .h(px(if near { 3. } else { 1.5 }))
+                    .rounded_full()
+                    .bg(if near { th().tag } else { alpha(th().accent, if active { 0.9 } else { 0.55 }) }),
+            );
+            if year != Some(y) {
+                year = Some(y);
+                strip = strip.child(div().absolute().top(inner(f)).right(px(1.)).size(px(4.)).rounded_full().bg(th().text_pale));
+            }
+        }
+        // The thumb: where you are.
+        strip = strip.child(
+            div()
+                .absolute()
+                .top(inner(pos))
+                .mt(px(-14.))
+                .right(px(0.))
+                .w(px(6.))
+                .h(px(28.))
+                .rounded(px(3.))
+                .bg(if active { gpui::white() } else { th().accent }),
+        );
+
+        div()
+            .id("ligne-compacte")
+            .relative()
+            .flex()
+            .size_full()
+            .child(column)
+            .child(strip)
+            .when_some(current.filter(|_| active), |d, (_, y, m, n)| {
+                let name = if is_english() { MONTHS[m as usize - 1].to_string() } else { { let m = MOIS[m as usize - 1]; let mut c = m.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() } };
+                let notes = if is_english() { format!("{y} · {n} notes") } else { format!("{y} · {n} note{}", if n > 1 { "s" } else { "" }) };
+                d.child(
+                    div()
+                        .absolute()
+                        .top(inner(pos))
+                        .mt(px(-22.))
+                        .right(px(56.))
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .px(px(16.))
+                        .py(px(8.))
+                        .rounded(px(18.))
+                        .bg(th().accent)
+                        .shadow_lg()
+                        .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).text_color(gpui::white()).child(name))
+                        .child(div().text_size(px(12.)).text_color(alpha(gpui::white(), 0.85)).child(notes)),
+                )
+            })
+            // While dragging, follow the mouse anywhere over the timeline.
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                // The release (mouse up, here or outside) ends the drag.
+                if this.timeline_drag.is_some() {
+                    this.scrub_to(e.position.y, cx);
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.timeline_drag = None;
+                cx.notify();
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.timeline_drag = None;
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn scrub_to(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let b = self.timeline_scrub.get();
+        let h = f32::from(b.size.height) * 0.94;
+        if h <= 0. {
+            return;
+        }
+        let f = ((f32::from(y - b.origin.y) - f32::from(b.size.height) * 0.03) / h).clamp(0., 1.);
+        self.timeline_drag = Some(f);
+        let total = self.timeline_rows.len().max(2) - 1;
+        self.timeline_list.scroll_to(gpui::ListOffset { item_ix: (f * total as f32).round() as usize, offset_in_item: px(0.) });
+        cx.notify();
     }
 
     fn timeline_card(&mut self, ix: usize, n: &Note, cx: &mut Context<Self>) -> impl IntoElement {

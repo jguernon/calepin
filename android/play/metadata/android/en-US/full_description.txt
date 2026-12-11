@@ -1,0 +1,43 @@
+Calepin is a notebook for notes and tasks that stays with you. No account to create, no ads, no tracking: your notes live on your own devices and sync between them, end-to-end encrypted. The code is open source (AGPL-3.0): anyone can check what it does.
+
+★ YOU WRITE, CALEPIN FILES
+• #hashtags to file as you type, and folders (with subfolders) if you prefer.
+• Pin important notes to the top of the list.
+• Search across all your notes.
+• The timeline: every note, by month and day.
+• A trash: a deleted note can be restored.
+
+★ EFFORTLESS TASKS
+• Write a list any way you like (-, *, 1.): Calepin offers to turn it into checkboxes.
+• Every task of every note in one view, with a bar that fills up as you tick them off.
+• Add a task directly, without opening a note.
+
+★ DUE DATES, ALL BY THEMSELVES
+Write "tomorrow 5pm", "friday" or "Dec 18" in a task: it shows up in the Due tab, sorted into Overdue, Today, Tomorrow or This week. In English and in French.
+
+★ PASSWORDS OUT OF SIGHT
+A password in a note? Calepin asks, then hides it behind a blurred pill. The Copy button still works, and the clipboard is marked "sensitive". Usernames and email addresses get a Copy button too.
+
+★ PICTURES IN YOUR NOTES
+Add a picture to a note (Android's photo picker: no permission needed), give it a few words, and find it again in the Photos view.
+
+★ SYNC BETWEEN YOUR DEVICES, NO CLOUD
+• An always-on Linux computer becomes your Calepin server. On the phone, type its address (its Tailscale name) and the 6-digit code it shows. That's it.
+• On the same Wi-Fi, your devices also find each other.
+• Every note is sealed with AES-256-GCM before it leaves. The key never leaves your devices: nobody else, not even the developer, can read your notes.
+• Sync is optional: without it, Calepin works entirely on the phone.
+
+★ YOUR DATA IS YOURS
+• Export a full copy (notes, trash, pictures) as a .zip; "Import" reads it back without duplicates.
+• The same .zip opens in Calepin for Linux, Windows and macOS, which also imports Google Keep, Evernote, Standard Notes, Obsidian, Joplin, Notion and more.
+
+★ YOUR STYLE
+• Jasette's dark theme, with glass effects.
+• English or French interface.
+• Two icons to choose from: dark or white.
+
+★ PRIVACY
+The developer receives nothing: no account, no central server, no analytics, no crash reports. Android's automatic backups are turned off so your notes don't end up anywhere else: to keep a copy, use the .zip export or sync with your own computer.
+
+Calepin for desktop and server: jonathanguernon.net/calepin
+Source code: github.com/jguernon/calepin

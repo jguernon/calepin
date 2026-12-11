@@ -1,0 +1,6 @@
+Première version sur Google Play.
+• Notes avec #hashtags, dossiers, épingles, recherche et ligne du temps.
+• Tâches : une liste devient des cases à cocher; toutes tes tâches dans une vue.
+• Échéances : « demain 17 h », « vendredi »… vont dans l'onglet Échéances.
+• Mots de passe floutés, photos dans les notes, corbeille, export .zip.
+• Synchro chiffrée de bout en bout avec ton serveur Calepin.

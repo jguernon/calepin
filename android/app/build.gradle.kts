@@ -1,13 +1,26 @@
+import java.util.Properties
+
 // Calepin Android: Compose UI, SQLite store, code-based P2P sync (same wire format as src/sync.rs).
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The version comes from Cargo.toml, like the desktop's.
+// The version comes from Cargo.toml, like the desktop's; the versionCode
+// from it too (1.2.3 → 10203), always growing with the version.
 val versionCalepin: String = rootProject.file("../Cargo.toml").readLines()
     .first { it.startsWith("version = ") }
     .substringAfter('"').substringBefore('"')
+val codeCalepin: Int = versionCalepin.split('.').map { it.toIntOrNull() ?: 0 }
+    .let { (it.getOrElse(0) { 0 } * 10_000) + (it.getOrElse(1) { 0 } * 100) + it.getOrElse(2) { 0 } }
+
+// The release signing key (also the Google Play upload key):
+// ../signing/calepin-release.properties (storeFile, storePassword, keyAlias,
+// keyPassword), never in git. Without it, a release APK comes out unsigned.
+val fichierSignature = rootProject.file("../signing/calepin-release.properties")
+val signature: Properties? = if (fichierSignature.isFile) {
+    Properties().apply { fichierSignature.inputStream().use { load(it) } }
+} else null
 
 android {
     namespace = "ca.calepin"
@@ -17,13 +30,25 @@ android {
         applicationId = "ca.calepin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = codeCalepin
         versionName = versionCalepin
+    }
+
+    signingConfigs {
+        if (signature != null) {
+            create("release") {
+                storeFile = fichierSignature.parentFile.resolve(signature.getProperty("storeFile"))
+                storePassword = signature.getProperty("storePassword")
+                keyAlias = signature.getProperty("keyAlias")
+                keyPassword = signature.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 

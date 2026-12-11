@@ -55,3 +55,8 @@ quick-xml = "0.41"
 # Images collées et gribouillis
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 tiny-skia = "0.11"
+
+# macOS only: Metal shaders compiled at launch (no need for Xcode's "metal"
+# tool, the Metal Toolchain, to build), as Jasette.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["runtime_shaders"] }

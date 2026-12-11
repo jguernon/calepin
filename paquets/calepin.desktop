@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Calepin
+GenericName=Notes and tasks
+GenericName[fr]=Notes et tâches
+Comment=Notes and tasks, synced between your devices
+Comment[fr]=Notes et tâches, synchronisées entre tes appareils
+Exec=calepin
+Icon=calepin
+Terminal=false
+Categories=Office;
+Keywords=notes;tasks;todo;memo;notes;tâches;
+StartupWMClass=calepin
+StartupNotify=true

@@ -1,0 +1,43 @@
+Calepin, c'est un carnet de notes et de tâches qui reste chez toi. Pas de compte à créer, pas de publicité, pas de pistage : tes notes vivent sur tes appareils et se synchronisent entre eux, chiffrées de bout en bout. Le code est ouvert (AGPL-3.0) : chacun peut vérifier ce qu'il fait.
+
+★ ÉCRIS, CALEPIN CLASSE
+• Des #hashtags pour classer en écrivant, et des dossiers (avec sous-dossiers) si tu préfères.
+• Épingle les notes importantes en haut de la liste.
+• Recherche dans toutes tes notes.
+• La ligne du temps : toutes tes notes, par mois et par jour.
+• Une corbeille : une note effacée se restaure.
+
+★ DES TÂCHES SANS EFFORT
+• Écris une liste comme tu veux (-, *, 1.) : Calepin propose de la transformer en cases à cocher.
+• Toutes les tâches de toutes tes notes dans une seule vue, avec une barre qui avance à mesure que tu coches.
+• Ajoute une tâche directement, sans ouvrir de note.
+
+★ LES ÉCHÉANCES, TOUTES SEULES
+Écris « demain 17 h », « vendredi » ou « le 18 décembre » dans une tâche : elle apparaît dans l'onglet Échéances, classée En retard, Aujourd'hui, Demain ou Cette semaine. En français comme en anglais.
+
+★ TES MOTS DE PASSE À L'ABRI DES REGARDS
+Un mot de passe dans une note? Calepin te le demande, puis le cache derrière une pastille floutée. Le bouton Copier fonctionne toujours, et le presse-papiers est marqué « sensible ». Les noms d'utilisateur et les courriels ont aussi leur bouton Copier.
+
+★ DES PHOTOS DANS TES NOTES
+Ajoute une image à une note (sélecteur de photos d'Android : aucune permission demandée), donne-lui quelques mots, et retrouve-la dans la vue Photos.
+
+★ SYNCHRO ENTRE TES APPAREILS, SANS NUAGE
+• Un ordinateur Linux toujours allumé devient ton serveur Calepin. Sur le téléphone, écris son adresse (son nom Tailscale) et le code à six chiffres qu'il affiche. C'est tout.
+• Sur le même Wi-Fi, tes appareils se trouvent aussi tout seuls.
+• Chaque note est scellée en AES-256-GCM avant de partir. La clé ne quitte jamais tes appareils : personne d'autre, pas même le développeur, ne peut lire tes notes.
+• La synchro est optionnelle : sans elle, Calepin fonctionne entièrement sur le téléphone.
+
+★ TES DONNÉES T'APPARTIENNENT
+• Exporte une copie complète (notes, corbeille, photos) en .zip; « Importer » la relit sans doublons.
+• Le même .zip s'ouvre dans Calepin pour Linux, Windows et macOS, qui importe aussi Google Keep, Evernote, Standard Notes, Obsidian, Joplin, Notion et d'autres.
+
+★ À TON GOÛT
+• Le thème sombre de Jasette, avec des effets de verre.
+• Interface en français ou en anglais.
+• Deux icônes au choix : sombre ou blanche.
+
+★ VIE PRIVÉE
+Le développeur ne reçoit rien : pas de compte, pas de serveur central, pas d'analytique, pas de rapport de plantage. Les sauvegardes automatiques d'Android sont désactivées pour que tes notes ne partent pas ailleurs : pour garder une copie, utilise l'export .zip ou la synchro avec ton propre ordinateur.
+
+Calepin pour ordinateur et serveur : jonathanguernon.net/calepin
+Code source : github.com/jguernon/calepin

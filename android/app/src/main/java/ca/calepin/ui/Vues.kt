@@ -2,6 +2,24 @@ package ca.calepin.ui
 
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -177,30 +195,45 @@ fun EcranTaches() {
 
 // ------------------------------------------------------------ timeline
 
-/** Notes by month and day, as cards (the desktop's `render_timeline`, phone layout). */
+/** Notes by month and day, as cards (the desktop's `render_timeline`, phone layout),
+ *  with the month scrubber on the right edge: drag it to slide through the years. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EcranLigneDuTemps() {
     val notes = Depot.notes.sortedByDescending { it.modified }
     val mois = notes.groupBy { local(it.modified).let { d -> d.year to d.monthValue } }
     val etat = rememberLazyListState()
-    LazyColumn(Modifier.fillMaxSize().background(P.fil).ombreHaut(etat).padding(horizontal = 14.dp), state = etat) {
-        if (notes.isEmpty()) item { Text(t("Rien encore. Écris ta première note!"), color = P.textePale, modifier = Modifier.padding(16.dp)) }
+    // Where each month starts in the list, and how many items there are (for the scrubber).
+    val reperes = remember(notes) {
+        var i = 0
+        val r = mutableListOf<Repere>()
         for ((cle, ns) in mois) {
-            item(key = "m${cle.first}-${cle.second}") {
-                Text(
-                    moisLibelle(cle.first, cle.second).replaceFirstChar { it.uppercase() }, color = P.texteFort, fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp),
-                )
-            }
-            for ((jour, duJour) in ns.groupBy { local(it.modified).toLocalDate() }) {
-                item(key = "j$jour") {
-                    Text(jourLibelle(jour), color = P.textePale, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp, top = 4.dp))
-                }
-                items(duJour, key = { "c" + it.id }) { n -> CarteTemps(n) }
-            }
+            r += Repere(i, cle.first, cle.second, ns.size)
+            i += 1
+            for ((_, duJour) in ns.groupBy { local(it.modified).toLocalDate() }) i += 1 + duJour.size
         }
-        item { Spacer(Modifier.height(88.dp)) }
+        r to i + 1
+    }
+    Box(Modifier.fillMaxSize().background(P.fil)) {
+        LazyColumn(Modifier.fillMaxSize().ombreHaut(etat).padding(start = 14.dp, end = 30.dp), state = etat) {
+            if (notes.isEmpty()) item { Text(t("Rien encore. Écris ta première note!"), color = P.textePale, modifier = Modifier.padding(16.dp)) }
+            for ((cle, ns) in mois) {
+                item(key = "m${cle.first}-${cle.second}") {
+                    Text(
+                        moisLibelle(cle.first, cle.second).replaceFirstChar { it.uppercase() }, color = P.texteFort, fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp),
+                    )
+                }
+                for ((jour, duJour) in ns.groupBy { local(it.modified).toLocalDate() }) {
+                    item(key = "j$jour") {
+                        Text(jourLibelle(jour), color = P.textePale, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp, top = 4.dp))
+                    }
+                    items(duJour, key = { "c" + it.id }) { n -> CarteTemps(n) }
+                }
+            }
+            item { Spacer(Modifier.height(88.dp)) }
+        }
+        if (reperes.first.size > 1) GlissiereMois(etat, reperes.first, reperes.second, Modifier.align(Alignment.CenterEnd))
     }
 }
 
@@ -370,5 +403,126 @@ fun EcranCorbeille() {
             action = t("Supprimer"),
             fermer = { purger = null },
         ) { Depot.purger(n.id) }
+    }
+}
+
+// ------------------------------------------------------------ month scrubber
+
+/** A month in the timeline: its header's index in the list and its note count. */
+data class Repere(val index: Int, val annee: Int, val mois: Int, val nombre: Int)
+
+/**
+ * The timeline's scrubber, like Google Photos': a column of blue month lines
+ * (longer when the month was busy) with the years, along the right edge. Touch or
+ * drag anywhere on it: the list follows the finger, a bubble shows the month, and
+ * the phone ticks at each new month.
+ */
+@Composable
+fun GlissiereMois(etat: LazyListState, reperes: List<Repere>, total: Int, modifier: Modifier = Modifier) {
+    val portee = rememberCoroutineScope()
+    val vibreur = LocalHapticFeedback.current
+    val densite = LocalDensity.current
+    var hauteur by remember { mutableIntStateOf(1) }
+    var doigt by remember { mutableStateOf<Float?>(null) }
+    var dernier by remember { mutableStateOf<Repere?>(null) }
+    val maxNombre = reperes.maxOf { it.nombre }.coerceAtLeast(1)
+    // Fraction of the list → the month under it.
+    fun repereA(f: Float): Repere {
+        val cible = (f.coerceIn(0f, 1f) * (total - 1)).toInt()
+        return reperes.lastOrNull { it.index <= cible } ?: reperes.first()
+    }
+    fun aller(y: Float) {
+        val f = (y / hauteur).coerceIn(0f, 1f)
+        doigt = f
+        val r = repereA(f)
+        if (r != dernier) {
+            dernier = r
+            vibreur.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        portee.launch { etat.scrollToItem((f * (total - 1)).toInt()) }
+    }
+    val premier by remember { derivedStateOf { etat.firstVisibleItemIndex } }
+    val position = doigt ?: (premier.toFloat() / (total - 1).coerceAtLeast(1))
+    val actif = doigt != null
+    val largeur by animateDpAsState(if (actif) 46.dp else 26.dp, label = "largeur")
+
+    Box(
+        modifier
+            .fillMaxHeight()
+            .width(largeur)
+            .padding(vertical = 12.dp)
+            .onSizeChanged { hauteur = it.height.coerceAtLeast(1) }
+            .pointerInput(total) {
+                // One gesture: the press jumps, the drag slides, the release lets go.
+                awaitEachGesture {
+                    val bas = awaitFirstDown()
+                    bas.consume()
+                    aller(bas.position.y)
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val p = ev.changes.firstOrNull { it.id == bas.id } ?: break
+                        if (!p.pressed) break
+                        p.consume()
+                        aller(p.position.y)
+                    }
+                    doigt = null
+                }
+            },
+    ) {
+        // The month lines and the years.
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            var annee = -1
+            for (r in reperes) {
+                val y = r.index.toFloat() / (total - 1) * size.height
+                val l = (4.dp.toPx() + r.nombre.toFloat() / maxNombre * 14.dp.toPx()).coerceAtMost(w - 4.dp.toPx())
+                val proche = actif && dernier == r
+                drawLine(
+                    if (proche) P.tag else P.accent.copy(alpha = if (actif) 0.9f else 0.55f),
+                    Offset(w - 3.dp.toPx() - l, y), Offset(w - 3.dp.toPx(), y),
+                    strokeWidth = if (proche) 3.dp.toPx() else 1.5.dp.toPx(), cap = StrokeCap.Round,
+                )
+                if (r.annee != annee) {
+                    annee = r.annee
+                    drawCircle(P.textePale, 1.8.dp.toPx(), Offset(w - 3.dp.toPx(), y))
+                }
+            }
+        }
+        // The thumb: where you are.
+        val yPouce = with(densite) { (position * hauteur).toDp() }
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                .offset(y = yPouce - 14.dp)
+                .size(width = 6.dp, height = 28.dp)
+                .clip(forme(3.dp))
+                .background(if (actif) Color.White else P.accent),
+        )
+    }
+    // The bubble with the month, beside the finger.
+    if (actif) {
+        val r = dernier ?: repereA(position)
+        val yBulle = with(densite) { (position * hauteur).toDp() }
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = (-58).dp, y = yBulle - 10.dp)
+                    .shadow(12.dp, forme(18.dp))
+                    .clip(forme(18.dp))
+                    .background(P.accent)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
+                Text(
+                    (if (Langue.anglais) MONTHS[r.mois - 1] else MOIS[r.mois - 1]).replaceFirstChar { it.uppercase() },
+                    color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "${r.annee} · " + if (Langue.anglais) "${r.nombre} notes" else "${r.nombre} note" + if (r.nombre > 1) "s" else "",
+                    color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp,
+                )
+            }
+        }
     }
 }

@@ -7,7 +7,13 @@
 //! - `calepin code`          create a sync code; `calepin rejoindre <code>` join one
 //! - `calepin exporter [f]`  export every note and picture to a .zip
 
+// Windows: no console window for the release build (`calepin mcp` still talks
+// over the pipes Claude gives it).
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
 mod ui;
+#[cfg(target_os = "macos")]
+mod macos;
 
 use gpui::{App, AppContext, Bounds, KeyBinding, WindowBounds, WindowOptions, px, size};
 use gpui_component::Root;
@@ -174,6 +180,9 @@ fn main() {
             KeyBinding::new("ctrl-n", ui::app::NewNote, Some("Calepin")),
             KeyBinding::new("ctrl-f", ui::app::FocusSearch, Some("Calepin")),
         ]);
+        // macOS: the app menu, ⌘Q/⌘N/⌘F, quit with the window.
+        #[cfg(target_os = "macos")]
+        macos::install_menus(cx);
         // `CALEPIN_SIZE=420x860` opens at that size (e.g. to try the phone layout).
         let (w, h) = std::env::var("CALEPIN_SIZE")
             .ok()

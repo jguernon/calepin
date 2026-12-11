@@ -1,0 +1,6 @@
+First release on Google Play.
+• Notes with #hashtags, folders, pins, search and a timeline.
+• Tasks: a list turns into checkboxes; every task in one view.
+• Due dates: "tomorrow 5pm", "friday"… go to the Due tab.
+• Blurred passwords, pictures in notes, trash, .zip export.
+• End-to-end encrypted sync with your Calepin server.

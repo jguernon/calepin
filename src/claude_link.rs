@@ -99,7 +99,18 @@ fn which(cmd: &str) -> Option<PathBuf> {
         dirs.push(h.join(".local/bin"));
         dirs.push(h.join(".claude/local"));
     }
-    dirs.into_iter().map(|d| d.join(cmd)).find(|p| p.is_file())
+    // macOS: an app opened from Finder only has /usr/bin:/bin:/usr/sbin:/sbin.
+    #[cfg(target_os = "macos")]
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    // Windows: claude.exe (native installer) or claude.cmd (npm, %APPDATA%\npm).
+    #[cfg(target_os = "windows")]
+    let names = {
+        dirs.extend(dirs::config_dir().map(|d| d.join("npm")));
+        [format!("{cmd}.exe"), format!("{cmd}.cmd")]
+    };
+    #[cfg(not(target_os = "windows"))]
+    let names = [cmd.to_string()];
+    dirs.into_iter().flat_map(|d| names.clone().map(|n| d.join(n))).find(|p| p.is_file())
 }
 
 /// Links both; returns human-readable results (bilingual).
