@@ -3202,9 +3202,12 @@ impl Render for Calepin {
         if !super::client_frame() {
             return app.into_any_element();
         }
-        // Jasette's frame: our title bar (move, double-click, window buttons)
-        // and resizable edges.
-        gpui_component::window_border().shadow_size(px(0.)).child(
+        // Our title bar (move, double-click, window buttons). The frame itself
+        // (shadow margin, border, resizable edges) is drawn by gpui-component's
+        // Root, which wraps every window in `window_border()`: a second border
+        // here declared a zero inset to the compositor while Root's 20 px margin
+        // stayed, which showed as a transparent ring around the window.
+        div().size_full().child(
             div()
                 .size_full()
                 .flex()
