@@ -341,12 +341,12 @@ that paragraph's first sentence accordingly.)
 
 ## Before submitting
 
-- [ ] `https://jonathanguernon.net/calepin/`: the FAQ still says « Pas
+- [x] (done 2026-12-11) `https://jonathanguernon.net/calepin/`: the FAQ still says « Pas
   encore : la version iPhone s'en vient » (2026-12-11). Update it once the
   app is in review or out, and add a **contact email** on the page: the
   Support URL must give users a way to reach you, and there is no `mailto:`
   on it today.
-- [ ] Privacy pages: `confidentialite.html` says « Calepin pour Linux,
+- [x] (done 2026-12-11) Privacy pages: `confidentialite.html` says « Calepin pour Linux,
   Android, Windows et macOS »; `privacy.html` says « the iOS version when it
   is released ». Add iOS to both, and say what differs on iPhone: no UDP
   beacons, no local-network discovery, the iPhone only talks to the user's
