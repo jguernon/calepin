@@ -81,42 +81,42 @@ to-do,checklist,notebook,due dates,hashtags,folders,passwords,encrypted,offline,
 ```
 Calepin, c'est un carnet de notes et de tâches qui reste chez toi. Pas de compte à créer, pas de publicité, pas de pistage : tes notes vivent sur ton iPhone, et si tu le veux, elles se synchronisent avec ton propre serveur, chiffrées de bout en bout. Le code est ouvert (AGPL-3.0) : chacun peut vérifier ce qu'il fait.
 
-★ ÉCRIS, CALEPIN CLASSE
+ÉCRIS, CALEPIN CLASSE
 • Des #hashtags pour classer en écrivant, et des dossiers (avec sous-dossiers) si tu préfères.
 • Épingle les notes importantes en haut de la liste.
 • Recherche dans toutes tes notes.
 • La ligne du temps : toutes tes notes, par mois et par jour. Glisse le pouce sur le bord de l'écran pour remonter les mois.
 • Une corbeille : une note effacée se restaure.
 
-★ DES TÂCHES SANS EFFORT
+DES TÂCHES SANS EFFORT
 • Écris une liste comme tu veux (-, *, 1.) : Calepin propose de la transformer en cases à cocher.
 • Toutes les tâches de toutes tes notes dans une seule vue, avec une barre qui avance à mesure que tu coches.
 • Ajoute une tâche directement, sans ouvrir de note.
 
-★ LES ÉCHÉANCES, TOUTES SEULES
+LES ÉCHÉANCES, TOUTES SEULES
 Écris « demain 17 h », « vendredi » ou « le 18 décembre » dans une tâche : elle apparaît dans l'onglet Échéances, classée En retard, Aujourd'hui, Demain ou Cette semaine. En français comme en anglais.
 
-★ TES MOTS DE PASSE À L'ABRI DES REGARDS
+TES MOTS DE PASSE À L'ABRI DES REGARDS
 Un mot de passe dans une note? Calepin te le demande, puis le cache derrière une pastille floutée. Le bouton Copier fonctionne toujours. Les noms d'utilisateur et les courriels ont aussi leur bouton Copier.
 
-★ DES PHOTOS DANS TES NOTES
+DES PHOTOS DANS TES NOTES
 Ajoute une image de ta photothèque à une note (le sélecteur de photos d'iOS : aucune autorisation demandée), donne-lui quelques mots, et retrouve-la dans la vue Photos.
 
-★ SYNCHRO AVEC TON PROPRE SERVEUR, SANS NUAGE
+SYNCHRO AVEC TON PROPRE SERVEUR, SANS NUAGE
 • Un ordinateur Linux toujours allumé devient ton serveur Calepin. Sur l'iPhone, écris son adresse (son nom Tailscale) et le code à six chiffres qu'il affiche. C'est tout.
 • Chaque note est scellée en AES-256-GCM avant de partir. La clé ne quitte jamais tes appareils : personne d'autre, pas même le développeur, ne peut lire tes notes.
 • La synchro est optionnelle : sans elle, Calepin fonctionne entièrement sur l'iPhone, sans connexion.
 
-★ TES DONNÉES T'APPARTIENNENT
+TES DONNÉES T'APPARTIENNENT
 • Exporte une copie complète (notes, corbeille, photos) en .zip; « Importer » la relit sans doublons.
 • Le même .zip s'ouvre dans Calepin pour ordinateur.
 
-★ À TON GOÛT
+À TON GOÛT
 • Le thème sombre de Jasette, avec des effets de verre.
 • Interface en français ou en anglais.
 • Deux icônes au choix : sombre ou blanche.
 
-★ VIE PRIVÉE
+VIE PRIVÉE
 Le développeur ne reçoit rien : pas de compte, pas de serveur central, pas d'analytique, pas de publicité, pas de rapport de plantage, aucune trousse de développement tierce.
 
 Calepin pour ordinateur et serveur : jonathanguernon.net/calepin
@@ -128,42 +128,42 @@ Code source : github.com/jguernon/calepin
 ```
 Calepin is a notebook for notes and tasks that stays with you. No account to create, no ads, no tracking: your notes live on your iPhone and, if you want, sync with your own server, end-to-end encrypted. The code is open source (AGPL-3.0): anyone can check what it does.
 
-★ YOU WRITE, CALEPIN FILES
+YOU WRITE, CALEPIN FILES
 • #hashtags to file as you type, and folders (with subfolders) if you prefer.
 • Pin important notes to the top of the list.
 • Search across all your notes.
 • The timeline: every note, by month and day. Slide your thumb along the edge of the screen to go back through the months.
 • A trash: a deleted note can be restored.
 
-★ EFFORTLESS TASKS
+EFFORTLESS TASKS
 • Write a list any way you like (-, *, 1.): Calepin offers to turn it into checkboxes.
 • Every task of every note in one view, with a bar that fills up as you tick them off.
 • Add a task directly, without opening a note.
 
-★ DUE DATES, ALL BY THEMSELVES
+DUE DATES, ALL BY THEMSELVES
 Write "tomorrow 5pm", "friday" or "Dec 18" in a task: it shows up in the Due tab, sorted into Overdue, Today, Tomorrow or This week. In English and in French.
 
-★ PASSWORDS OUT OF SIGHT
+PASSWORDS OUT OF SIGHT
 A password in a note? Calepin asks, then hides it behind a blurred pill. The Copy button still works. Usernames and email addresses get a Copy button too.
 
-★ PICTURES IN YOUR NOTES
+PICTURES IN YOUR NOTES
 Add a picture from your library to a note (the iOS photo picker: no permission needed), give it a few words, and find it again in the Photos view.
 
-★ SYNC WITH YOUR OWN SERVER, NO CLOUD
+SYNC WITH YOUR OWN SERVER, NO CLOUD
 • An always-on Linux computer becomes your Calepin server. On the iPhone, type its address (its Tailscale name) and the 6-digit code it shows. That's it.
 • Every note is sealed with AES-256-GCM before it leaves. The key never leaves your devices: nobody else, not even the developer, can read your notes.
 • Sync is optional: without it, Calepin works entirely on the iPhone, offline.
 
-★ YOUR DATA IS YOURS
+YOUR DATA IS YOURS
 • Export a full copy (notes, trash, pictures) as a .zip; "Import" reads it back without duplicates.
 • The same .zip opens in Calepin for desktop.
 
-★ YOUR STYLE
+YOUR STYLE
 • Jasette's dark theme, with glass effects.
 • English or French interface.
 • Two icons to choose from: dark or white.
 
-★ PRIVACY
+PRIVACY
 The developer receives nothing: no account, no central server, no analytics, no ads, no crash reports, no third-party SDK.
 
 Calepin for desktop and server: jonathanguernon.net/calepin
