@@ -33,8 +33,8 @@ use super::tags::{TagCompletion, TagList};
 use super::theme::{alpha, icon, th};
 
 /// After this long with a note open, a multi-topic note gets the "split"
-/// suggestion.
-const SPLIT_AFTER: Duration = Duration::from_secs(180);
+/// banner (its cut lines and scissors show right away).
+const SPLIT_AFTER: Duration = Duration::from_secs(20);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How long a clicked password stays visible.
 const REVEAL_FOR: Duration = Duration::from_secs(8);
@@ -874,10 +874,32 @@ impl Calepin {
             created += 1;
         }
         let first = analysis::section_text(&body, &sections[0].lines);
-        self.dismissed_split.insert(cur.id.clone());
         self.replace_body(first, window, cx);
         self.reload(cx);
         self.toast(trs(format!("{created} nouvelle(s) note(s) créée(s) et classée(s)"), format!("{created} new note(s) created and filed")));
+        cx.notify();
+    }
+
+    /// The scissors of one cut line: the topic that starts there becomes a
+    /// note of its own (filed like the others), the rest stays.
+    pub(super) fn split_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sections) = self.insights.split.clone() else { return };
+        let Some(sec) = sections.get(index).cloned() else { return };
+        self.save_now(cx);
+        let Some(cur) = self.current().cloned() else { return };
+        let body = cur.body.clone();
+        let index_notes: Vec<(String, Vec<String>)> =
+            self.notes.iter().filter(|n| n.id != cur.id).map(|n| (n.folder.clone(), analysis::hashtags(&n.body))).collect();
+        let text = analysis::section_text(&body, &sec.lines);
+        let folder = analysis::folder_for_tags(&index_notes, &sec.tags).unwrap_or_else(|| cur.folder.clone());
+        let mut n = Note::new(&sec.title, &text, &folder);
+        n.secrets = cur.secrets.clone();
+        let _ = self.store.save_note(&mut n);
+        let rest: Vec<&str> = body.lines().enumerate().filter(|(i, _)| !sec.lines.contains(i)).map(|(_, l)| l).collect();
+        self.replace_body(rest.join("\n").trim_end().to_string(), window, cx);
+        self.reload(cx);
+        let place = if folder.is_empty() { String::new() } else { format!(" ({folder})") };
+        self.toast(trs(format!("« {} » est maintenant une note{place}", sec.title), format!("“{}” is now a note of its own{place}", sec.title)));
         cx.notify();
     }
 
@@ -1757,13 +1779,14 @@ impl Calepin {
 
         // Several topics, open for a while → split and refile.
         if self.split_shown(&note.id)
+            && self.opened_at.elapsed() >= SPLIT_AFTER
             && let Some(secs) = &self.insights.split
         {
             let names: Vec<String> = secs
                 .iter()
                 .map(|s| if let Some(t) = s.tags.first() { format!("#{t}") } else { format!("« {} »", s.title) })
                 .collect();
-            let id = note.id.clone();
+            let key = split_key(&note.id, secs);
             out.push(
                 self.banner(
                     "b-sujets",
@@ -1778,7 +1801,7 @@ impl Calepin {
                     this.split_current(window, cx)
                 })))
                 .child(button("b-sujets-non", tr("Plus tard", "Later"), false).on_click(cx.listener(move |this, _, _, cx| {
-                    this.dismissed_split.insert(id.clone());
+                    this.dismissed_split.insert(key.clone());
                     cx.notify();
                 })))
                 .into_any_element(),
@@ -1787,9 +1810,12 @@ impl Calepin {
         out
     }
 
-    /// The split suggestion is on screen for this note.
-    fn split_shown(&self, note_id: &str) -> bool {
-        self.opened_at.elapsed() >= SPLIT_AFTER && !self.dismissed_split.contains(note_id) && self.insights.split.is_some()
+    /// The note covers several topics and they were not set aside with
+    /// « Plus tard »: its cut lines show (and, after a while, the banner).
+    /// « Plus tard » holds only for these topics: once the note gets
+    /// another one, the suggestion comes back.
+    pub(super) fn split_shown(&self, note_id: &str) -> bool {
+        self.insights.split.as_ref().is_some_and(|secs| !self.dismissed_split.contains(&split_key(note_id, secs)))
     }
 
     fn render_note_tasks(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -3259,4 +3285,10 @@ impl Render for Calepin {
         )
         .into_any_element()
     }
+}
+
+/// What « Plus tard » sets aside: this note with these topics.
+fn split_key(note_id: &str, secs: &[analysis::Section]) -> String {
+    let titles: Vec<&str> = secs.iter().map(|s| s.title.as_str()).collect();
+    format!("{note_id}\u{1f}{}", titles.join("\u{1f}"))
 }

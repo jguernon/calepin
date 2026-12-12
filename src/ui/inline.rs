@@ -355,7 +355,7 @@ impl Calepin {
             && let Some(secs) = self.insights.split.clone()
         {
             let color = th().tag;
-            for s in secs.iter().skip(1) {
+            for (k, s) in secs.iter().enumerate().skip(1) {
                 let Some(l) = editor_line(&text, s.lines.start) else { continue };
                 let off = starts[l];
                 let anchor = off..first_char(off).min(text.len()).max(off + 1);
@@ -376,7 +376,19 @@ impl Calepin {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(icon("scissors", 14., color))
+                        .child(
+                            // Click: this topic becomes a note of its own.
+                            div()
+                                .id(("couper", k))
+                                .flex_none()
+                                .p(px(2.))
+                                .rounded(px(4.))
+                                .cursor_pointer()
+                                .hover(|d| d.bg(th().selected))
+                                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tr("Couper ici : ce sujet devient une note", "Cut here: this topic becomes a note")).build(window, cx))
+                                .child(icon("scissors", 14., color))
+                                .on_click(cx.listener(move |this, _, window, cx| this.split_at(k, window, cx))),
+                        )
                         .child(
                             div()
                                 .flex_1()

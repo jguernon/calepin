@@ -279,9 +279,49 @@ fn short_title(text: &str) -> String {
     t
 }
 
+/// Words that say nothing about a topic (French and English).
+const STOP: &[&str] = &[
+    "alors", "aussi", "autre", "avec", "avoir", "bien", "cela", "cette", "comme", "dans", "demain", "depuis", "donc", "elle", "elles",
+    "encore", "entre", "être", "faire", "fait", "faut", "leur", "leurs", "mais", "même", "moins", "nous", "notre", "pour", "plus",
+    "quand", "quel", "quelle", "sans", "sont", "sous", "tous", "tout", "toute", "très", "vers", "votre", "vous", "était", "aujourd",
+    "about", "after", "also", "before", "been", "from", "have", "into", "just", "like", "more", "only", "over", "should", "some",
+    "than", "that", "their", "them", "then", "there", "these", "they", "this", "today", "tomorrow", "very", "were", "what", "when",
+    "will", "with", "would", "your",
+];
+
+/// The content words of a text, roughly stemmed (lower case, at most 6
+/// letters, no plural s/x): two blocks about the same thing share some.
+fn stems(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for w in text.split(|c: char| !c.is_alphanumeric()) {
+        let w = w.to_lowercase();
+        if w.chars().count() < 4 || w.chars().all(|c| c.is_ascii_digit()) || STOP.contains(&w.as_str()) {
+            continue;
+        }
+        let w = w.trim_end_matches(['s', 'x']);
+        out.insert(w.chars().take(6).collect::<String>());
+    }
+    out
+}
+
+/// A line that reads as the title of what follows: short, not a sentence,
+/// not a list item ("Souper de Noël", "Épicerie :", "IDÉES").
+fn title_line(line: &str) -> bool {
+    let t = line.trim();
+    if t.is_empty() || heading(t).is_some() {
+        return heading(t).is_some();
+    }
+    if parse_checkbox(t).is_some() || loose_bullet(t).is_some() || t.starts_with('#') {
+        return false;
+    }
+    let words = t.split_whitespace().count();
+    words <= 6 && t.chars().count() <= 50 && !t.ends_with(['.', '!', '?', ',', ';'])
+}
+
 /// Splits a note into topic sections: by Markdown headings when there are
-/// some, otherwise by blank-line separated blocks, merging neighbouring
-/// blocks that share hashtags (or have none).
+/// some, otherwise by blank-line separated blocks, a new topic starting at a
+/// block that is about something else (other hashtags, or a titled block
+/// with no words in common with the topic so far).
 pub fn sections(text: &str) -> Vec<Section> {
     let lines: Vec<&str> = text.lines().collect();
     let mut bounds: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| heading(l).is_some()).map(|(i, _)| i).collect();
@@ -291,7 +331,9 @@ pub fn sections(text: &str) -> Vec<Section> {
         let mut in_block = false;
         for (i, l) in lines.iter().enumerate() {
             let blank = l.trim().is_empty();
-            if !blank && !in_block {
+            // A heading or a "Title :" line starts a block even without a blank line.
+            let opens = !blank && in_block && (heading(l).is_some() || (l.trim_end().ends_with(':') && title_line(l.trim_end().trim_end_matches(':'))));
+            if (!blank && !in_block) || opens {
                 bounds.push(i);
             }
             in_block = !blank;
@@ -313,17 +355,31 @@ pub fn sections(text: &str) -> Vec<Section> {
     if by_headings {
         return raw;
     }
-    // Paragraph mode: a new topic starts only at a block whose tags differ
-    // from the running topic's tags (untagged blocks follow the previous one).
     let mut merged: Vec<Section> = Vec::new();
+    let mut topic_stems: BTreeSet<String> = BTreeSet::new();
     for s in raw {
+        let body = lines[s.lines.clone()].join("\n");
+        let st = stems(&body);
+        let first = lines[s.lines.start];
+        let next_lines = s.lines.end - s.lines.start > 1;
         let starts_new = match merged.last() {
             None => true,
-            Some(cur) => !s.tags.is_empty() && !cur.tags.is_empty() && s.tags.iter().all(|t| !cur.tags.contains(t)),
+            Some(cur) => {
+                let shares_tag = s.tags.iter().any(|t| cur.tags.contains(t));
+                let other_tags = !s.tags.is_empty() && !cur.tags.is_empty() && !shares_tag;
+                let shared = st.intersection(&topic_stems).count();
+                // A titled block ("Souper de Noël" + its lines) about other things.
+                let titled = next_lines && title_line(first) && shared == 0 && !shares_tag;
+                // Two real paragraphs with nothing in common.
+                let unrelated = !shares_tag && shared == 0 && st.len() >= 6 && topic_stems.len() >= 6;
+                other_tags || titled || unrelated
+            }
         };
         if starts_new {
+            topic_stems = st;
             merged.push(s);
         } else if let Some(cur) = merged.last_mut() {
+            topic_stems.extend(st);
             cur.lines.end = s.lines.end;
             cur.words += s.words;
             for t in s.tags {
@@ -336,17 +392,11 @@ pub fn sections(text: &str) -> Vec<Section> {
     merged
 }
 
-/// Whether a note mixes several topics enough to suggest splitting it:
-/// at least two sections with distinct tags, or at least two headed sections
-/// of 40+ words each.
+/// Whether a note covers several topics: at least two sections, each with
+/// a few words.
 pub fn split_suggestion(text: &str) -> Option<Vec<Section>> {
     let secs = sections(text);
-    if secs.len() < 2 {
-        return None;
-    }
-    let tagged: BTreeSet<&Vec<String>> = secs.iter().filter(|s| !s.tags.is_empty()).map(|s| &s.tags).collect();
-    let substantial = secs.iter().filter(|s| s.words >= 40).count();
-    (tagged.len() >= 2 || substantial >= 2).then_some(secs)
+    (secs.len() >= 2 && secs.iter().all(|s| s.words >= 2)).then_some(secs)
 }
 
 /// Extracts the given section lines of a note as a new note body.
@@ -445,5 +495,22 @@ mod tests {
         assert_eq!(s[1].tags, vec!["cuisine"]);
         assert!(split_suggestion(t).is_some());
         assert!(split_suggestion("juste #un sujet\n\nencore").is_none());
+    }
+
+    #[test]
+    fn topics_without_tags() {
+        // Titled blocks about different things, no hashtags.
+        let t = "Épicerie\n- [ ] lait\n- [ ] pain\n\nSouper de Noël\nRéserver le restaurant, demander à Luc pour le vin.\n\nGarage\nChanger les pneus avant l'hiver.";
+        let s = sections(t);
+        assert_eq!(s.iter().map(|x| x.title.as_str()).collect::<Vec<_>>(), ["Épicerie", "Souper de Noël", "Garage"]);
+        assert!(split_suggestion(t).is_some());
+        // "Title :" right under the previous block also starts a topic.
+        let u = "Réunion lundi avec Luc sur le budget.\nVacances :\nRéserver le chalet au lac en juillet";
+        assert_eq!(sections(u).len(), 2);
+        // One topic in several paragraphs: words in common, no split.
+        let v = "Le budget de la cuisine dépasse.\n\nRevoir le budget des armoires de cuisine avec Gagnon.";
+        assert!(split_suggestion(v).is_none());
+        // A short follow-up line is not a new topic.
+        assert!(split_suggestion("Appeler le garage pour les pneus.\n\nMerci!").is_none());
     }
 }
