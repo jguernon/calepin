@@ -399,6 +399,154 @@ pub fn split_suggestion(text: &str) -> Option<Vec<Section>> {
     (secs.len() >= 2 && secs.iter().all(|s| s.words >= 2)).then_some(secs)
 }
 
+// ---- open loops
+
+/// What kind of open loop a line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoopKind {
+    /// « je dois rappeler Luc », « I'll send the photos »
+    Promise,
+    /// « Luc doit me revenir », « waiting for the quote »
+    Waiting,
+    /// « l'assurance couvre ça? »
+    Question,
+}
+
+/// Something promised, awaited or asked in a note's free text (not a
+/// checkbox), still open: no ✓ at the end of its line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenLoop {
+    pub line: usize,
+    pub kind: LoopKind,
+    pub text: String,
+    pub person: Option<String>,
+}
+
+/// Mark that closes a loop, at the end of its line.
+pub const LOOP_CLOSED: &str = " ✓";
+
+const PROMISES: &[&str] = &[
+    "je dois ", "il faut que je ", "faut que je ", "j'ai promis", "je lui ai promis", "je vais lui ", "je vais leur ",
+    "je vais te ", "je vais vous ", "je vais rappeler", "je vais appeler", "je vais envoyer", "je vais vérifier", "je vais demander",
+    "je vais écrire", "je vais confirmer", "je vais répondre", "je lui reviens", "je te reviens", "je vous reviens",
+    "à vérifier", "à confirmer", "à rappeler", "à suivre",
+    "i need to ", "i have to ", "i must ", "i promised", "i'll get back", "i'll send", "i'll call", "i'll check", "i'll ask",
+    "i'll email", "i'll write", "i'll confirm", "i owe ", "to follow up", "follow up with", "to confirm", "to double-check",
+];
+const WAITING: &[&str] = &[
+    "doit me revenir", "doit me rappeler", "doit me répondre", "doit m'envoyer", "doit me confirmer", "doit me dire", "doivent me ",
+    "doit nous revenir", "doit nous répondre", "j'attends ", "attendre la réponse", "attendre le retour",
+    "pas encore de réponse", "pas de nouvelles", "pas eu de nouvelles", "waiting for", "waiting on", "will get back to me",
+    "should get back to me", "to get back to me", "to hear back", "haven't heard", "owes me",
+];
+/// Capitalized words that are not people.
+const NOT_PEOPLE: &[&str] = &[
+    "Je", "J", "Il", "Elle", "On", "Nous", "Vous", "Ils", "Elles", "Le", "La", "Les", "Un", "Une", "Des", "Ce", "Ça", "Ca", "Cette",
+    "Mon", "Ma", "Mes", "Ton", "Ta", "Son", "Sa", "Si", "Et", "Mais", "Pour", "Pas", "Est", "Faut", "Demain", "Aujourd", "Hier",
+    "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche", "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+    "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre", "I", "The", "A", "An", "We", "You", "He", "She", "They", "It",
+    "My", "Our", "To", "Need", "Waiting", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Today",
+    "Tomorrow", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+    "December", "OK", "TODO", "TBD", "Qui", "Quoi", "Quand", "Où", "Comment", "Pourquoi", "Tout", "Tous", "Plus", "Admin", "Create",
+    "Est-ce", "Mettre", "Demandes", "Demander", "Au", "Aux", "Du", "De", "En", "Par", "Sur", "Avec", "Dans",
+];
+
+/// The person a loop is about: the first capitalized word that is a name
+/// (not a pronoun, an article, a day or a month). The line's first word
+/// counts only before « doit », « va »… (« Luc doit me revenir »).
+fn loop_person(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '\'')).filter(|w| !w.is_empty()).collect();
+    let subject_verbs = ["doit", "doivent", "va", "vont", "devait", "a", "should", "will", "owes", "has", "must"];
+    words
+        .iter()
+        .enumerate()
+        .filter(|(i, w)| w.chars().count() >= 2 && (*i > 0 || words.get(1).is_some_and(|v| subject_verbs.contains(&v.to_lowercase().as_str()))))
+        .map(|(_, w)| *w)
+        .find(|w| {
+            let mut cs = w.chars();
+            cs.next().is_some_and(char::is_uppercase)
+                && cs.all(|c| c.is_lowercase() || c == '-')
+                && !NOT_PEOPLE.contains(w)
+        })
+        .map(str::to_string)
+}
+
+/// The open loops of a note, in order.
+pub fn open_loops(text: &str) -> Vec<OpenLoop> {
+    let mut out = Vec::new();
+    let all: Vec<&str> = text.lines().collect();
+    for (i, raw) in all.iter().enumerate() {
+        let t = raw.trim();
+        if t.is_empty() || parse_checkbox(t).is_some() || heading(t).is_some() || t.starts_with("![") || t.starts_with('#') {
+            continue;
+        }
+        if t.ends_with('✓') || t.ends_with('✔') || t.ends_with("✔\u{fe0f}") {
+            continue;
+        }
+        let body = loose_bullet(t).unwrap_or(t).trim();
+        // Pasted tables, HTML and long paragraphs (stories, documents) are not loops.
+        if body.starts_with('|') || body.contains("<br") || body.contains("](") || body.chars().count() > 160 {
+            continue;
+        }
+        // Already settled (« FAIT - … », « DONE: … »), or a password line.
+        let up = body.to_uppercase();
+        if ["FAIT", "DONE", "OK ", "RÉGLÉ", "REGLE"].iter().any(|p| up.starts_with(p)) || ["PASS", "MOT DE PASSE", "PWD"].iter().any(|p| up.contains(p)) {
+            continue;
+        }
+        let low = format!(" {}", body.to_lowercase().replace('’', "'"));
+        let has = |list: &[&str]| list.iter().any(|p| low.contains(&format!(" {p}")) || low.contains(&format!(",{p}")));
+        let kind = if has(WAITING) {
+            LoopKind::Waiting
+        } else if has(PROMISES) {
+            LoopKind::Promise
+        } else if body.ends_with('?')
+            && (3..=16).contains(&body.split_whitespace().count())
+            && !body.contains("://")
+            // Questions to a reader (« voulez-vous… », ads) are not the user's own.
+            && ![" vous ", " votre ", " vos ", "voulez", "avez-vous", "pouvez", "pouvons", " you ", " your "].iter().any(|v| low.contains(v))
+            // A question answered on the next line (Q&A, jokes, forms) is not open.
+            && all.get(i + 1).is_none_or(|n| n.trim().is_empty() || n.trim_end().ends_with('?'))
+        {
+            LoopKind::Question
+        } else {
+            continue;
+        };
+        out.push(OpenLoop { line: i, kind, text: body.to_string(), person: loop_person(body) });
+    }
+    out
+}
+
+/// Closes a loop: « ✓ » at the end of its line.
+pub fn close_loop(text: &str, line: usize) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if let Some(l) = lines.get_mut(line) {
+        let t = l.trim_end().to_string();
+        *l = format!("{t}{LOOP_CLOSED}");
+    }
+    let mut s = lines.join("\n");
+    if text.ends_with('\n') {
+        s.push('\n');
+    }
+    s
+}
+
+/// Whether another note seems to answer a loop: it names the same person
+/// (when the loop has one) and shares content words with it (two, or one
+/// with the person).
+pub fn answers_loop(lp: &OpenLoop, other: &str) -> bool {
+    let mine = stems(&lp.text);
+    if mine.is_empty() {
+        return false;
+    }
+    let theirs = stems(other);
+    let person_stem = lp.person.as_ref().map(|p| stems(p));
+    let shared = mine.iter().filter(|w| theirs.contains(*w) && person_stem.as_ref().is_none_or(|ps| !ps.contains(*w))).count();
+    match &lp.person {
+        Some(p) => other.split(|c: char| !(c.is_alphanumeric() || c == '-')).any(|w| w == p) && shared >= 1,
+        None => shared >= 2,
+    }
+}
+
 /// Extracts the given section lines of a note as a new note body.
 pub fn section_text(text: &str, lines: &Range<usize>) -> String {
     text.lines().skip(lines.start).take(lines.end - lines.start).collect::<Vec<_>>().join("\n").trim().to_string()
@@ -495,6 +643,26 @@ mod tests {
         assert_eq!(s[1].tags, vec!["cuisine"]);
         assert!(split_suggestion(t).is_some());
         assert!(split_suggestion("juste #un sujet\n\nencore").is_none());
+    }
+
+    #[test]
+    fn open_loops_found() {
+        let t = "Chalet\nLuc doit me revenir sur le prix du chalet.\nJe dois rappeler l'assurance pour le toit\nL'assurance couvre la grêle?\n\nJe vais au chalet samedi.\n- [ ] acheter du pain\nJ'ai envoyé les photos à Julie ✓\nJe dois envoyer les photos à Julie ✓\nIl fait beau.";
+        let l = open_loops(t);
+        assert_eq!(l.iter().map(|x| (x.line, x.kind)).collect::<Vec<_>>(), [(1, LoopKind::Waiting), (2, LoopKind::Promise), (3, LoopKind::Question)]);
+        assert_eq!(l[0].person.as_deref(), Some("Luc"));
+        assert_eq!(l[1].person, None);
+        assert_eq!(open_loops("- I'll send Dana the quote").first().map(|x| (x.kind, x.person.clone())), Some((LoopKind::Promise, Some("Dana".into()))));
+        // A question answered on the next line is not open.
+        assert!(open_loops("Pourquoi le loup se gare?\nParce que.").is_empty());
+        let c = close_loop(t, 1);
+        assert!(c.lines().nth(1).unwrap().ends_with(" ✓"));
+        assert_eq!(open_loops(&c).len(), 2);
+        // Answered by a later note naming Luc and the chalet.
+        assert!(answers_loop(&l[0], "Luc a confirmé 900 $ pour le chalet"));
+        assert!(!answers_loop(&l[0], "Julie a confirmé 900 $ pour le chalet"));
+        assert!(answers_loop(&l[1], "Appelé l'assurance : le toit est couvert"));
+        assert!(!answers_loop(&l[1], "Le toit du garage fuit"));
     }
 
     #[test]

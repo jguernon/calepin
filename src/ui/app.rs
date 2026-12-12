@@ -27,6 +27,8 @@ mod inline;
 mod photos;
 #[path = "trash.rs"]
 mod trash;
+#[path = "loops.rs"]
+mod loops;
 
 use super::scribble::{Scribble, ScribbleEvent};
 use super::tags::{TagCompletion, TagList};
@@ -44,6 +46,7 @@ pub enum View {
     Timeline,
     Notes,
     Tasks,
+    Loops,
     Photos,
     Trash,
     Settings,
@@ -101,6 +104,9 @@ pub struct Calepin {
     view: View,
     filter: Filter,
     task_filter: TaskFilter,
+    /// Open loops of every note (« Boucles ouvertes »), and whether the older ones show.
+    loops: Vec<loops::LoopItem>,
+    loops_all: bool,
     selected: Option<String>,
     opened_at: Instant,
 
@@ -366,6 +372,8 @@ impl Calepin {
             view: View::Timeline,
             filter: Filter::All,
             task_filter: TaskFilter::Todo,
+            loops: Vec::new(),
+            loops_all: false,
             selected: None,
             opened_at: Instant::now(),
             title,
@@ -464,6 +472,7 @@ impl Calepin {
         }
         self.folders = f.into_iter().collect();
         self.points = self.notes.iter().map(|n| (n.id.clone(), self.store.points_of(&n.id).unwrap_or_default())).collect();
+        self.loops = loops::collect(&self.notes);
         self.data_version = self.store.data_version();
         if std::env::var_os("CALEPIN_DEBUG_RENDERS").is_some() {
             eprintln!("reload in {:?}", reload_started.elapsed());
@@ -618,6 +627,7 @@ impl Calepin {
         }
         match std::env::var("CALEPIN_VIEW").as_deref() {
             Ok("tasks") => self.view = View::Tasks,
+            Ok("loops") => self.view = View::Loops,
             Ok("settings") => self.view = View::Settings,
             Ok("notes") => self.view = View::Notes,
             Ok("photos") => self.view = View::Photos,
@@ -1217,6 +1227,7 @@ impl Calepin {
         let title: SharedString = match self.view {
             View::Timeline => tr("Ligne du temps", "Timeline").into(),
             View::Tasks => tr("Tâches", "Tasks").into(),
+            View::Loops => tr("Boucles ouvertes", "Open loops").into(),
             View::Photos => tr("Photos", "Photos").into(),
             View::Trash => tr("Corbeille", "Trash").into(),
             View::Settings => tr("Réglages", "Settings").into(),
@@ -1384,6 +1395,14 @@ impl Calepin {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.save_now(cx);
                         this.view = View::Tasks;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                self.nav_item("nav-boucles", "circle-dashed", tr("Boucles ouvertes", "Open loops").into(), Some(loops::recent_count(&self.loops)), v == View::Loops)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_now(cx);
+                        this.view = View::Loops;
                         cx.notify();
                     })),
             )
@@ -3143,6 +3162,7 @@ impl Render for Calepin {
         let main: AnyElement = match self.view {
             View::Timeline => self.render_timeline(cx),
             View::Tasks => self.render_tasks(cx),
+            View::Loops => self.render_loops(cx),
             View::Photos => self.render_photos(cx),
             View::Trash => self.render_trash(cx),
             View::Settings => self.render_settings(cx),
