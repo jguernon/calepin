@@ -22,6 +22,8 @@ struct EditeurNote: UIViewRepresentable {
         v.texte.delegate = context.coordinator
         v.texte.text = edition.corps
         v.styler()
+        v.sujets = edition.sujets()
+        v.couper = { [weak c = context.coordinator] sec in c?.edition.couper(sec) }
         context.coordinator.vue = v
         context.coordinator.remplacements = edition.remplacements
         if edition.nouvelle {
@@ -43,6 +45,12 @@ struct EditeurNote: UIViewRepresentable {
                 v.styler()
                 v.invalidateIntrinsicContentSize()
             }
+        }
+        v.couper = { [weak c] sec in c?.edition.couper(sec) }
+        let sujets = edition.sujets()
+        if v.sujets != sujets {
+            v.sujets = sujets
+            v.setNeedsLayout()
         }
         if v.secretsOui != secretsOui || v.secretsNon != secretsNon {
             v.secretsOui = secretsOui
@@ -70,6 +78,7 @@ struct EditeurNote: UIViewRepresentable {
             if tv.markedTextRange == nil { v.styler() }
             edition.corps = tv.text
             edition.modifie()
+            v.sujets = edition.sujets()
             v.invalidateIntrinsicContentSize()
             v.setNeedsLayout()
             suivreCurseur(tv)
@@ -109,11 +118,17 @@ struct EditeurNote: UIViewRepresentable {
 
 /// The text view and, above it, the layer of pills (they take touches, the rest goes through).
 final class ConteneurEditeur: UIView {
-    let texte = UITextView()
+    // TextKit 1: exact positions for every line (TextKit 2 estimates the ones
+    // below a wrapped line, and the cut lines and pills landed a line too high).
+    let texte = UITextView(usingTextLayoutManager: false)
     private let calque = CalquePassant()
     var secretsOui: [String] = []
     var secretsNon: [String] = []
     private var pilules: [String: UIView] = [:]
+    /// The note's topics: a cut line with scissors before each but the first.
+    var sujets: [Analyse.Section]?
+    var couper: (Analyse.Section) -> Void = { _ in }
+    private var coupes: [LigneCoupe] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -194,6 +209,41 @@ final class ConteneurEditeur: UIView {
             l.frame = CGRect(x: 0, y: 0, width: bounds.width, height: l.sizeThatFits(CGSize(width: bounds.width, height: 200)).height)
         }
         placerPilules()
+        placerCoupes()
+        // Once more after this pass: wrapping may still change with the final width.
+        DispatchQueue.main.async { [weak self] in self?.placerCoupes() }
+    }
+
+    /// The cut lines (the desktop's dashed line and scissors), between topics.
+    private func placerCoupes() {
+        // The text must be laid out at its real width first (wrapped lines).
+        texte.layoutIfNeeded()
+        texte.layoutManager.ensureLayout(for: texte.textContainer)
+        let corps = texte.text ?? ""
+        let ls = Analyse.lignes(corps)
+        var debuts = [0]
+        for (i, c) in corps.utf16.enumerated() where c == 10 { debuts.append(i + 1) }
+        let secs = Array((sujets ?? []).dropFirst())
+        while coupes.count > secs.count { coupes.removeLast().removeFromSuperview() }
+        while coupes.count < secs.count {
+            let l = LigneCoupe()
+            calque.addSubview(l)
+            coupes.append(l)
+        }
+        for (k, s) in secs.enumerated() {
+            let l = s.lignes.lowerBound
+            let n = (corps as NSString).length
+            guard l < debuts.count, debuts[l] < n, let r = rectangles(debuts[l], debuts[l] + 1).first else {
+                coupes[k].isHidden = true
+                continue
+            }
+            let haut = r.minY
+            let prevVide = l > 0 && ls[l - 1].estBlanc
+            let y = prevVide ? haut - LIGNE / 2 : haut
+            coupes[k].isHidden = false
+            coupes[k].frame = CGRect(x: 0, y: y - 14, width: bounds.width, height: 28)
+            coupes[k].action = { [weak self] in self?.couper(s) }
+        }
     }
 
     /// The password pills and copy pills (Android's `Superpositions`).
@@ -264,6 +314,43 @@ final class ConteneurEditeur: UIView {
         return texte.selectionRects(for: r).map(\.rect).filter { $0.width > 0.5 && $0.height > 0.5 }
             .map { CGRect(x: $0.minX, y: floor($0.midY / LIGNE) * LIGNE, width: $0.width, height: LIGNE) }
     }
+}
+
+/// A dashed line with scissors at its left end: a tap cuts that topic off.
+final class LigneCoupe: UIView {
+    var action: () -> Void = {}
+    private let bouton = UIButton(type: .system)
+    private let trait = CAShapeLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        bouton.setImage(UIImage(systemName: "scissors", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)), for: .normal)
+        bouton.tintColor = P.U.tag
+        bouton.accessibilityLabel = t("Couper ici")
+        bouton.addTarget(self, action: #selector(toucher), for: .touchUpInside)
+        addSubview(bouton)
+        trait.strokeColor = P.U.tag.cgColor
+        trait.lineWidth = 1.5
+        trait.lineDashPattern = [7, 5]
+        trait.fillColor = nil
+        layer.addSublayer(trait)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        bouton.frame = CGRect(x: 0, y: 0, width: 28, height: bounds.height)
+        let p = UIBezierPath()
+        p.move(to: CGPoint(x: 30, y: bounds.midY))
+        p.addLine(to: CGPoint(x: bounds.width, y: bounds.midY))
+        trait.path = p.cgPath
+    }
+
+    // Only the scissors take touches: the text under the line stays editable.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { bouton.frame.contains(point) }
+
+    @objc private func toucher() { action() }
 }
 
 /// Lets touches through, except on its pills.

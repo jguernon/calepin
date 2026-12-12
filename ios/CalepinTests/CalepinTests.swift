@@ -229,6 +229,21 @@ final class ZipTests: XCTestCase {
         XCTAssertEqual(try Echange.importer(m, zip).1, 1)
     }
 
+    func testSujets() {
+        let t = "Réunion #travail\nbudget\n\nsuite #travail\n\nRecette #cuisine\nfarine"
+        XCTAssertEqual(Analyse.sections(t).count, 2)
+        XCTAssertEqual(Analyse.sections(t)[1].tags, ["cuisine"])
+        XCTAssertNil(Analyse.suggestionSeparer("juste #un sujet\n\nencore"))
+        let u = "Épicerie\n- [ ] lait\n- [ ] pain\n\nSouper de Noël\nRéserver le restaurant, demander à Luc pour le vin.\n\nGarage\nChanger les pneus avant l'hiver."
+        XCTAssertEqual(Analyse.sections(u).map(\.titre), ["Épicerie", "Souper de Noël", "Garage"])
+        XCTAssertEqual(Analyse.texteSection(u, Analyse.sections(u)[1].lignes), "Souper de Noël\nRéserver le restaurant, demander à Luc pour le vin.")
+        XCTAssertEqual(Analyse.sections("Réunion lundi avec Luc sur le budget.\nVacances :\nRéserver le chalet au lac en juillet").count, 2)
+        XCTAssertNil(Analyse.suggestionSeparer("Le budget de la cuisine dépasse.\n\nRevoir le budget des armoires de cuisine avec Gagnon."))
+        XCTAssertNil(Analyse.suggestionSeparer("Appeler le garage pour les pneus.\n\nMerci!"))
+        XCTAssertEqual(Analyse.sansSection("a\n\nb\nc", 2..<3), "a\n\nc")
+        XCTAssertEqual(Analyse.sections("# Interface\nLe thème\n\n# Souper\nRéserver").count, 2)
+    }
+
     func testTachesQuiContinuent() {
         XCTAssertEqual(Analyse.continuerTaches("- [ ] lait", "- pain"), "- [ ] pain")
         XCTAssertEqual(Analyse.continuerTaches("- [x] lait", "  * pain "), "  - [ ] pain")

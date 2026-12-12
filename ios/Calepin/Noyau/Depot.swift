@@ -130,6 +130,26 @@ final class Depot {
         change()
     }
 
+    /// Topics of a note become notes of their own, each filed where notes
+    /// with the same hashtags live (else in the note's folder), with the
+    /// note's password answers. Returns their folders.
+    @discardableResult
+    func creerSujets(_ noteId: String, _ corps: String, _ sujets: [Analyse.Section]) -> [String] {
+        guard let n = m.note(noteId) else { return [] }
+        let index = notes.filter { $0.id != noteId }.map { ($0.folder, Analyse.hashtags($0.body)) }
+        let dossiers = sujets.map { s -> String in
+            let dossier = Analyse.dossierPourTags(index, s.tags) ?? n.folder
+            var x = Note.nouvelle(s.titre, Analyse.texteSection(corps, s.lignes), dossier)
+            x.secretsYes = n.secretsYes
+            x.secretsNo = n.secretsNo
+            m.enregistrer(x)
+            return dossier
+        }
+        recharger()
+        change()
+        return dossiers
+    }
+
     func basculerTache(_ noteId: String, _ ligne: Int) {
         guard var n = m.note(noteId) else { return }
         n.body = Analyse.basculer(n.body, ligne)

@@ -101,6 +101,34 @@ class Edition(n: Note) {
     var sale by mutableStateOf(false)
     /** Phone layout: the note's tasks instead of its text. */
     var vueTaches by mutableStateOf(false)
+    /** Topics set aside with « Plus tard » (the desktop's split_key): they come back once the topics change. */
+    var sujetsEcartes by mutableStateOf(setOf<String>())
+    /** The split banner waits a little after opening (the cut lines show right away). */
+    var banniereSujets by mutableStateOf(false)
+
+    fun cleSujets(s: List<Analyse.Section>) = s.joinToString("\u001f") { it.titre }
+
+    /** The topics to show (cut lines, banner), or null. */
+    fun sujets(): List<Analyse.Section>? = Analyse.suggestionSeparer(corps.text)?.takeIf { cleSujets(it) !in sujetsEcartes }
+
+    /** Every topic but the first becomes a note; the first stays here. */
+    fun separerTout(s: List<Analyse.Section>) {
+        enregistrer()
+        val texte = corps.text
+        val n = Depot.creerSujets(id, texte, s.drop(1)).size
+        remplacer(Analyse.texteSection(texte, s[0].lignes))
+        Depot.annoncer(if (Langue.anglais) "$n new note(s) created and filed" else "$n nouvelle(s) note(s) créée(s) et classée(s)")
+    }
+
+    /** The scissors of one cut line: that topic alone becomes a note. */
+    fun couper(sec: Analyse.Section) {
+        enregistrer()
+        val texte = corps.text
+        val dossier = Depot.creerSujets(id, texte, listOf(sec)).firstOrNull().orEmpty()
+        remplacer(Analyse.sansSection(texte, sec.lignes))
+        val ou = if (dossier.isEmpty()) "" else " ($dossier)"
+        Depot.annoncer(if (Langue.anglais) "“${sec.titre}” is now a note of its own$ou" else "« ${sec.titre} » est maintenant une note$ou")
+    }
     /** A new note: the text takes the keyboard. */
     val nouvelle = n.title.isEmpty() && Depot.m.note(n.id) == null
 
@@ -359,6 +387,27 @@ private fun Bannieres(note: Note, edition: Edition) {
             }
         }
     }
+    LaunchedEffect(note.id) {
+        delay(20_000)
+        edition.banniereSujets = true
+    }
+    val sujets = remember(texte, edition.sujetsEcartes) { edition.sujets() }
+    if (sujets != null && edition.banniereSujets) {
+        val noms = sujets.joinToString(", ") { s -> s.tags.firstOrNull()?.let { "#$it" } ?: if (Langue.anglais) "“${s.titre}”" else "« ${s.titre} »" }
+        Bandeau(P.tag) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (Langue.anglais) "This note covers ${sujets.size} topics ($noms). Split and refile?"
+                    else "Cette note touche ${sujets.size} sujets ($noms). Séparer et reclasser?",
+                    color = P.texte, fontSize = 14.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Bouton(t("Séparer"), primaire = true) { edition.separerTout(sujets) }
+                    Bouton(t("Plus tard")) { edition.sujetsEcartes = edition.sujetsEcartes + edition.cleSujets(sujets) }
+                }
+            }
+        }
+    }
     var ecartees by remember(note.id) { mutableStateOf(setOf<Int>()) }
     val suites = remember(texte) { Analyse.suitesDePuces(texte) }
     val suite = suites.firstOrNull { it.first !in ecartees }
@@ -433,7 +482,10 @@ private fun Editeur(note: Note, edition: Edition) {
             modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp).focusRequester(focus),
         )
         val m = mise
-        if (m != null && m.layoutInput.text.text == texte) Superpositions(note, texte, m)
+        if (m != null && m.layoutInput.text.text == texte) {
+            Superpositions(note, texte, m)
+            LignesDeCoupe(edition, texte, m)
+        }
     }
 }
 
@@ -448,6 +500,53 @@ private fun copier(ctx: Context, valeur: String, quoi: String) {
     }
     cm.setPrimaryClip(clip)
     Depot.annoncer(if (Langue.anglais) "$quoi copied" else "$quoi copié")
+}
+
+/**
+ * Where a multi-topic note would be cut (the desktop's cut lines): a dashed
+ * line before each topic but the first, with scissors that cut it off.
+ */
+@Composable
+private fun LignesDeCoupe(edition: Edition, texte: String, m: TextLayoutResult) {
+    val sujets = remember(texte, edition.sujetsEcartes) { edition.sujets() } ?: return
+    val densite = LocalDensity.current
+    val debuts = remember(texte) {
+        buildList {
+            add(0)
+            texte.forEachIndexed { i, c -> if (c == '\n') add(i + 1) }
+        }
+    }
+    val ls = Analyse.lignes(texte)
+    val haut = with(densite) { 28.dp.toPx() }
+    for (s in sujets.drop(1)) {
+        val l = s.lignes.first
+        val off = debuts.getOrNull(l) ?: continue
+        if (off > texte.length) continue
+        val lv = m.getLineForOffset(off)
+        val prevVide = l > 0 && ls.getOrNull(l - 1)?.isBlank() == true && lv > 0
+        val y = if (prevVide) (m.getLineTop(lv - 1) + m.getLineBottom(lv - 1)) / 2 else m.getLineTop(lv)
+        key("coupe", l) {
+            Row(
+                Modifier
+                    .offset { IntOffset(0, (y - haut / 2).roundToInt()) }
+                    .fillMaxWidth()
+                    .height(28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(28.dp).clip(formeRonde).clickable { edition.couper(s) },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icones.ciseaux, t("Couper ici"), tint = P.tag, modifier = Modifier.size(16.dp)) }
+                Canvas(Modifier.weight(1f).height(2.dp)) {
+                    drawLine(
+                        P.tag, Offset(0f, size.height / 2), Offset(size.width, size.height / 2),
+                        strokeWidth = size.height, cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx())),
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** What is drawn over the text (the desktop's `render_inline`): password pills and copy pills. */

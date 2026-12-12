@@ -16,6 +16,10 @@ final class Edition {
     /// Goes up when the text is replaced from outside the editor (toggle, conversion, sync).
     private(set) var remplacements = 0
     @ObservationIgnored private var minuterie: Task<Void, Never>?
+    /// Topics set aside with « Plus tard » (the desktop's split_key): they come back once the topics change.
+    var sujetsEcartes: Set<String> = []
+    /// The split banner waits a little after opening (the cut lines show right away).
+    var banniereSujets = false
 
     init(_ n: Note) {
         id = n.id
@@ -42,6 +46,35 @@ final class Edition {
             try? await Task.sleep(nanoseconds: 500_000_000)
             if !Task.isCancelled { self?.enregistrer() }
         }
+    }
+
+    func cleSujets(_ s: [Analyse.Section]) -> String { s.map(\.titre).joined(separator: "\u{1f}") }
+
+    /// The topics to show (cut lines, banner), or nil.
+    func sujets() -> [Analyse.Section]? {
+        guard let s = Analyse.suggestionSeparer(corps), !sujetsEcartes.contains(cleSujets(s)) else { return nil }
+        return s
+    }
+
+    /// Every topic but the first becomes a note; the first stays here.
+    func separerTout(_ s: [Analyse.Section]) {
+        sale = true
+        enregistrer()
+        let texte = corps
+        let n = Depot.shared.creerSujets(id, texte, Array(s.dropFirst())).count
+        remplacer(Analyse.texteSection(texte, s[0].lignes))
+        Depot.shared.annoncer(fe("\(n) nouvelle(s) note(s) créée(s) et classée(s)", "\(n) new note(s) created and filed"))
+    }
+
+    /// The scissors of one cut line: that topic alone becomes a note.
+    func couper(_ sec: Analyse.Section) {
+        sale = true
+        enregistrer()
+        let texte = corps
+        let dossier = Depot.shared.creerSujets(id, texte, [sec]).first ?? ""
+        remplacer(Analyse.sansSection(texte, sec.lignes))
+        let ou = dossier.isEmpty ? "" : " (\(dossier))"
+        Depot.shared.annoncer(fe("« \(sec.titre) » est maintenant une note\(ou)", "“\(sec.titre)” is now a note of its own\(ou)"))
     }
 
     /// Replaces the whole text (task toggles, conversions) and saves right away.
@@ -203,6 +236,11 @@ struct EcranNote: View {
                 .lineLimit(1...4)
                 .focused($titreActif)
                 .submitLabel(.next)
+                // The split banner comes 20 s after opening (an empty Bannieres never runs a .task).
+                .task(id: edition.id) {
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    edition.banniereSujets = true
+                }
                 Bannieres(note: note, edition: edition)
                 if !taches.isEmpty {
                     let faites = taches.filter(\.faite).count
@@ -295,6 +333,20 @@ struct Bannieres: View {
                             edition.enregistrer()
                             Depot.shared.repondreSecret(note.id, q.valeur, false)
                         }
+                    }
+                }
+            }
+        }
+        if edition.banniereSujets, let sujets = edition.sujets() {
+            let noms = sujets.map { s in s.tags.first.map { "#\($0)" } ?? fe("« \(s.titre) »", "“\(s.titre)”") }.joined(separator: ", ")
+            Bandeau(couleur: P.tag) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(fe("Cette note touche \(sujets.count) sujets (\(noms)). Séparer et reclasser?",
+                            "This note covers \(sujets.count) topics (\(noms)). Split and refile?"))
+                        .font(.system(size: 14)).foregroundStyle(P.texte)
+                    HStack(spacing: 8) {
+                        Bouton(libelle: t("Séparer"), primaire: true) { edition.separerTout(sujets) }
+                        Bouton(libelle: t("Plus tard")) { edition.sujetsEcartes.insert(edition.cleSujets(sujets)) }
                     }
                 }
             }

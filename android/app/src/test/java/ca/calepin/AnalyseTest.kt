@@ -66,4 +66,21 @@ class AnalyseTest {
         assertEquals(null, Analyse.apresEntree(t, 5))
         assertEquals(null, Analyse.apresEntree("- pain\n", 7))
     }
+
+    @Test
+    fun sujets() {
+        val t = "Réunion #travail\nbudget\n\nsuite #travail\n\nRecette #cuisine\nfarine"
+        assertEquals(2, Analyse.sections(t).size)
+        assertEquals(listOf("cuisine"), Analyse.sections(t)[1].tags)
+        assertEquals(null, Analyse.suggestionSeparer("juste #un sujet\n\nencore"))
+        val u = "Épicerie\n- [ ] lait\n- [ ] pain\n\nSouper de Noël\nRéserver le restaurant, demander à Luc pour le vin.\n\nGarage\nChanger les pneus avant l'hiver."
+        assertEquals(listOf("Épicerie", "Souper de Noël", "Garage"), Analyse.sections(u).map { it.titre })
+        assertEquals("Souper de Noël\nRéserver le restaurant, demander à Luc pour le vin.", Analyse.texteSection(u, Analyse.sections(u)[1].lignes))
+        assertEquals(2, Analyse.sections("Réunion lundi avec Luc sur le budget.\nVacances :\nRéserver le chalet au lac en juillet").size)
+        assertEquals(null, Analyse.suggestionSeparer("Le budget de la cuisine dépasse.\n\nRevoir le budget des armoires de cuisine avec Gagnon."))
+        assertEquals(null, Analyse.suggestionSeparer("Appeler le garage pour les pneus.\n\nMerci!"))
+        assertEquals("a\n\nc", Analyse.sansSection("a\n\nb\nc", 2..2))
+        // Markdown headings: one topic per heading.
+        assertEquals(2, Analyse.sections("# Interface\nLe thème\n\n# Souper\nRéserver").size)
+    }
 }

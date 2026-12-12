@@ -223,6 +223,129 @@ object Analyse {
         return t to (curseur - (fin - debut) + nouvelle.length)
     }
 
+    // ------------------------------------------------------------ topics (the desktop's sections)
+
+    /** A topic of a note: its title, its lines ([lignes], 0-based, end excluded), its hashtags. */
+    data class Section(val titre: String, val lignes: IntRange, val tags: List<String>, val mots: Int)
+
+    private fun titreMd(ligne: String): String? {
+        val t = ligne.trimStart()
+        val n = t.takeWhile { it == '#' }.length
+        return if (n in 1..6 && t.length > n && t[n] == ' ') t.substring(n).trim() else null
+    }
+
+    private val VIDES = setOf(
+        "alors", "aussi", "autre", "avec", "avoir", "bien", "cela", "cette", "comme", "dans", "demain", "depuis", "donc", "elle", "elles",
+        "encore", "entre", "être", "faire", "fait", "faut", "leur", "leurs", "mais", "même", "moins", "nous", "notre", "pour", "plus",
+        "quand", "quel", "quelle", "sans", "sont", "sous", "tous", "tout", "toute", "très", "vers", "votre", "vous", "était", "aujourd",
+        "about", "after", "also", "before", "been", "from", "have", "into", "just", "like", "more", "only", "over", "should", "some",
+        "than", "that", "their", "them", "then", "there", "these", "they", "this", "today", "tomorrow", "very", "were", "what", "when",
+        "will", "with", "would", "your",
+    )
+
+    /** The content words, roughly stemmed (lower case, 6 letters, no plural s/x). */
+    private fun racines(texte: String): Set<String> {
+        val out = HashSet<String>()
+        for (w0 in texte.split(Regex("[^\\p{L}\\p{N}]+"))) {
+            val w = w0.lowercase()
+            if (w.codePointCount(0, w.length) < 4 || w.all { it in '0'..'9' } || w in VIDES) continue
+            out.add(w.trimEnd('s', 'x').take(6))
+        }
+        return out
+    }
+
+    /** A line that reads as the title of what follows ("Souper de Noël", "Épicerie :"). */
+    private fun ligneTitre(ligne: String): Boolean {
+        val t = ligne.trim()
+        if (t.isEmpty()) return false
+        if (titreMd(t) != null) return true
+        if (caseACocher(t) != null || puceLibre(t) != null || t.startsWith("#")) return false
+        val mots = t.split(Regex("\\s+")).count { it.isNotEmpty() }
+        return mots <= 6 && t.codePointCount(0, t.length) <= 50 && t.last() !in ".!?,;"
+    }
+
+    private fun titreDeBloc(texte: String): String {
+        val l = lignes(texte).map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: ""
+        val p = l.trimStart('#', '-', '*', ' ')
+        return if (p.codePointCount(0, p.length) > 48) p.take(48) + "…" else p
+    }
+
+    /** The topics of a note: same rules as the desktop's `analysis::sections`. */
+    fun sections(texte: String): List<Section> {
+        val ls = lignes(texte)
+        var bornes = ls.indices.filter { titreMd(ls[it]) != null }.toMutableList()
+        val parTitres = bornes.size >= 2
+        if (!parTitres) {
+            bornes = mutableListOf()
+            var dansBloc = false
+            for ((i, l) in ls.withIndex()) {
+                val vide = l.isBlank()
+                val ouvre = !vide && dansBloc && (titreMd(l) != null || (l.trimEnd().endsWith(':') && ligneTitre(l.trimEnd().trimEnd(':'))))
+                if ((!vide && !dansBloc) || ouvre) bornes.add(i)
+                dansBloc = !vide
+            }
+        }
+        if (bornes.isEmpty()) return emptyList()
+        if (parTitres && bornes[0] != 0 && ls.subList(0, bornes[0]).any { it.isNotBlank() }) bornes.add(0, 0)
+        val brut = bornes.mapIndexed { k, s ->
+            val e = bornes.getOrNull(k + 1) ?: ls.size
+            val corps = ls.subList(s, e).joinToString("\n")
+            Section(titreMd(ls[s]) ?: titreDeBloc(corps), s until e, hashtags(corps), mots(corps))
+        }
+        if (parTitres) return brut
+        val fus = mutableListOf<Section>()
+        var racinesSujet: Set<String> = emptySet()
+        for (s in brut) {
+            val r = racines(ls.subList(s.lignes.first, s.lignes.last + 1).joinToString("\n"))
+            val cur = fus.lastOrNull()
+            val nouveau = if (cur == null) true else {
+                val partageTag = s.tags.any { it in cur.tags }
+                val autresTags = s.tags.isNotEmpty() && cur.tags.isNotEmpty() && !partageTag
+                val communs = r.count { it in racinesSujet }
+                val titre = s.lignes.last > s.lignes.first && ligneTitre(ls[s.lignes.first]) && communs == 0 && !partageTag
+                val sansLien = !partageTag && communs == 0 && r.size >= 6 && racinesSujet.size >= 6
+                autresTags || titre || sansLien
+            }
+            if (nouveau) {
+                racinesSujet = r
+                fus.add(s)
+            } else {
+                racinesSujet = racinesSujet + r
+                fus[fus.size - 1] = cur!!.copy(
+                    lignes = cur.lignes.first..s.lignes.last,
+                    mots = cur.mots + s.mots,
+                    tags = cur.tags + s.tags.filter { it !in cur.tags },
+                )
+            }
+        }
+        return fus
+    }
+
+    /** Several topics, each with a few words: suggest splitting (the desktop's `split_suggestion`). */
+    fun suggestionSeparer(texte: String): List<Section>? {
+        val s = sections(texte)
+        return if (s.size >= 2 && s.all { it.mots >= 2 }) s else null
+    }
+
+    /** A topic's lines as a new note's text. */
+    fun texteSection(texte: String, lignes: IntRange): String =
+        lignes(texte).let { ls -> ls.subList(lignes.first, (lignes.last + 1).coerceAtMost(ls.size)).joinToString("\n").trim() }
+
+    /** The note without one topic's lines. */
+    fun sansSection(texte: String, lignes: IntRange): String =
+        lignes(texte).filterIndexed { i, _ -> i !in lignes }.joinToString("\n").trimEnd()
+
+    /** Where notes with these hashtags usually live (the desktop's `folder_for_tags`). */
+    fun dossierPourTags(notes: List<Pair<String, List<String>>>, tags: List<String>): String? {
+        val score = sortedMapOf<String, Int>()
+        for ((dossier, nt) in notes) {
+            if (dossier.isEmpty()) continue
+            val n = tags.count { it in nt }
+            if (n > 0) score[dossier] = (score[dossier] ?: 0) + n
+        }
+        return score.maxByOrNull { it.value }?.key
+    }
+
     // ------------------------------------------------------------ titles
 
     private fun titreCourt(texte: String): String {

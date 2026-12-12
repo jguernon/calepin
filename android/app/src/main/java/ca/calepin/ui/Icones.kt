@@ -109,6 +109,7 @@ object Icones {
             cercle(12f, 12f, 3f),
         )
     }
+    val ciseaux by lazy { icone("scissors", cercle(6f, 6f, 3f), "M8.12 8.12 12 12", "M20 4 8.12 15.88", cercle(6f, 18f, 3f), "M14.8 14.8 20 20") }
     val copier by lazy { icone("copy", rect(8f, 8f, 14f, 14f, 2f), "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2") }
     val cle by lazy {
         icone(

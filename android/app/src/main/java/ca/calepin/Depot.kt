@@ -154,6 +154,28 @@ object Depot {
         change()
     }
 
+    /**
+     * Topics of a note become notes of their own, each filed where notes with
+     * the same hashtags live (else in the note's folder), with the note's
+     * password answers. Returns their folders. The note's own text is changed
+     * by the caller (it is open in the editor).
+     */
+    fun creerSujets(noteId: String, corps: String, sujets: List<Analyse.Section>): List<String> {
+        val n = m.note(noteId) ?: return emptyList()
+        val index = notes.filter { it.id != noteId }.map { it.folder to Analyse.hashtags(it.body) }
+        return sujets.map { s ->
+            val dossier = Analyse.dossierPourTags(index, s.tags) ?: n.folder
+            m.enregistrer(
+                Note.nouvelle(s.titre, Analyse.texteSection(corps, s.lignes), dossier)
+                    .copy(secretsYes = n.secretsYes, secretsNo = n.secretsNo),
+            )
+            dossier
+        }.also {
+            recharger()
+            change()
+        }
+    }
+
     fun epingler(id: String) {
         val n = m.note(id) ?: return
         m.enregistrer(n.copy(pinned = !n.pinned))

@@ -273,6 +273,141 @@ enum Analyse {
         return (ligne, nouvelle)
     }
 
+    // MARK: topics (the desktop's sections)
+
+    /// A topic of a note: its title, its lines (0-based, end excluded), its hashtags.
+    struct Section: Equatable {
+        let titre: String
+        var lignes: Range<Int>
+        var tags: [String]
+        var mots: Int
+    }
+
+    private static func titreMd(_ ligne: String) -> String? {
+        let t = ligne.rogneDebut
+        let n = t.prefix { $0 == "#" }.count
+        guard (1...6).contains(n), t.count > n, t[t.index(t.startIndex, offsetBy: n)] == " " else { return nil }
+        return String(t.dropFirst(n)).rogne
+    }
+
+    private static let vides: Set<String> = [
+        "alors", "aussi", "autre", "avec", "avoir", "bien", "cela", "cette", "comme", "dans", "demain", "depuis", "donc", "elle", "elles",
+        "encore", "entre", "être", "faire", "fait", "faut", "leur", "leurs", "mais", "même", "moins", "nous", "notre", "pour", "plus",
+        "quand", "quel", "quelle", "sans", "sont", "sous", "tous", "tout", "toute", "très", "vers", "votre", "vous", "était", "aujourd",
+        "about", "after", "also", "before", "been", "from", "have", "into", "just", "like", "more", "only", "over", "should", "some",
+        "than", "that", "their", "them", "then", "there", "these", "they", "this", "today", "tomorrow", "very", "were", "what", "when",
+        "will", "with", "would", "your",
+    ]
+
+    /// The content words, roughly stemmed (lower case, 6 letters, no plural s/x).
+    private static func racines(_ texte: String) -> Set<String> {
+        var out = Set<String>()
+        var mot = ""
+        func fin() {
+            let w = mot.lowercased()
+            mot = ""
+            guard w.unicodeScalars.count >= 4, !w.allSatisfy({ $0.isASCII && $0.isNumber }), !vides.contains(w) else { return }
+            var r = w
+            while let d = r.last, d == "s" || d == "x" { r.removeLast() }
+            out.insert(String(r.unicodeScalars.prefix(6)))
+        }
+        for c in texte {
+            if c.isLetter || c.isNumber { mot.append(c) } else { fin() }
+        }
+        fin()
+        return out
+    }
+
+    /// A line that reads as the title of what follows ("Souper de Noël", "Épicerie :").
+    private static func ligneTitre(_ ligne: String) -> Bool {
+        let t = ligne.rogne
+        if t.isEmpty { return false }
+        if titreMd(t) != nil { return true }
+        if caseACocher(t) != nil || puceLibre(t) != nil || t.hasPrefix("#") { return false }
+        let mots = t.split(whereSeparator: \.isWhitespace).count
+        guard let d = t.last else { return false }
+        return mots <= 6 && t.unicodeScalars.count <= 50 && !".!?,;".contains(d)
+    }
+
+    /// The topics of a note: same rules as the desktop's `analysis::sections`.
+    static func sections(_ texte: String) -> [Section] {
+        let ls = lignes(texte)
+        var bornes = ls.indices.filter { titreMd(ls[$0]) != nil }
+        let parTitres = bornes.count >= 2
+        if !parTitres {
+            bornes = []
+            var dansBloc = false
+            for (i, l) in ls.enumerated() {
+                let vide = l.estBlanc
+                let lf = l.rogneFin
+                let ouvre = !vide && dansBloc && (titreMd(l) != nil || (lf.hasSuffix(":") && ligneTitre(lf.rognerFin(":"))))
+                if (!vide && !dansBloc) || ouvre { bornes.append(i) }
+                dansBloc = !vide
+            }
+        }
+        if bornes.isEmpty { return [] }
+        if parTitres && bornes[0] != 0 && ls[0..<bornes[0]].contains(where: { !$0.estBlanc }) { bornes.insert(0, at: 0) }
+        let brut: [Section] = bornes.enumerated().map { k, s in
+            let e = k + 1 < bornes.count ? bornes[k + 1] : ls.count
+            let corps = ls[s..<e].joined(separator: "\n")
+            return Section(titre: titreMd(ls[s]) ?? titreCourt(corps), lignes: s..<e, tags: hashtags(corps), mots: mots(corps))
+        }
+        if parTitres { return brut }
+        var fus: [Section] = []
+        var racinesSujet = Set<String>()
+        for s in brut {
+            let r = racines(ls[s.lignes].joined(separator: "\n"))
+            var nouveau = true
+            if let cur = fus.last {
+                let partageTag = s.tags.contains { cur.tags.contains($0) }
+                let autresTags = !s.tags.isEmpty && !cur.tags.isEmpty && !partageTag
+                let communs = r.intersection(racinesSujet).count
+                let titre = s.lignes.count > 1 && ligneTitre(ls[s.lignes.lowerBound]) && communs == 0 && !partageTag
+                let sansLien = !partageTag && communs == 0 && r.count >= 6 && racinesSujet.count >= 6
+                nouveau = autresTags || titre || sansLien
+            }
+            if nouveau {
+                racinesSujet = r
+                fus.append(s)
+            } else {
+                racinesSujet.formUnion(r)
+                var cur = fus.removeLast()
+                cur.lignes = cur.lignes.lowerBound..<s.lignes.upperBound
+                cur.mots += s.mots
+                for t in s.tags where !cur.tags.contains(t) { cur.tags.append(t) }
+                fus.append(cur)
+            }
+        }
+        return fus
+    }
+
+    /// Several topics, each with a few words: suggest splitting (the desktop's `split_suggestion`).
+    static func suggestionSeparer(_ texte: String) -> [Section]? {
+        let s = sections(texte)
+        return s.count >= 2 && s.allSatisfy({ $0.mots >= 2 }) ? s : nil
+    }
+
+    /// A topic's lines as a new note's text.
+    static func texteSection(_ texte: String, _ l: Range<Int>) -> String {
+        let ls = lignes(texte)
+        return ls[l.clamped(to: 0..<ls.count)].joined(separator: "\n").rogne
+    }
+
+    /// The note without one topic's lines.
+    static func sansSection(_ texte: String, _ l: Range<Int>) -> String {
+        lignes(texte).enumerated().filter { !l.contains($0.offset) }.map(\.element).joined(separator: "\n").rogneFin
+    }
+
+    /// Where notes with these hashtags usually live (the desktop's `folder_for_tags`).
+    static func dossierPourTags(_ notes: [(String, [String])], _ tags: [String]) -> String? {
+        var score: [String: Int] = [:]
+        for (dossier, nt) in notes where !dossier.isEmpty {
+            let n = tags.filter { nt.contains($0) }.count
+            if n > 0 { score[dossier, default: 0] += n }
+        }
+        return score.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.first?.key
+    }
+
     // MARK: titles
 
     private static func titreCourt(_ texte: String) -> String {
