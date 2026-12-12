@@ -10,6 +10,8 @@
 //! calepin-serveur rejoindre <code>   join the vault (once)
 //! calepin-serveur                    serve (systemd keeps it running)
 //! calepin-serveur etat               notes, code, devices seen
+//! calepin-serveur jumeler            a 6-digit pairing code (10 minutes), to type
+//!                                    on a phone or computer with this server's address
 //! ```
 
 use std::time::Duration;
@@ -29,6 +31,13 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("rejoindre") => match sync::Vault::parse(args.get(1).map(String::as_str).unwrap_or("")).and_then(|v| sync::join(&store, &v)) {
             Ok(()) => println!("Coffre rejoint. Lance maintenant : calepin-serveur"),
+            Err(e) => {
+                eprintln!("calepin-serveur : {e}");
+                std::process::exit(1);
+            }
+        },
+        Some("jumeler") => match sync::start_pairing(&store) {
+            Ok(p) => println!("Code de jumelage : {} (valide 10 minutes, par Tailscale)", p.shown()),
             Err(e) => {
                 eprintln!("calepin-serveur : {e}");
                 std::process::exit(1);
@@ -59,7 +68,7 @@ fn main() {
             }
         }
         Some(other) => {
-            eprintln!("calepin-serveur : commande inconnue « {other} » (rejoindre <code>, etat)");
+            eprintln!("calepin-serveur : commande inconnue « {other} » (rejoindre <code>, etat, jumeler)");
             std::process::exit(2);
         }
     }
