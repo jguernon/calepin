@@ -362,12 +362,16 @@ impl Calepin {
                 let Some(b) = bounds(cx, anchor.clone()) else { continue };
                 let prev_blank = l > 0 && lines[l - 1].trim().is_empty();
                 let y = if prev_blank { b.top() - lh / 2. } else { b.top() - px(2.) };
+                // The scissors hang left of the text, but the overlay is clipped
+                // to the editor's wrapper: never start left of its edge, or they
+                // vanish.
+                let left = (area.left() - origin.x - px(24.)).max(px(0.));
                 out.push(
                     div()
                         .absolute()
-                        .left(area.left() - origin.x - px(24.))
+                        .left(left)
                         .top(y - origin.y - px(8.))
-                        .w(area.size.width + px(24.))
+                        .w(area.right() - origin.x - left)
                         .h(px(16.))
                         .flex()
                         .items_center()
