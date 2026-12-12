@@ -321,6 +321,98 @@ object Analyse {
         return fus
     }
 
+    // ------------------------------------------------------------ open loops (the desktop's open_loops)
+
+    enum class Genre { PROMESSE, ATTENTE, QUESTION }
+
+    /** Something promised, awaited or asked in free text, still open (no ✓ at the end of its line). */
+    data class Boucle(val ligne: Int, val genre: Genre, val texte: String, val personne: String?)
+
+    const val BOUCLE_FERMEE = " ✓"
+
+    private val PROMESSES = listOf(
+        "je dois ", "il faut que je ", "faut que je ", "j'ai promis", "je lui ai promis", "je vais lui ", "je vais leur ",
+        "je vais te ", "je vais vous ", "je vais rappeler", "je vais appeler", "je vais envoyer", "je vais vérifier", "je vais demander",
+        "je vais écrire", "je vais confirmer", "je vais répondre", "je lui reviens", "je te reviens", "je vous reviens",
+        "à vérifier", "à confirmer", "à rappeler", "à suivre",
+        "i need to ", "i have to ", "i must ", "i promised", "i'll get back", "i'll send", "i'll call", "i'll check", "i'll ask",
+        "i'll email", "i'll write", "i'll confirm", "i owe ", "to follow up", "follow up with", "to confirm", "to double-check",
+    )
+    private val ATTENTES = listOf(
+        "doit me revenir", "doit me rappeler", "doit me répondre", "doit m'envoyer", "doit me confirmer", "doit me dire", "doivent me ",
+        "doit nous revenir", "doit nous répondre", "j'attends ", "attendre la réponse", "attendre le retour",
+        "pas encore de réponse", "pas de nouvelles", "pas eu de nouvelles", "waiting for", "waiting on", "will get back to me",
+        "should get back to me", "to get back to me", "to hear back", "haven't heard", "owes me",
+    )
+    private val PAS_DES_GENS = setOf(
+        "Je", "J", "Il", "Elle", "On", "Nous", "Vous", "Ils", "Elles", "Le", "La", "Les", "Un", "Une", "Des", "Ce", "Ça", "Ca", "Cette",
+        "Mon", "Ma", "Mes", "Ton", "Ta", "Son", "Sa", "Si", "Et", "Mais", "Pour", "Pas", "Est", "Faut", "Demain", "Aujourd", "Hier",
+        "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche", "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+        "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre", "I", "The", "A", "An", "We", "You", "He", "She", "They", "It",
+        "My", "Our", "To", "Need", "Waiting", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Today",
+        "Tomorrow", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+        "December", "OK", "TODO", "TBD", "Qui", "Quoi", "Quand", "Où", "Comment", "Pourquoi", "Tout", "Tous", "Plus", "Admin", "Create",
+        "Est-ce", "Mettre", "Demandes", "Demander", "Au", "Aux", "Du", "De", "En", "Par", "Sur", "Avec", "Dans",
+    )
+    private val VERBES_SUJET = setOf("doit", "doivent", "va", "vont", "devait", "a", "should", "will", "owes", "has", "must")
+
+    private fun personne(texte: String): String? {
+        val mots = texte.split(Regex("[^\\p{L}\\p{N}'-]+")).filter { it.isNotEmpty() }
+        return mots.withIndex().firstOrNull { (i, w) ->
+            w.codePointCount(0, w.length) >= 2 &&
+                (i > 0 || mots.getOrNull(1)?.lowercase() in VERBES_SUJET) &&
+                w[0].isUpperCase() && w.drop(1).all { it.isLowerCase() || it == '-' } &&
+                w !in PAS_DES_GENS
+        }?.value
+    }
+
+    /** The open loops of a note, in order (the desktop's `open_loops`). */
+    fun boucles(texte: String): List<Boucle> {
+        val toutes = lignes(texte)
+        val out = mutableListOf<Boucle>()
+        for ((i, brut) in toutes.withIndex()) {
+            val t = brut.trim()
+            if (t.isEmpty() || caseACocher(t) != null || titreMd(t) != null || t.startsWith("![") || t.startsWith("#")) continue
+            if (t.endsWith("✓") || t.endsWith("✔") || t.endsWith("✔\uFE0F")) continue
+            val corps = (puceLibre(t) ?: t).trim()
+            if (corps.startsWith("|") || corps.contains("<br") || corps.contains("](") || corps.codePointCount(0, corps.length) > 160) continue
+            val haut = corps.uppercase()
+            if (listOf("FAIT", "DONE", "OK ", "RÉGLÉ", "REGLE").any { haut.startsWith(it) } ||
+                listOf("PASS", "MOT DE PASSE", "PWD").any { haut.contains(it) }) continue
+            val bas = " " + corps.lowercase().replace('’', '\'')
+            fun a(liste: List<String>) = liste.any { bas.contains(" $it") || bas.contains(",$it") }
+            val genre = when {
+                a(ATTENTES) -> Genre.ATTENTE
+                a(PROMESSES) -> Genre.PROMESSE
+                corps.endsWith("?") && corps.split(Regex("\\s+")).count { it.isNotEmpty() } in 3..16 && !corps.contains("://") &&
+                    listOf(" vous ", " votre ", " vos ", "voulez", "avez-vous", "pouvez", "pouvons", " you ", " your ").none { bas.contains(it) } &&
+                    toutes.getOrNull(i + 1).let { it == null || it.isBlank() || it.trimEnd().endsWith("?") } -> Genre.QUESTION
+                else -> continue
+            }
+            out.add(Boucle(i, genre, corps, personne(corps)))
+        }
+        return out
+    }
+
+    /** Closes a loop: « ✓ » at the end of its line. */
+    fun fermerBoucle(texte: String, ligne: Int): String {
+        val ls = texte.split('\n').toMutableList()
+        if (ligne in ls.indices) ls[ligne] = ls[ligne].trimEnd() + BOUCLE_FERMEE
+        return ls.joinToString("\n")
+    }
+
+    /** Another note seems to answer a loop: same person (when there is one) and shared words. */
+    fun repondABoucle(b: Boucle, autre: String): Boolean {
+        val miennes = racines(b.texte)
+        if (miennes.isEmpty()) return false
+        val leurs = racines(autre)
+        val dePersonne = b.personne?.let { racines(it) } ?: emptySet()
+        val communes = miennes.count { it in leurs && it !in dePersonne }
+        return if (b.personne != null) {
+            autre.split(Regex("[^\\p{L}\\p{N}-]+")).any { it == b.personne } && communes >= 1
+        } else communes >= 2
+    }
+
     /** Several topics, each with a few words: suggest splitting (the desktop's `split_suggestion`). */
     fun suggestionSeparer(texte: String): List<Section>? {
         val s = sections(texte)

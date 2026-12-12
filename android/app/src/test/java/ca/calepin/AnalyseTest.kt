@@ -83,4 +83,21 @@ class AnalyseTest {
         // Markdown headings: one topic per heading.
         assertEquals(2, Analyse.sections("# Interface\nLe thème\n\n# Souper\nRéserver").size)
     }
+
+    @Test
+    fun boucles() {
+        val t = "Chalet\nLuc doit me revenir sur le prix du chalet.\nJe dois rappeler l'assurance pour le toit\nL'assurance couvre la grêle?\n\nJe vais au chalet samedi.\n- [ ] acheter du pain\nJe dois envoyer les photos à Julie ✓\nIl fait beau."
+        val l = Analyse.boucles(t)
+        assertEquals(listOf(1 to Analyse.Genre.ATTENTE, 2 to Analyse.Genre.PROMESSE, 3 to Analyse.Genre.QUESTION), l.map { it.ligne to it.genre })
+        assertEquals("Luc", l[0].personne)
+        assertEquals(null, l[1].personne)
+        assertEquals("Dana", Analyse.boucles("- I'll send Dana the quote").first().personne)
+        assertEquals(emptyList<Analyse.Boucle>(), Analyse.boucles("Pourquoi le loup se gare?\nParce que."))
+        val c = Analyse.fermerBoucle(t, 1)
+        assertEquals(2, Analyse.boucles(c).size)
+        assertEquals(true, Analyse.repondABoucle(l[0], "Luc a confirmé 900 $ pour le chalet"))
+        assertEquals(false, Analyse.repondABoucle(l[0], "Julie a confirmé 900 $ pour le chalet"))
+        assertEquals(true, Analyse.repondABoucle(l[1], "Appelé l'assurance : le toit est couvert"))
+        assertEquals(false, Analyse.repondABoucle(l[1], "Le toit du garage fuit"))
+    }
 }

@@ -9,7 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** The screens of the drawer (the desktop's `View`). */
-enum class Vue { LIGNE_DU_TEMPS, NOTES, TACHES, PHOTOS, CORBEILLE, REGLAGES }
+enum class Vue { LIGNE_DU_TEMPS, NOTES, TACHES, BOUCLES, PHOTOS, CORBEILLE, REGLAGES }
 
 /** The note list's filter (the desktop's `Filter`). */
 sealed class Filtre {
@@ -145,6 +145,15 @@ object Depot {
         m.enregistrer(n.copy(body = Analyse.basculer(n.body, ligne)))
         recharger()
         change()
+    }
+
+    /** Closes an open loop: « ✓ » at the end of its line. */
+    fun fermerBoucle(noteId: String, ligne: Int) {
+        val n = m.note(noteId) ?: return
+        m.enregistrer(n.copy(body = Analyse.fermerBoucle(n.body, ligne)))
+        recharger()
+        change()
+        annoncer(t("Boucle fermée"))
     }
 
     fun remplacerCorps(noteId: String, corps: String) {

@@ -107,6 +107,7 @@ fun App() {
                         Depot.vue == Vue.NOTES -> EcranListe()
                         Depot.vue == Vue.LIGNE_DU_TEMPS -> EcranLigneDuTemps()
                         Depot.vue == Vue.TACHES -> EcranTaches()
+                        Depot.vue == Vue.BOUCLES -> EcranBoucles()
                         Depot.vue == Vue.PHOTOS -> EcranPhotos()
                         Depot.vue == Vue.CORBEILLE -> EcranCorbeille()
                         Depot.vue == Vue.REGLAGES -> EcranReglages()
@@ -125,6 +126,7 @@ private fun BarrePrincipale() {
     val titre = when (Depot.vue) {
         Vue.LIGNE_DU_TEMPS -> t("Ligne du temps")
         Vue.TACHES -> t("Tâches")
+        Vue.BOUCLES -> t("Boucles ouvertes")
         Vue.PHOTOS -> t("Photos")
         Vue.CORBEILLE -> t("Corbeille")
         Vue.REGLAGES -> t("Réglages")
@@ -327,6 +329,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.ContenuTiroir() {
         aller(Vue.NOTES, Filtre.Toutes)
     }
     ElementTiroir(Icones.taches, t("Tâches"), ouvertes, v == Vue.TACHES) { aller(Vue.TACHES) }
+    val recentes = remember(Depot.notes) { Boucles.recentes(Depot.notes).size }
+    ElementTiroir(Icones.boucles, t("Boucles ouvertes"), recentes, v == Vue.BOUCLES) { aller(Vue.BOUCLES) }
     ElementTiroir(Icones.photos, t("Photos"), nbPhotos, v == Vue.PHOTOS) { aller(Vue.PHOTOS) }
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
         if (Depot.dossiers.isNotEmpty()) {
