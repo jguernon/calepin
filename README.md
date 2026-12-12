@@ -9,6 +9,9 @@ computer.
 
 Overview page and downloads: https://jonathanguernon.net/calepin/
 
+- iPhone: [App Store](https://apps.apple.com/ca/app/calepin-notes-tasks/id6846209533)
+- Android: [Google Play](https://play.google.com/store/apps/details?id=ca.calepin), or the APK on the page above
+
 ## What it does on its own
 
 - **Hashtags**: type `#` and your tags complete; the rail lists them.
