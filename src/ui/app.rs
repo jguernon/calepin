@@ -310,8 +310,9 @@ impl Calepin {
         })
         .detach();
 
-        cx.subscribe_in(&editor, window, |this: &mut Self, _, ev: &InputEvent, _, cx| {
+        cx.subscribe_in(&editor, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::Change) && !this.loading {
+                this.continue_tasks(window, cx);
                 this.edited(cx);
             }
         })
@@ -795,6 +796,32 @@ impl Calepin {
     }
 
     /// Replaces the open note's body (task toggles, conversions, splits).
+    /// Enter at the end of a "- item" line typed under a task: that line
+    /// becomes "- [ ] item" too (see `analysis::continue_tasks`). The edit
+    /// is one undo step, and the cursor stays at the start of the new line.
+    fn continue_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, cur) = {
+            let e = self.editor.read(cx);
+            (e.value().to_string(), e.cursor())
+        };
+        if cur == 0 || cur > text.len() || text.as_bytes()[cur - 1] != b'\n' {
+            return;
+        }
+        let end = cur - 1;
+        let start = text[..end].rfind('\n').map_or(0, |i| i + 1);
+        if start == 0 {
+            return;
+        }
+        let prev_start = text[..start - 1].rfind('\n').map_or(0, |i| i + 1);
+        let Some(new) = analysis::continue_tasks(&text[prev_start..start - 1], &text[start..end]) else { return };
+        let after = cur - (end - start) + new.len();
+        self.editor.update(cx, |s, cx| {
+            s.set_selected_range(start..end, cx);
+            s.replace(new, window, cx);
+            s.set_selected_range(after..after, cx);
+        });
+    }
+
     fn replace_body(&mut self, body: String, window: &mut Window, cx: &mut Context<Self>) {
         self.loading = true;
         let text = self.to_editor(&body);

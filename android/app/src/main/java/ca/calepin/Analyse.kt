@@ -188,6 +188,41 @@ object Analyse {
         return sb.toString()
     }
 
+    /**
+     * A list that is already tasks keeps growing as tasks: a line typed right
+     * under a checkbox that starts with a simple bullet (-, *, +, •) and has
+     * some text becomes `- [ ] text` (same indentation). Called when the line
+     * is finished (Enter). Null: leave it. Same as the desktop's continue_tasks.
+     */
+    fun continuerTaches(precedente: String, ligne: String): String? {
+        if (caseACocher(precedente) == null || caseACocher(ligne) != null) return null
+        val retrait = ligne.takeWhile { it.isWhitespace() }
+        val t = ligne.trimStart()
+        val m = listOf("-", "*", "+", "•").firstOrNull { t.startsWith(it) } ?: return null
+        val reste = t.substring(m.length)
+        // "- item", but not "---" (a rule) nor "-5" (a number).
+        if (reste.isEmpty() || !reste[0].isWhitespace()) return null
+        val item = reste.trim()
+        if (item.isEmpty()) return null
+        return "$retrait- [ ] $item"
+    }
+
+    /**
+     * Applies [continuerTaches] when the edit just finished a line (the
+     * character before the cursor is a new line): the value to show instead,
+     * cursor kept at the start of the new line, or null.
+     */
+    fun apresEntree(texte: String, curseur: Int): Pair<String, Int>? {
+        if (curseur <= 0 || curseur > texte.length || texte[curseur - 1] != '\n') return null
+        val fin = curseur - 1
+        val debut = texte.lastIndexOf('\n', fin - 1).let { if (fin == 0) -1 else it } + 1
+        if (debut == 0) return null
+        val debutPrec = texte.lastIndexOf('\n', debut - 2) + 1
+        val nouvelle = continuerTaches(texte.substring(debutPrec, debut - 1), texte.substring(debut, fin)) ?: return null
+        val t = texte.substring(0, debut) + nouvelle + texte.substring(fin)
+        return t to (curseur - (fin - debut) + nouvelle.length)
+    }
+
     // ------------------------------------------------------------ titles
 
     private fun titreCourt(texte: String): String {

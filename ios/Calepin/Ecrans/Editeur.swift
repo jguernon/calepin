@@ -75,6 +75,20 @@ struct EditeurNote: UIViewRepresentable {
             suivreCurseur(tv)
         }
 
+        /// Return after "- item" under a task: that line becomes "- [ ] item"
+        /// too, then the new line is inserted (one change, the cursor after it).
+        func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText s: String) -> Bool {
+            guard s == "\n", range.length == 0, tv.markedTextRange == nil,
+                  let (ligne, nouvelle) = Analyse.avantRetour(tv.text, range.location) else { return true }
+            let ns = tv.text as NSString
+            let suite = ns.substring(from: range.location)
+            tv.text = ns.substring(to: ligne.location) + nouvelle + "\n" + suite
+            let curseur = ligne.location + (nouvelle as NSString).length + 1
+            tv.selectedRange = NSRange(location: curseur, length: 0)
+            textViewDidChange(tv)
+            return false
+        }
+
         func textViewDidChangeSelection(_ tv: UITextView) { suivreCurseur(tv) }
 
         func textViewDidEndEditing(_ tv: UITextView) { edition.enregistrer() }

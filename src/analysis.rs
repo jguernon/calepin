@@ -224,6 +224,29 @@ pub fn bullets_to_tasks(text: &str, lines: Range<usize>) -> String {
     out
 }
 
+/// A list that is already tasks keeps growing as tasks: when a line typed
+/// right under a checkbox starts with a simple bullet (`-`, `*`, `+`, `•`)
+/// and has some text, it becomes `- [ ] text` (same indentation). Called
+/// when the line is finished (Enter). None: leave the line as it is.
+pub fn continue_tasks(prev: &str, line: &str) -> Option<String> {
+    parse_checkbox(prev)?;
+    if parse_checkbox(line).is_some() {
+        return None;
+    }
+    let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+    let t = line.trim_start();
+    let item = ["-", "*", "+", "•"].iter().find_map(|m| t.strip_prefix(m))?;
+    // "- item", but not "---" (a rule) nor "-5" (a number).
+    if !item.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let item = item.trim();
+    if item.is_empty() {
+        return None;
+    }
+    Some(format!("{indent}- [ ] {item}"))
+}
+
 // ----------------------------------------------------------------- topics
 
 /// A topic section of a note: a heading (or a paragraph block) and its tags.
@@ -393,6 +416,19 @@ mod tests {
         assert_eq!(bullet_runs(t), vec![1..5]);
         let n = bullets_to_tasks(t, 1..5);
         assert!(n.starts_with("Courses\n- [ ] lait\n- [ ] pain\n- [ ] oeufs\n- [ ] beurre\n\n- seul"));
+    }
+
+    #[test]
+    fn tasks_keep_growing() {
+        assert_eq!(continue_tasks("- [ ] lait", "- pain").as_deref(), Some("- [ ] pain"));
+        assert_eq!(continue_tasks("- [x] lait", "  * pain ").as_deref(), Some("  - [ ] pain"));
+        assert_eq!(continue_tasks("- [ ] lait", "• œufs").as_deref(), Some("- [ ] œufs"));
+        assert_eq!(continue_tasks("lait", "- pain"), None); // not under a task
+        assert_eq!(continue_tasks("- [ ] lait", "- "), None); // nothing written
+        assert_eq!(continue_tasks("- [ ] lait", "---"), None);
+        assert_eq!(continue_tasks("- [ ] lait", "-5 degrés"), None);
+        assert_eq!(continue_tasks("- [ ] lait", "- [ ] pain"), None);
+        assert_eq!(continue_tasks("- [ ] lait", "pain"), None);
     }
 
     #[test]

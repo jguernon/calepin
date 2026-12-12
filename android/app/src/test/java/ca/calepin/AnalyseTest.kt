@@ -45,4 +45,25 @@ class AnalyseTest {
         assertEquals("ab-12", Analyse.idImage("![capture](calepin:ab-12)"))
         assertEquals(null, Analyse.idImage("![x](https://a.b/c.png)"))
     }
+
+    @Test
+    fun tachesQuiContinuent() {
+        assertEquals("- [ ] pain", Analyse.continuerTaches("- [ ] lait", "- pain"))
+        assertEquals("  - [ ] pain", Analyse.continuerTaches("- [x] lait", "  * pain "))
+        assertEquals("- [ ] œufs", Analyse.continuerTaches("- [ ] lait", "• œufs"))
+        assertEquals(null, Analyse.continuerTaches("lait", "- pain"))
+        assertEquals(null, Analyse.continuerTaches("- [ ] lait", "- "))
+        assertEquals(null, Analyse.continuerTaches("- [ ] lait", "---"))
+        assertEquals(null, Analyse.continuerTaches("- [ ] lait", "-5 degrés"))
+        assertEquals(null, Analyse.continuerTaches("- [ ] lait", "- [ ] pain"))
+        assertEquals(null, Analyse.continuerTaches("- [ ] lait", "pain"))
+        // Enter at the end of "- pain": converted, cursor at the start of the new line.
+        val t = "Courses\n- [ ] lait\n- pain\n"
+        assertEquals("Courses\n- [ ] lait\n- [ ] pain\n" to 30, Analyse.apresEntree(t, t.length))
+        // Enter in the middle of the text, the rest kept.
+        val u = "- [ ] lait\n- pain\nfin"
+        assertEquals("- [ ] lait\n- [ ] pain\nfin" to 22, Analyse.apresEntree(u, 18))
+        assertEquals(null, Analyse.apresEntree(t, 5))
+        assertEquals(null, Analyse.apresEntree("- pain\n", 7))
+    }
 }

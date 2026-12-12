@@ -228,4 +228,22 @@ final class ZipTests: XCTestCase {
         XCTAssertEqual(n, 1)
         XCTAssertEqual(try Echange.importer(m, zip).1, 1)
     }
+
+    func testTachesQuiContinuent() {
+        XCTAssertEqual(Analyse.continuerTaches("- [ ] lait", "- pain"), "- [ ] pain")
+        XCTAssertEqual(Analyse.continuerTaches("- [x] lait", "  * pain "), "  - [ ] pain")
+        XCTAssertEqual(Analyse.continuerTaches("- [ ] lait", "• œufs"), "- [ ] œufs")
+        XCTAssertNil(Analyse.continuerTaches("lait", "- pain"))
+        XCTAssertNil(Analyse.continuerTaches("- [ ] lait", "- "))
+        XCTAssertNil(Analyse.continuerTaches("- [ ] lait", "---"))
+        XCTAssertNil(Analyse.continuerTaches("- [ ] lait", "-5 degrés"))
+        XCTAssertNil(Analyse.continuerTaches("- [ ] lait", "- [ ] pain"))
+        XCTAssertNil(Analyse.continuerTaches("- [ ] lait", "pain"))
+        let t = "Courses\n- [ ] lait\n- pain"
+        let r = Analyse.avantRetour(t, (t as NSString).length)
+        XCTAssertEqual(r?.0, NSRange(location: 19, length: 6))
+        XCTAssertEqual(r?.1, "- [ ] pain")
+        XCTAssertNil(Analyse.avantRetour("- pain", 6))
+        XCTAssertNil(Analyse.avantRetour(t, 5))
+    }
 }

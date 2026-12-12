@@ -414,8 +414,17 @@ private fun Editeur(note: Note, edition: Edition) {
         BasicTextField(
             edition.corps,
             {
-                if (it.text != edition.corps.text) edition.sale = true
-                edition.corps = it
+                var v = it
+                if (v.text != edition.corps.text) {
+                    edition.sale = true
+                    // Enter after "- item" under a task: that line becomes a task too.
+                    if (v.text.length > edition.corps.text.length && v.selection.collapsed) {
+                        Analyse.apresEntree(v.text, v.selection.start)?.let { (t, c) ->
+                            v = TextFieldValue(t, TextRange(c))
+                        }
+                    }
+                }
+                edition.corps = v
             },
             textStyle = TextStyle(color = P.texte, fontSize = 16.sp, lineHeight = LIGNE),
             cursorBrush = SolidColor(P.accent),

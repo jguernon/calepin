@@ -237,6 +237,42 @@ enum Analyse {
         return sb
     }
 
+    /// A list that is already tasks keeps growing as tasks: a line typed right
+    /// under a checkbox that starts with a simple bullet (-, *, +, •) and has
+    /// some text becomes `- [ ] text` (same indentation). Called when the line
+    /// is finished (Return). Nil: leave it. Same as the desktop's continue_tasks.
+    static func continuerTaches(_ precedente: String, _ ligne: String) -> String? {
+        guard caseACocher(precedente) != nil, caseACocher(ligne) == nil else { return nil }
+        let u = U16(ligne)
+        var k = 0
+        while k < u.count && Car.estBlanc(u[k]) { k += 1 }
+        let retrait = u.sub(0, k)
+        let t = u.sub(k)
+        guard let m = ["-", "*", "+", "•"].first(where: { t.hasPrefix($0) }) else { return nil }
+        let reste = U16(t).sub(m.longueur)
+        // "- item", but not "---" (a rule) nor "-5" (a number).
+        let r = U16(reste)
+        guard r.count > 0, Car.estBlanc(r[0]) else { return nil }
+        let item = reste.rogne
+        guard !item.isEmpty else { return nil }
+        return retrait + "- [ ] " + item
+    }
+
+    /// Return typed at `position` (UTF-16) in `texte`: the line before it, if
+    /// [continuerTaches] turns it into a task, as (its UTF-16 range, new text).
+    static func avantRetour(_ texte: String, _ position: Int) -> (NSRange, String)? {
+        let ns = texte as NSString
+        guard position > 0, position <= ns.length else { return nil }
+        let debut = ns.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: position)).location
+        guard debut != NSNotFound else { return nil }
+        let ligne = NSRange(location: debut + 1, length: position - debut - 1)
+        let debutPrec = ns.range(of: "\n", options: .backwards, range: NSRange(location: 0, length: debut)).location
+        let prec = debutPrec == NSNotFound ? 0 : debutPrec + 1
+        let precedente = ns.substring(with: NSRange(location: prec, length: debut - prec))
+        guard let nouvelle = continuerTaches(precedente, ns.substring(with: ligne)) else { return nil }
+        return (ligne, nouvelle)
+    }
+
     // MARK: titles
 
     private static func titreCourt(_ texte: String) -> String {
