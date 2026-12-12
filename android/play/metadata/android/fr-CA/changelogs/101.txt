@@ -1,0 +1,2 @@
+• Listes automatiques : sous une tâche « - [ ] », une ligne « - pain » devient une case à cocher quand tu fais Entrée.
+• Séparer une note par sujet : Calepin repère les sujets (hashtags, petits titres, paragraphes sans lien) et trace une ligne pointillée avec des ciseaux entre chacun. Touche les ciseaux et le sujet devient une note à part, classée au bon dossier. Une bannière « Séparer et reclasser? » te le propose aussi.

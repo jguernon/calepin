@@ -1,0 +1,2 @@
+• Automatic lists: under a "- [ ]" task, a "- bread" line becomes a checkbox when you press Enter.
+• Split a note by topic: Calepin spots the topics (hashtags, small headings, unrelated paragraphs) and draws a dotted line with scissors between them. Tap the scissors and that topic becomes its own note, filed in the right folder. A "Split and refile?" banner also offers it.
