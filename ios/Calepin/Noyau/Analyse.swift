@@ -408,6 +408,119 @@ enum Analyse {
         return score.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.first?.key
     }
 
+    // MARK: open loops (the desktop's open_loops)
+
+    enum Genre { case promesse, attente, question }
+
+    /// Something promised, awaited or asked in free text, still open (no ✓ at the end of its line).
+    struct Boucle: Equatable {
+        let ligne: Int
+        let genre: Genre
+        let texte: String
+        let personne: String?
+    }
+
+    static let boucleFermee = " ✓"
+
+    private static let promesses = [
+        "je dois ", "il faut que je ", "faut que je ", "j'ai promis", "je lui ai promis", "je vais lui ", "je vais leur ",
+        "je vais te ", "je vais vous ", "je vais rappeler", "je vais appeler", "je vais envoyer", "je vais vérifier", "je vais demander",
+        "je vais écrire", "je vais confirmer", "je vais répondre", "je lui reviens", "je te reviens", "je vous reviens",
+        "à vérifier", "à confirmer", "à rappeler", "à suivre",
+        "i need to ", "i have to ", "i must ", "i promised", "i'll get back", "i'll send", "i'll call", "i'll check", "i'll ask",
+        "i'll email", "i'll write", "i'll confirm", "i owe ", "to follow up", "follow up with", "to confirm", "to double-check",
+    ]
+    private static let attentes = [
+        "doit me revenir", "doit me rappeler", "doit me répondre", "doit m'envoyer", "doit me confirmer", "doit me dire", "doivent me ",
+        "doit nous revenir", "doit nous répondre", "j'attends ", "attendre la réponse", "attendre le retour",
+        "pas encore de réponse", "pas de nouvelles", "pas eu de nouvelles", "waiting for", "waiting on", "will get back to me",
+        "should get back to me", "to get back to me", "to hear back", "haven't heard", "owes me",
+    ]
+    private static let pasDesGens: Set<String> = [
+        "Je", "J", "Il", "Elle", "On", "Nous", "Vous", "Ils", "Elles", "Le", "La", "Les", "Un", "Une", "Des", "Ce", "Ça", "Ca", "Cette",
+        "Mon", "Ma", "Mes", "Ton", "Ta", "Son", "Sa", "Si", "Et", "Mais", "Pour", "Pas", "Est", "Faut", "Demain", "Aujourd", "Hier",
+        "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche", "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+        "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre", "I", "The", "A", "An", "We", "You", "He", "She", "They", "It",
+        "My", "Our", "To", "Need", "Waiting", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Today",
+        "Tomorrow", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November",
+        "December", "OK", "TODO", "TBD", "Qui", "Quoi", "Quand", "Où", "Comment", "Pourquoi", "Tout", "Tous", "Plus", "Admin", "Create",
+        "Est-ce", "Mettre", "Demandes", "Demander", "Au", "Aux", "Du", "De", "En", "Par", "Sur", "Avec", "Dans",
+    ]
+    private static let verbesSujet: Set<String> = ["doit", "doivent", "va", "vont", "devait", "a", "should", "will", "owes", "has", "must"]
+
+    /// Words of a text: runs of letters, digits and the given extra characters.
+    private static func motsDe(_ s: String, _ extra: Set<Character>) -> [String] {
+        var out: [String] = []
+        var m = ""
+        for c in s {
+            if c.isLetter || c.isNumber || extra.contains(c) { m.append(c) } else if !m.isEmpty { out.append(m); m = "" }
+        }
+        if !m.isEmpty { out.append(m) }
+        return out
+    }
+
+    private static func personne(_ texte: String) -> String? {
+        let mots = motsDe(texte, ["-", "'"])
+        for (i, w) in mots.enumerated() {
+            guard w.count >= 2, i > 0 || (mots.count > 1 && verbesSujet.contains(mots[1].lowercased())) else { continue }
+            guard let f = w.first, f.isUppercase, w.dropFirst().allSatisfy({ $0.isLowercase || $0 == "-" }), !pasDesGens.contains(w) else { continue }
+            return w
+        }
+        return nil
+    }
+
+    /// The open loops of a note, in order (the desktop's `open_loops`).
+    static func boucles(_ texte: String) -> [Boucle] {
+        let toutes = lignes(texte)
+        var out: [Boucle] = []
+        for (i, brut) in toutes.enumerated() {
+            let t = brut.rogne
+            if t.isEmpty || caseACocher(t) != nil || titreMd(t) != nil || t.hasPrefix("![") || t.hasPrefix("#") { continue }
+            if t.hasSuffix("✓") || t.hasSuffix("✔") || t.hasSuffix("✔\u{FE0F}") { continue }
+            let corps = (puceLibre(t) ?? t).rogne
+            if corps.hasPrefix("|") || corps.contains("<br") || corps.contains("](") || corps.unicodeScalars.count > 160 { continue }
+            let haut = corps.uppercased()
+            if ["FAIT", "DONE", "OK ", "RÉGLÉ", "REGLE"].contains(where: { haut.hasPrefix($0) })
+                || ["PASS", "MOT DE PASSE", "PWD"].contains(where: { haut.contains($0) }) { continue }
+            let bas = " " + corps.lowercased().replacingOccurrences(of: "’", with: "'")
+            func a(_ l: [String]) -> Bool { l.contains { bas.contains(" " + $0) || bas.contains("," + $0) } }
+            let genre: Genre
+            if a(attentes) {
+                genre = .attente
+            } else if a(promesses) {
+                genre = .promesse
+            } else if corps.hasSuffix("?"),
+                      (3...16).contains(corps.split(whereSeparator: \.isWhitespace).count),
+                      !corps.contains("://"),
+                      ![" vous ", " votre ", " vos ", "voulez", "avez-vous", "pouvez", "pouvons", " you ", " your "].contains(where: { bas.contains($0) }),
+                      i + 1 >= toutes.count || toutes[i + 1].estBlanc || toutes[i + 1].rogneFin.hasSuffix("?") {
+                genre = .question
+            } else {
+                continue
+            }
+            out.append(Boucle(ligne: i, genre: genre, texte: corps, personne: personne(corps)))
+        }
+        return out
+    }
+
+    /// Closes a loop: « ✓ » at the end of its line.
+    static func fermerBoucle(_ texte: String, _ ligne: Int) -> String {
+        var ls = texte.components(separatedBy: "\n")
+        if ls.indices.contains(ligne) { ls[ligne] = ls[ligne].rogneFin + boucleFermee }
+        return ls.joined(separator: "\n")
+    }
+
+    /// Another note seems to answer a loop: same person (when there is one) and shared words.
+    static func repondABoucle(_ b: Boucle, _ autre: String) -> Bool {
+        let miennes = racines(b.texte)
+        if miennes.isEmpty { return false }
+        let leurs = racines(autre)
+        let dePersonne = b.personne.map { racines($0) } ?? []
+        let communes = miennes.filter { leurs.contains($0) && !dePersonne.contains($0) }.count
+        if let p = b.personne { return motsDe(autre, ["-"]).contains(p) && communes >= 1 }
+        return communes >= 2
+    }
+
     // MARK: titles
 
     private static func titreCourt(_ texte: String) -> String {

@@ -25,6 +25,7 @@ struct AppView: View {
                         case .notes: EcranListe()
                         case .ligneDuTemps: EcranLigneDuTemps()
                         case .taches: EcranTaches()
+                        case .boucles: EcranBoucles()
                         case .photos: EcranPhotos()
                         case .corbeille: EcranCorbeille()
                         case .reglages: EcranReglages()
@@ -67,6 +68,7 @@ struct AppView: View {
         switch depot.vue {
         case .ligneDuTemps: return t("Ligne du temps")
         case .taches: return t("Tâches")
+        case .boucles: return t("Boucles ouvertes")
         case .photos: return t("Photos")
         case .corbeille: return t("Corbeille")
         case .reglages: return t("Réglages")
@@ -235,6 +237,7 @@ struct Tiroir: View {
                 aller(.notes, .toutes)
             }
             ElementTiroir(icone: Icone.taches, libelle: t("Tâches"), compte: ouvertes, actif: v == .taches) { aller(.taches) }
+            ElementTiroir(icone: Icone.boucles, libelle: t("Boucles ouvertes"), compte: Boucles.recentes(depot.notes).count, actif: v == .boucles) { aller(.boucles) }
             ElementTiroir(icone: Icone.photos, libelle: t("Photos"), compte: nbPhotos, actif: v == .photos) { aller(.photos) }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {

@@ -27,7 +27,7 @@ struct CalepinApp: App {
 #if DEBUG
 /// Debug-only launch arguments, to open a given screen in the simulator
 /// (App Store screenshots: `xcrun simctl launch <sim> ca.calepin -essaiVue taches`):
-/// -essaiVue notes|echeances|taches|temps|photos|corbeille|reglages,
+/// -essaiVue notes|echeances|taches|boucles|temps|photos|corbeille|reglages,
 /// -essaiNote <title>, -essaiTachesNote YES, -essaiTiroir YES,
 /// -essaiGlissiere <0…1> (the timeline's scrubber held there), -langue fr|en,
 /// -essaiEtat "ok 1 1 9:38" (the sync status shown, nothing is contacted),
@@ -43,6 +43,7 @@ enum Essai {
         switch d.string(forKey: "essaiVue") {
         case "echeances": depot.onglet = .echeances
         case "taches": depot.vue = .taches
+        case "boucles": depot.vue = .boucles
         case "temps": depot.vue = .ligneDuTemps
         case "photos": depot.vue = .photos
         case "corbeille": depot.vue = .corbeille

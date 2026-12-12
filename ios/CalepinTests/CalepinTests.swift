@@ -229,6 +229,22 @@ final class ZipTests: XCTestCase {
         XCTAssertEqual(try Echange.importer(m, zip).1, 1)
     }
 
+    func testBoucles() {
+        let t = "Chalet\nLuc doit me revenir sur le prix du chalet.\nJe dois rappeler l'assurance pour le toit\nL'assurance couvre la grêle?\n\nJe vais au chalet samedi.\n- [ ] acheter du pain\nJe dois envoyer les photos à Julie ✓\nIl fait beau."
+        let l = Analyse.boucles(t)
+        XCTAssertEqual(l.map(\.ligne), [1, 2, 3])
+        XCTAssertEqual(l.map(\.genre), [.attente, .promesse, .question])
+        XCTAssertEqual(l[0].personne, "Luc")
+        XCTAssertNil(l[1].personne)
+        XCTAssertEqual(Analyse.boucles("- I'll send Dana the quote").first?.personne, "Dana")
+        XCTAssertTrue(Analyse.boucles("Pourquoi le loup se gare?\nParce que.").isEmpty)
+        XCTAssertEqual(Analyse.boucles(Analyse.fermerBoucle(t, 1)).count, 2)
+        XCTAssertTrue(Analyse.repondABoucle(l[0], "Luc a confirmé 900 $ pour le chalet"))
+        XCTAssertFalse(Analyse.repondABoucle(l[0], "Julie a confirmé 900 $ pour le chalet"))
+        XCTAssertTrue(Analyse.repondABoucle(l[1], "Appelé l'assurance : le toit est couvert"))
+        XCTAssertFalse(Analyse.repondABoucle(l[1], "Le toit du garage fuit"))
+    }
+
     func testSujets() {
         let t = "Réunion #travail\nbudget\n\nsuite #travail\n\nRecette #cuisine\nfarine"
         XCTAssertEqual(Analyse.sections(t).count, 2)

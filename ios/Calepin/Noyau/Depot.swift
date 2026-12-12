@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The screens of the drawer (the desktop's `View`).
-enum Vue: String { case ligneDuTemps, notes, taches, photos, corbeille, reglages }
+enum Vue: String { case ligneDuTemps, notes, taches, boucles, photos, corbeille, reglages }
 
 /// The note list's filter (the desktop's `Filter`).
 enum Filtre: Equatable {
@@ -156,6 +156,16 @@ final class Depot {
         m.enregistrer(n)
         recharger()
         change()
+    }
+
+    /// Closes an open loop: « ✓ » at the end of its line.
+    func fermerBoucle(_ noteId: String, _ ligne: Int) {
+        guard var n = m.note(noteId) else { return }
+        n.body = Analyse.fermerBoucle(n.body, ligne)
+        m.enregistrer(n)
+        recharger()
+        change()
+        annoncer(t("Boucle fermée"))
     }
 
     func epingler(_ id: String) {
