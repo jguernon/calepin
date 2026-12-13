@@ -17,7 +17,7 @@ struct EcranListe: View {
                     }
                 }
                 if depot.onglet == .notes {
-                    Text(entete).font(.system(size: 18, weight: .bold)).foregroundStyle(P.texteFort).padding(.leading, 12)
+                    Text(entete).font(P.police(18, weight: .bold)).foregroundStyle(P.texteFort).padding(.leading, 12)
                     ChampFiltre(texte: $depot.recherche)
                 }
             }
@@ -58,7 +58,7 @@ struct ListeNotes: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 if notes.isEmpty {
-                    Text(t("Aucune note")).font(.system(size: 14)).foregroundStyle(P.textePale).padding(32)
+                    Text(t("Aucune note")).font(P.police(14)).foregroundStyle(P.textePale).padding(32)
                 }
                 ForEach(notes) { RangeeNote(n: $0) }
                 Spacer().frame(height: 150)
@@ -80,28 +80,28 @@ struct RangeeNote: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if n.pinned {
-                        Image(systemName: Icone.epingle).font(.system(size: 11)).foregroundStyle(P.averti)
+                        Image(systemName: Icone.epingle).font(P.police(11)).foregroundStyle(P.averti)
                     }
                     Text(n.titreAffiche.isEmpty ? t("Nouvelle note") : n.titreAffiche)
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
+                        .font(P.police(16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(dateCourte(n.modified)).font(.system(size: 12)).foregroundStyle(P.textePale)
+                    Text(dateCourte(n.modified)).font(P.police(12)).foregroundStyle(P.textePale)
                 }
                 if !apercu.isEmpty {
-                    Text(apercu).font(.system(size: 14)).foregroundStyle(P.apercu).lineLimit(1)
+                    Text(apercu).font(P.police(14)).foregroundStyle(P.apercu).lineLimit(1)
                 }
                 if !taches.isEmpty || !n.folder.isEmpty {
                     HStack(spacing: 10) {
                         if !n.folder.isEmpty {
                             HStack(spacing: 4) {
-                                Image(systemName: Icone.dossier).font(.system(size: 10))
-                                Text(n.folder).font(.system(size: 12)).lineLimit(1)
+                                Image(systemName: Icone.dossier).font(P.police(10))
+                                Text(n.folder).font(P.police(12)).lineLimit(1)
                             }
                         }
                         if !taches.isEmpty {
                             HStack(spacing: 4) {
-                                Image(systemName: Icone.caseCochee).font(.system(size: 10))
-                                Text("\(taches.filter(\.faite).count)/\(taches.count)").font(.system(size: 12))
+                                Image(systemName: Icone.caseCochee).font(P.police(10))
+                                Text("\(taches.filter(\.faite).count)/\(taches.count)").font(P.police(12))
                             }
                         }
                     }
@@ -120,7 +120,7 @@ struct RangeeNote: View {
 struct RangeeStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? P.choisi.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(configuration.isPressed ? P.choisi.opacity(0.6) : .clear, in: Forme(r: 10))
     }
 }
 
@@ -181,7 +181,7 @@ struct ListeEcheances: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if elements.isEmpty {
                     Text(t("Rien d'échu. Les tâches - [ ] avec une date (« demain », « vendredi 17 h », « 15 déc ») apparaissent ici."))
-                        .font(.system(size: 14)).foregroundStyle(P.textePale).padding(16)
+                        .font(P.police(14)).foregroundStyle(P.textePale).padding(16)
                 }
                 ForEach(0..<7, id: \.self) { g in
                     if !groupes[g].isEmpty {
@@ -189,7 +189,7 @@ struct ListeEcheances: View {
                             Text(titres[g].0.uppercased()).foregroundStyle(titres[g].1)
                             Text("\(groupes[g].count)").foregroundStyle(P.textePale)
                         }
-                        .font(.system(size: 12, weight: .bold))
+                        .font(P.police(12, weight: .bold))
                         .padding(.leading, 8).padding(.top, 14).padding(.bottom, 4)
                         ForEach(groupes[g].prefix(g == 6 ? 30 : 500)) { RangeeEcheance(e: $0) }
                     }
@@ -207,17 +207,17 @@ struct RangeeEcheance: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Button { Depot.shared.basculerTache(e.noteId, e.ligne) } label: {
-                Image(systemName: e.faite ? Icone.caseCochee : Icone.caseVide).font(.system(size: 18))
+                Image(systemName: e.faite ? Icone.caseCochee : Icone.caseVide).font(P.police(18))
                     .foregroundStyle(e.faite ? P.succes : P.icone).frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
             VStack(alignment: .leading, spacing: 4) {
-                Text(e.texte).font(.system(size: 15)).foregroundStyle(e.faite ? P.textePale : P.texteFort)
+                Text(e.texte).font(P.police(15)).foregroundStyle(e.faite ? P.textePale : P.texteFort)
                     .strikethrough(e.faite)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
                     if let d = e.due { PuceEcheance(due: d) }
-                    Text(e.titreNote).font(.system(size: 12)).foregroundStyle(P.textePale).lineLimit(1)
+                    Text(e.titreNote).font(P.police(12)).foregroundStyle(P.textePale).lineLimit(1)
                 }
             }
             .padding(.top, 4)

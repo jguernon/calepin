@@ -14,7 +14,7 @@ use gpui::{
 use calepin::i18n::{is_english, tr, trs};
 use calepin::remember::{self, DueItem, Origin};
 
-use super::super::theme::{alpha, icon, th};
+use super::super::theme::{alpha, frame, icon, radius, shadow, th};
 use super::{Calepin, ListTab, View};
 
 /// Re-analysis waits for this much quiet after the last edit.
@@ -186,7 +186,7 @@ impl Calepin {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(r))
+            .rounded(radius(r))
             .cursor_pointer()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -198,16 +198,16 @@ impl Calepin {
                 cx.notify();
             }))
             // Liquid glass without blur: a darker veil, a light rim, a soft shadow.
-            .bg(if open { alpha(th().accent, 0.6) } else { hsla(0., 0., 0.16, 0.72) })
+            .bg(if open { alpha(th().accent_fill, 0.6) } else { hsla(0., 0., 0.16, 0.72) })
             .border_1()
             .border_color(hsla(0., 0., 1., 0.35))
-            .shadow(vec![BoxShadow {
+            .shadow(shadow(vec![BoxShadow {
                 color: hsla(0., 0., 0., 0.35),
                 offset: point(px(0.), px(4.)),
                 blur_radius: px(14.),
                 spread_radius: px(0.),
                 inset: false,
-            }])
+            }], 3.))
             .hover(|s| s.bg(hsla(0., 0., 0.24, 0.78)))
             // The highlight: a band at the top, fading toward the middle.
             .child(
@@ -217,7 +217,7 @@ impl Calepin {
                     .left_0()
                     .right_0()
                     .h(px(20.))
-                    .rounded_t(px(r))
+                    .rounded_t(radius(r))
                     .bg(linear_gradient(180., linear_color_stop(hsla(0., 0., 1., 0.28), 0.), linear_color_stop(hsla(0., 0., 1., 0.), 1.))),
             );
         let star = move |o: f32| div().flex().items_center().justify_center().opacity(o).child(sparkles(22., hsla(0., 0., 1., 1.)));
@@ -226,7 +226,7 @@ impl Calepin {
             let rhythm = || Animation::new(Duration::from_millis(1600)).repeat();
             let wave = |t: f32| (t * std::f32::consts::TAU).sin() * 0.5 + 0.5;
             button
-                .child(div().absolute().top_0().left_0().size_full().rounded(px(r)).with_animation("contexte-halo", rhythm(), move |d, t| {
+                .child(div().absolute().top_0().left_0().size_full().rounded(radius(r)).with_animation("contexte-halo", rhythm(), move |d, t| {
                     let v = wave(t);
                     d.shadow(vec![BoxShadow {
                         color: hsla(0., 0., 1., 0.10 + 0.35 * v),
@@ -280,7 +280,7 @@ impl Calepin {
                     div()
                         .id("contexte-fermer")
                         .cursor_pointer()
-                        .rounded(px(6.))
+                        .rounded(radius(6.))
                         .hover(|s| s.bg(th().hover))
                         .size(px(28.))
                         .flex()
@@ -305,7 +305,7 @@ impl Calepin {
                 .gap(px(4.))
                 .px(px(8.))
                 .py(px(3.))
-                .rounded(px(999.))
+                .rounded(radius(999.))
                 .cursor_pointer()
                 .hover(|s| s.bg(th().hover))
                 .child(icon(ic, 15., th().text_pale))
@@ -360,17 +360,17 @@ impl Calepin {
                 .overflow_y_scroll()
                 .px(px(12.))
                 .py(px(10.))
-                .rounded(px(14.))
+                .rounded(radius(14.))
                 .bg(th().menu)
                 .border_1()
                 .border_color(th().rule)
-                .shadow(vec![BoxShadow {
+                .shadow(shadow(vec![BoxShadow {
                     color: hsla(0., 0., 0., 0.45),
                     offset: point(px(0.), px(8.)),
                     blur_radius: px(24.),
                     spread_radius: px(0.),
                     inset: false,
-                }])
+                }], 6.))
                 .child(boxed)
                 .into_any_element(),
         )
@@ -458,9 +458,9 @@ impl Calepin {
                             .gap(px(6.))
                             .px(px(10.))
                             .py(px(5.))
-                            .rounded(px(8.))
+                            .rounded(radius(8.))
                             .cursor_pointer()
-                            .bg(th().surface)
+                            .bg(th().surface).shadow(frame(false))
                             .hover(|s| s.bg(th().hover))
                             .text_size(px(12.))
                             .text_color(th().text)
@@ -490,7 +490,7 @@ impl Calepin {
             .gap(px(10.))
             .px(px(8.))
             .py(px(6.))
-            .rounded(px(8.))
+            .rounded(radius(8.))
             .cursor_pointer()
             .hover(|s| s.bg(th().hover))
             .child(
@@ -559,7 +559,7 @@ pub(super) fn due_chip(due: &str, today: chrono::NaiveDate, now: chrono::NaiveDa
                 div()
                     .px(px(8.))
                     .py(px(1.))
-                    .rounded(px(999.))
+                    .rounded(radius(999.))
                     .bg(alpha(color, 0.12))
                     .border_1()
                     .border_color(alpha(color, 0.35))

@@ -88,7 +88,7 @@ struct AppView: View {
         BarreHaut(gauche: AnyView(IconeBouton(icone: Icone.menu, description: t("Menu"), taille: 20) {
             withAnimation(.easeOut(duration: 0.22)) { depot.tiroir = true }
         })) {
-            Text(titre).font(.system(size: 22, weight: .bold)).foregroundStyle(P.texteFort).lineLimit(1)
+            Text(titre).font(P.police(22, weight: .bold)).foregroundStyle(P.texteFort).lineLimit(1)
         } actions: {
             if depot.vue == .corbeille && !depot.corbeille.isEmpty {
                 Button(t("Vider la corbeille")) {
@@ -97,7 +97,7 @@ struct AppView: View {
                                          texte: fe("Supprimer \(n) note(s) pour toujours ?", "Delete \(n) note(s) forever?"),
                                          action: t("Vider")) { depot.viderCorbeille() }
                 }
-                .font(.system(size: 15)).foregroundStyle(P.danger).padding(.trailing, 10)
+                .font(P.police(15)).foregroundStyle(P.danger).padding(.trailing, 10)
             } else if depot.vue == .notes && depot.filtre != .toutes {
                 IconeBouton(icone: Icone.fermer, description: t("Toutes les notes"), taille: 17) { depot.filtre = .toutes }
             }
@@ -124,35 +124,35 @@ struct BarreScore: View {
         HStack(alignment: .center, spacing: 6) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Image(systemName: Icone.crayon).font(.system(size: 13)).foregroundStyle(P.accent)
-                    Text(entier(mots)).font(.system(size: 14, weight: .bold)).foregroundStyle(P.texteFort)
+                    Image(systemName: Icone.crayon).font(P.police(13)).foregroundStyle(P.accent)
+                    Text(entier(mots)).font(P.police(14, weight: .bold)).foregroundStyle(P.texteFort)
                         .contentTransition(.numericText(value: Double(mots)))
                         .animation(.easeOut(duration: 0.6), value: mots)
-                    Text(t("mots")).font(.system(size: 14)).foregroundStyle(P.textePale)
+                    Text(t("mots")).font(P.police(14)).foregroundStyle(P.textePale)
                     if let g = gain {
-                        Text("+\(g)").font(.system(size: 14, weight: .bold)).foregroundStyle(P.succes)
+                        Text("+\(g)").font(P.police(14, weight: .bold)).foregroundStyle(P.succes)
                             .transition(.opacity)
                     }
                 }
                 HStack(spacing: 6) {
-                    Image(systemName: Icone.caseCochee).font(.system(size: 13)).foregroundStyle(P.succes)
-                    Text("\(entier(faites))/\(entier(taches.count))").font(.system(size: 14, weight: .bold)).foregroundStyle(P.texteFort)
-                    Text(t("tâches")).font(.system(size: 14)).foregroundStyle(P.textePale)
+                    Image(systemName: Icone.caseCochee).font(P.police(13)).foregroundStyle(P.succes)
+                    Text("\(entier(faites))/\(entier(taches.count))").font(P.police(14, weight: .bold)).foregroundStyle(P.texteFort)
+                    Text(t("tâches")).font(P.police(14)).foregroundStyle(P.textePale)
                 }
             }
             Spacer(minLength: 4)
             if let toast = depot.toast {
-                Text(toast).font(.system(size: 13)).foregroundStyle(P.texteFort).lineLimit(1)
+                Text(toast).font(P.police(13)).foregroundStyle(P.texteFort).lineLimit(1)
                     .padding(.horizontal, 10).padding(.vertical, 2)
-                    .background(P.choisi, in: RoundedRectangle(cornerRadius: 6))
+                    .background(P.choisi, in: Forme(r: 6))
             } else if !etat.isEmpty {
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack(spacing: 5) {
-                        Image(systemName: Icone.synchro).font(.system(size: 11)).foregroundStyle(P.textePale)
-                        Text(morceaux[0]).font(.system(size: 13)).foregroundStyle(P.textePale).lineLimit(1)
+                        Image(systemName: Icone.synchro).font(P.police(11)).foregroundStyle(P.textePale)
+                        Text(morceaux[0]).font(P.police(13)).foregroundStyle(P.textePale).lineLimit(1)
                     }
                     if morceaux.count > 1 {
-                        Text(morceaux[1] + " " + t("appareil(s)")).font(.system(size: 13)).foregroundStyle(P.textePale).lineLimit(1)
+                        Text(morceaux[1] + " " + t("appareil(s)")).font(P.police(13)).foregroundStyle(P.textePale).lineLimit(1)
                     }
                 }
             }
@@ -162,7 +162,7 @@ struct BarreScore: View {
         .frame(maxWidth: .infinity)
         .background {
             ZStack {
-                Rectangle().fill(.ultraThinMaterial)
+                Givre()
                 P.barre.opacity(0.62)
             }
             .ignoresSafeArea(edges: .bottom)
@@ -221,7 +221,7 @@ struct Tiroir: View {
                     // The panel runs under the status bar, its content stays below it.
                     .background {
                         ZStack(alignment: .trailing) {
-                            Rectangle().fill(.ultraThinMaterial)
+                            Givre()
                             P.menu.opacity(0.72)
                             Rectangle().fill(P.traitFin).frame(width: 1)
                         }
@@ -253,7 +253,7 @@ struct Tiroir: View {
         let ids = Set(depot.notes.map(\.id))
         let nbPhotos = depot.images.filter { ids.contains($0.key) }.values.reduce(0) { $0 + $1.count }
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Calepin").font(.system(size: 21, weight: .bold)).foregroundStyle(P.texteFort)
+            Text("Calepin").font(P.police(21, weight: .bold)).foregroundStyle(P.texteFort)
                 .padding(.leading, 10).padding(.top, 16).padding(.bottom, 12)
             ElementTiroir(icone: Icone.ligneDuTemps, libelle: t("Ligne du temps"), compte: nil, actif: v == .ligneDuTemps) { aller(.ligneDuTemps) }
             ElementTiroir(icone: Icone.carnet, libelle: t("Toutes les notes"), compte: depot.notes.count, actif: v == .notes && depot.filtre == .toutes) {
@@ -309,13 +309,13 @@ struct ElementTiroir: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: icone).font(.system(size: 17)).foregroundStyle(actif ? P.texteFort : P.icone).frame(width: 22)
-                Text(libelle).font(.system(size: 15)).foregroundStyle(actif ? P.texteFort : P.texte).lineLimit(1)
+                Image(systemName: icone).font(P.police(17)).foregroundStyle(actif ? P.texteFort : P.icone).frame(width: 22)
+                Text(libelle).font(P.police(15)).foregroundStyle(actif ? P.texteFort : P.texte).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if let compte { Text("\(compte)").font(.system(size: 13)).foregroundStyle(P.textePale) }
+                if let compte { Text("\(compte)").font(P.police(13)).foregroundStyle(P.textePale) }
             }
             .padding(.leading, 10 + retrait).padding(.trailing, 10).padding(.vertical, 10)
-            .background(actif ? P.choisi.opacity(0.85) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(actif ? P.choisi.opacity(0.85) : .clear, in: Forme(r: 10))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

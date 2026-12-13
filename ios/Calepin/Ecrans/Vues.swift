@@ -26,9 +26,9 @@ struct EcranTaches: View {
             HStack(spacing: 8) {
                 ForEach(filtres, id: \.1) { v, nom in
                     Button { depot.filtreTaches = v } label: {
-                        Text(nom).font(.system(size: 14)).foregroundStyle(f == v ? P.texteFort : P.texte)
+                        Text(nom).font(P.police(14)).foregroundStyle(f == v ? P.texteFort : P.texte)
                             .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(f == v ? P.choisi : P.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(f == v ? P.choisi : P.surface, in: Forme(r: 8))
                     }
                     .buttonStyle(.plain)
                 }
@@ -36,15 +36,15 @@ struct EcranTaches: View {
             // The progress bar (done / all).
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(P.surface)
-                    Capsule().fill(P.succes).frame(width: g.size.width * pct)
+                    Pilule().fill(P.surface)
+                    Pilule().fill(P.succes).frame(width: g.size.width * pct)
                 }
             }
             .frame(height: 6)
             HStack(spacing: 8) {
-                Image(systemName: Icone.plus).font(.system(size: 15)).foregroundStyle(P.textePale)
+                Image(systemName: Icone.plus).font(P.police(15)).foregroundStyle(P.textePale)
                 TextField("", text: $nouvelle, prompt: Text(t("Nouvelle tâche…")).foregroundStyle(P.textePale))
-                    .font(.system(size: 15)).foregroundStyle(P.texteFort).tint(P.accent)
+                    .font(P.police(15)).foregroundStyle(P.texteFort).tint(P.accent)
                     .submitLabel(.done)
                     .onSubmit {
                         let x = nouvelle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,15 +58,15 @@ struct EcranTaches: View {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if groupes.isEmpty {
                         Text(f == .faites ? t("Aucune tâche faite pour l'instant") : t("Rien à faire. Bravo!"))
-                            .font(.system(size: 15)).foregroundStyle(P.textePale).padding(8)
+                            .font(P.police(15)).foregroundStyle(P.textePale).padding(8)
                     }
                     ForEach(groupes, id: \.0.id) { n, l in
                         VStack(alignment: .leading, spacing: 2) {
                             Button { depot.ouvrir(n.id) } label: {
                                 HStack(spacing: 8) {
-                                    Image(systemName: Icone.carnet).font(.system(size: 14)).foregroundStyle(P.icone)
+                                    Image(systemName: Icone.carnet).font(P.police(14)).foregroundStyle(P.icone)
                                     Text(n.titreAffiche.isEmpty ? t("Nouvelle note") : n.titreAffiche)
-                                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
+                                        .font(P.police(16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
                                 }
                                 .padding(4)
                             }
@@ -126,10 +126,10 @@ struct EcranLigneDuTemps: View {
                     ForEach(elements) { e in
                         switch e {
                         case .mois(let a, let m):
-                            Text(moisLibelle(a, m).majuscule).font(.system(size: 22, weight: .bold)).foregroundStyle(P.texteFort)
+                            Text(moisLibelle(a, m).majuscule).font(P.police(22, weight: .bold)).foregroundStyle(P.texteFort)
                                 .padding(.top, 18).padding(.bottom, 10)
                         case .jour(let j):
-                            Text(jourLibelle(j)).font(.system(size: 13)).foregroundStyle(P.textePale).padding(.top, 4).padding(.bottom, 6)
+                            Text(jourLibelle(j)).font(P.police(13)).foregroundStyle(P.textePale).padding(.top, 4).padding(.bottom, 6)
                         case .carte(let n):
                             CarteTemps(n: n).padding(.bottom, 10)
                         }
@@ -188,18 +188,18 @@ struct CarteTemps: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(n.titreAffiche.isEmpty ? t("Nouvelle note") : n.titreAffiche)
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
+                        .font(P.police(16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
                     Spacer(minLength: 0)
-                    Text(heure(n.modified)).font(.system(size: 12)).foregroundStyle(P.textePale)
+                    Text(heure(n.modified)).font(P.police(12)).foregroundStyle(P.textePale)
                 }
                 ForEach(Array(lignes.enumerated()), id: \.offset) { _, l in
-                    Text(l).font(.system(size: 14)).foregroundStyle(P.apercu).lineLimit(1)
+                    Text(l).font(P.police(14)).foregroundStyle(P.apercu).lineLimit(1)
                 }
                 if !vignettes.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(Array(vignettes)) { i in
                             Vignette(info: i, cote: 256).frame(width: 84, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .clipShape(Forme(r: 8))
                         }
                     }
                     .padding(.top, 4)
@@ -210,7 +210,7 @@ struct CarteTemps: View {
                     if !taches.isEmpty { Text("✓ \(taches.filter(\.faite).count)/\(taches.count)").foregroundStyle(P.succes) }
                     Text(fe("\(mots) mots", "\(mots) words")).foregroundStyle(P.textePale)
                 }
-                .font(.system(size: 12))
+                .font(P.police(12))
                 .padding(.top, 4)
             }
             .padding(14)
@@ -292,7 +292,7 @@ struct GlissiereMois: View {
                     }
                 }
                 // The thumb: where you are.
-                RoundedRectangle(cornerRadius: 3).fill(actif ? Color.white : P.accent)
+                Forme(r: 3).fill(actif ? P.texteFort : P.accent)
                     .frame(width: 6, height: 28)
                     .offset(y: position * h - 14)
             }
@@ -308,13 +308,13 @@ struct GlissiereMois: View {
                 if actif, let r = dernier ?? repereA(position, total) {
                     VStack(alignment: .trailing, spacing: 1) {
                         Text((Langue.anglais ? MONTHS[r.mois - 1] : MOIS[r.mois - 1]).majuscule)
-                            .font(.system(size: 18, weight: .bold)).foregroundStyle(.white)
+                            .font(P.police(18, weight: .bold)).foregroundStyle(P.surAccent)
                         Text("\(r.annee) · " + fe("\(r.nombre) note" + (r.nombre > 1 ? "s" : ""), "\(r.nombre) notes"))
-                            .font(.system(size: 12)).foregroundStyle(.white.opacity(0.85))
+                            .font(P.police(12)).foregroundStyle(P.surAccent.opacity(0.85))
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8)
-                    .background(P.accent, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
+                    .background(P.accentPlein, in: Forme(r: 18))
+                    .ombre(.black.opacity(0.45), rayon: 12, y: 4, decalage: 6)
                     .fixedSize()
                     .offset(x: -58, y: position * h - 10)
                     .allowsHitTesting(false)
@@ -377,14 +377,14 @@ struct EcranPhotos: View {
             ChampFiltre(texte: $q, indication: t("Chercher (mots, note…)")).padding(.vertical, 12)
             if photos.isEmpty {
                 Text(toutes.isEmpty ? t("Aucune photo. Ajoute-en une dans une note (bouton image en haut).") : t("Aucun résultat"))
-                    .font(.system(size: 14)).foregroundStyle(P.textePale).padding(16)
+                    .font(P.police(14)).foregroundStyle(P.textePale).padding(16)
             }
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                     ForEach(photos) { i in
                         Vignette(info: i, cote: 360)
                             .aspectRatio(1, contentMode: .fit)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .clipShape(Forme(r: 8))
                             .contentShape(Rectangle())
                             .onTapGesture { ouverte = i }
                     }
@@ -415,8 +415,8 @@ struct Visionneuse: View {
         if let info = depot.images[noteId]?.first(where: { $0.id == id }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Vignette(info: info, ajuster: true).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    Text(note?.titreAffiche ?? "").font(.system(size: 16, weight: .semibold)).foregroundStyle(P.texteFort)
+                    Vignette(info: info, ajuster: true).clipShape(Forme(r: 10))
+                    Text(note?.titreAffiche ?? "").font(P.police(16, weight: .semibold)).foregroundStyle(P.texteFort)
                     FlowLayout(espace: 6, interligne: 6) {
                         ForEach(info.words, id: \.self) { w in
                             Button {
@@ -424,9 +424,9 @@ struct Visionneuse: View {
                                 x.words.removeAll { $0 == w }
                                 depot.mettreAJourImage(x)
                             } label: {
-                                Text("#\(w)  ✕").font(.system(size: 13)).foregroundStyle(P.texteFort)
+                                Text("#\(w)  ✕").font(P.police(13)).foregroundStyle(.white)
                                     .padding(.horizontal, 9).padding(.vertical, 3)
-                                    .background(Color.black.opacity(0.45), in: Capsule())
+                                    .background(Color.black.opacity(0.45), in: Pilule())
                             }
                             .buttonStyle(.plain)
                         }
@@ -454,7 +454,7 @@ struct Visionneuse: View {
                         }
                         Button(t("Fermer")) { fermer() }.foregroundStyle(P.texte).padding(.leading, 12)
                     }
-                    .font(.system(size: 15))
+                    .font(P.police(15))
                 }
                 .padding(16)
             }
@@ -474,8 +474,8 @@ struct EcranCorbeille: View {
         Group {
             if notes.isEmpty {
                 VStack(spacing: 12) {
-                    Image(systemName: Icone.corbeille).font(.system(size: 40)).foregroundStyle(P.textePale)
-                    Text(t("La corbeille est vide.")).font(.system(size: 15)).foregroundStyle(P.textePale)
+                    Image(systemName: Icone.corbeille).font(P.police(40)).foregroundStyle(P.textePale)
+                    Text(t("La corbeille est vide.")).font(P.police(15)).foregroundStyle(P.textePale)
                     Spacer()
                 }
                 .padding(.top, 80)
@@ -484,17 +484,17 @@ struct EcranCorbeille: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         Text(fe("\(notes.count) note(s) · à restaurer, ou à supprimer pour toujours.", "\(notes.count) note(s) · restore them, or delete them forever."))
-                            .font(.system(size: 13)).foregroundStyle(P.textePale).padding(.leading, 6).padding(.top, 12).padding(.bottom, 4)
+                            .font(P.police(13)).foregroundStyle(P.textePale).padding(.leading, 6).padding(.top, 12).padding(.bottom, 4)
                         ForEach(notes) { n in
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(n.titreAffiche.isEmpty ? t("Nouvelle note") : n.titreAffiche)
-                                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
+                                        .font(P.police(16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
                                     let apercu = Secrets.masquer(n.body, n.secretsYes).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
                                     if !apercu.isEmpty {
-                                        Text(String(apercu.prefix(160))).font(.system(size: 13)).foregroundStyle(P.textePale).lineLimit(1)
+                                        Text(String(apercu.prefix(160))).font(P.police(13)).foregroundStyle(P.textePale).lineLimit(1)
                                     }
-                                    Text(fe("supprimée ", "deleted ") + dateLongue(n.modified)).font(.system(size: 12)).foregroundStyle(P.textePale)
+                                    Text(fe("supprimée ", "deleted ") + dateLongue(n.modified)).font(P.police(12)).foregroundStyle(P.textePale)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 Bouton(libelle: t("Restaurer"), primaire: true) { depot.restaurer(n.id) }

@@ -324,7 +324,7 @@ private fun Visionneuse(info: ImageInfo, note: Note?, fermer: () -> Unit) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (w in info.words) {
                     Text(
-                        "#$w  ✕", color = P.texteFort, fontSize = 13.sp,
+                        "#$w  ✕", color = Color.White, fontSize = 13.sp,
                         modifier = Modifier.clip(formePilule).background(Color.Black.copy(alpha = 0.45f))
                             .clickable { Depot.mettreAJourImage(info.copy(words = info.words - w)) }
                             .padding(horizontal = 9.dp, vertical = 3.dp),
@@ -496,7 +496,7 @@ fun GlissiereMois(etat: LazyListState, reperes: List<Repere>, total: Int, modifi
                 .offset(y = yPouce - 14.dp)
                 .size(width = 6.dp, height = 28.dp)
                 .clip(forme(3.dp))
-                .background(if (actif) Color.White else P.accent),
+                .background(if (actif) P.texteFort else P.accent),
         )
     }
     // The bubble with the month, beside the finger.
@@ -508,19 +508,19 @@ fun GlissiereMois(etat: LazyListState, reperes: List<Repere>, total: Int, modifi
                 Modifier
                     .align(Alignment.TopEnd)
                     .offset(x = (-58).dp, y = yBulle - 10.dp)
-                    .shadow(12.dp, forme(18.dp))
+                    .ombre(12.dp, forme(18.dp), 6.dp)
                     .clip(forme(18.dp))
-                    .background(P.accent)
+                    .background(P.accentPlein)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.End,
             ) {
                 Text(
                     (if (Langue.anglais) MONTHS[r.mois - 1] else MOIS[r.mois - 1]).replaceFirstChar { it.uppercase() },
-                    color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    color = P.surAccent, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                 )
                 Text(
                     "${r.annee} · " + if (Langue.anglais) "${r.nombre} notes" else "${r.nombre} note" + if (r.nombre > 1) "s" else "",
-                    color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp,
+                    color = P.surAccent.copy(alpha = 0.85f), fontSize = 12.sp,
                 )
             }
         }

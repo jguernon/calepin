@@ -155,27 +155,8 @@ fn main() {
     }
     gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
         gpui_component::init(cx);
-        gpui_component::Theme::update(cx, |t| {
-            let p = ui::theme::th();
-            t.font_family = ui::theme::FONT.into();
-            t.font_size = px(15.);
-            t.radius = px(10.);
-            t.focus_ring = false;
-            t.input = p.field;
-            t.foreground = p.text_strong;
-            t.muted_foreground = p.text_pale;
-            t.background = p.main;
-            t.popover = p.menu;
-            t.popover_foreground = p.text_strong;
-            t.border = p.rule;
-            t.caret = p.accent;
-            t.selection = ui::theme::alpha(p.accent, 0.35);
-            t.accent = p.selected;
-            t.accent_foreground = p.text_strong;
-            t.list_active = p.selected;
-            t.list_hover = p.hover;
-            t.window_border = p.rail;
-        });
+        // Dark until the window reads the « theme » setting (Calepin::new).
+        ui::theme::apply_theme(ui::theme::Theme::Sombre, cx);
         cx.bind_keys([
             KeyBinding::new("ctrl-n", ui::app::NewNote, Some("Calepin")),
             KeyBinding::new("ctrl-f", ui::app::FocusSearch, Some("Calepin")),

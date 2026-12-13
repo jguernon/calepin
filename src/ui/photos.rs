@@ -10,7 +10,7 @@ use gpui_component::input::Input;
 use calepin::i18n::{tr, trs};
 use calepin::store::ImageInfo;
 
-use super::super::theme::{icon, th};
+use super::super::theme::{frame, icon, radius, round, th};
 use super::{Calepin, View, day_label, field, local};
 
 /// Thumbnail row height.
@@ -144,8 +144,8 @@ impl Calepin {
                     .w(px(tw))
                     .h(px(ROW_H))
                     .overflow_hidden()
-                    .rounded(px(6.))
-                    .bg(th().surface)
+                    .rounded(radius(6.))
+                    .bg(th().surface).shadow(frame(false))
                     .cursor_pointer()
                     .group("vignette")
                     .child(img(handle).size_full().object_fit(ObjectFit::Cover))
@@ -240,7 +240,7 @@ impl Calepin {
                     .pl(px(9.))
                     .pr(px(4.))
                     .py(px(2.))
-                    .rounded(px(999.))
+                    .rounded(radius(999.))
                     .bg(th().selected)
                     .text_size(px(13.))
                     .text_color(th().tag)
@@ -249,7 +249,7 @@ impl Calepin {
                         div()
                             .id(("mot-x", k))
                             .cursor_pointer()
-                            .rounded_full()
+                            .rounded(round())
                             .hover(|s| s.bg(th().hover))
                             .child(icon("x", 12., th().text_pale))
                             .on_click(cx.listener(move |this, _, _, cx| this.remove_photo_word(&id2, &w2, cx))),
@@ -265,6 +265,7 @@ impl Calepin {
             .gap(px(14.))
             .p(px(18.))
             .bg(th().list)
+            .shadow(super::super::theme::pane_rule())
             .child(
                 div()
                     .flex()
@@ -274,7 +275,7 @@ impl Calepin {
                         div()
                             .id("photo-fermer")
                             .p(px(5.))
-                            .rounded(px(6.))
+                            .rounded(radius(6.))
                             .cursor_pointer()
                             .hover(|s| s.bg(th().hover))
                             .child(icon("x", 18., th().text_pale))
@@ -292,9 +293,9 @@ impl Calepin {
                         .items_center()
                         .gap(px(8.))
                         .p(px(10.))
-                        .rounded(px(8.))
+                        .rounded(radius(8.))
                         .cursor_pointer()
-                        .bg(th().surface)
+                        .bg(th().surface).shadow(frame(false))
                         .hover(|s| s.bg(th().hover))
                         .child(icon("notebook", 15., th().accent))
                         .child(div().flex_1().min_w(px(0.)).truncate().text_size(px(14.)).text_color(th().text_strong).child(n.display_title()))
@@ -313,9 +314,9 @@ impl Calepin {
                     .items_center()
                     .gap(px(8.))
                     .p(px(10.))
-                    .rounded(px(8.))
+                    .rounded(radius(8.))
                     .cursor_pointer()
-                    .bg(th().surface)
+                    .bg(th().surface).shadow(frame(false))
                     .hover(|s| s.bg(th().hover))
                     .child(icon("pencil", 15., th().text))
                     .child(div().text_size(px(14.)).child(tr("Gribouiller dessus", "Scribble on it")))
@@ -370,7 +371,7 @@ pub(super) fn ai_chip(
         .gap(px(5.))
         .px(px(9.))
         .py(px(3.))
-        .rounded(px(999.))
+        .rounded(radius(999.))
         .cursor_pointer()
         .bg(hsla(0., 0., 0.16, 0.85))
         .border_1()

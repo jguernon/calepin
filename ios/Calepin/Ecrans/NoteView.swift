@@ -113,17 +113,17 @@ struct BarreNote: View {
             Button { dossier = true } label: {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
-                        Image(systemName: Icone.dossier).font(.system(size: 12)).foregroundStyle(P.textePale)
-                        Text(note.folder.isEmpty ? t("Aucun dossier") : note.folder).font(.system(size: 14)).foregroundStyle(P.texte).lineLimit(1)
+                        Image(systemName: Icone.dossier).font(P.police(12)).foregroundStyle(P.textePale)
+                        Text(note.folder.isEmpty ? t("Aucun dossier") : note.folder).font(P.police(14)).foregroundStyle(P.texte).lineLimit(1)
                     }
-                    Text(fe("modifiée ", "edited ") + dateLongue(note.modified)).font(.system(size: 12)).foregroundStyle(P.textePale).lineLimit(1)
+                    Text(fe("modifiée ", "edited ") + dateLongue(note.modified)).font(P.police(12)).foregroundStyle(P.textePale).lineLimit(1)
                 }
                 .padding(.horizontal, 4).padding(.vertical, 2)
             }
             .buttonStyle(.plain)
         } actions: {
             PhotosPicker(selection: $photo, matching: .images) {
-                Image(systemName: Icone.ajouterImage).font(.system(size: 18)).foregroundStyle(P.icone).frame(width: 44, height: 44)
+                Image(systemName: Icone.ajouterImage).font(P.police(18)).foregroundStyle(P.icone).frame(width: 44, height: 44)
             }
             .accessibilityLabel(t("Ajouter une photo"))
             IconeBouton(icone: note.pinned ? Icone.desepingler : Icone.epingle, description: t("Épingler"),
@@ -176,7 +176,7 @@ struct DialogueDossier: View {
             HStack {
                 Button(t("Annuler")) { fermer() }.foregroundStyle(P.texte)
                 Spacer()
-                Text(t("Dossier")).font(.system(size: 17, weight: .semibold)).foregroundStyle(P.texteFort)
+                Text(t("Dossier")).font(P.police(17, weight: .semibold)).foregroundStyle(P.texteFort)
                 Spacer()
                 Button(t("Classer")) {
                     Depot.shared.changerDossier(note.id, texte)
@@ -190,8 +190,8 @@ struct DialogueDossier: View {
                     ForEach(Depot.shared.dossiers, id: \.0) { f, _ in
                         Button { texte = f } label: {
                             HStack(spacing: 10) {
-                                Image(systemName: Icone.dossier).font(.system(size: 15)).foregroundStyle(P.icone)
-                                Text(f).font(.system(size: 15)).foregroundStyle(f == texte ? P.texteFort : P.texte)
+                                Image(systemName: Icone.dossier).font(P.police(15)).foregroundStyle(P.icone)
+                                Text(f).font(P.police(15)).foregroundStyle(f == texte ? P.texteFort : P.texte)
                                 Spacer()
                                 if f == texte { Image(systemName: Icone.coche).foregroundStyle(P.accent) }
                             }
@@ -230,7 +230,7 @@ struct EcranNote: View {
                     edition.modifie()
                 }), prompt: Text(note.titreAffiche.isEmpty ? t("Titre") : note.titreAffiche).foregroundStyle(P.textePale.opacity(0.6)),
                 axis: .vertical)
-                .font(.system(size: 26, weight: .bold))
+                .font(P.police(26, weight: .bold))
                 .foregroundStyle(P.texteFort)
                 .tint(P.accent)
                 .lineLimit(1...4)
@@ -265,7 +265,7 @@ struct EcranNote: View {
                         Vignette(info: i, ajuster: true)
                             .frame(maxWidth: .infinity)
                             .frame(maxHeight: 420)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .clipShape(Forme(r: 10))
                     }
                 }
                 Spacer().frame(height: 160)
@@ -288,10 +288,10 @@ struct RangeeTache: View {
         let due = tache.faite ? nil : Echeances.dansTexte(tache.texte, Jour.aujourdhui)
         Button(action: action) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: tache.faite ? Icone.caseCochee : Icone.caseVide).font(.system(size: 18))
+                Image(systemName: tache.faite ? Icone.caseCochee : Icone.caseVide).font(P.police(18))
                     .foregroundStyle(tache.faite ? P.succes : P.icone).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(tache.texte).font(.system(size: 15)).foregroundStyle(tache.faite ? P.textePale : P.texteFort)
+                    Text(tache.texte).font(P.police(15)).foregroundStyle(tache.faite ? P.textePale : P.texteFort)
                         .strikethrough(tache.faite).lineSpacing(3).multilineTextAlignment(.leading)
                     if let due { PuceEcheance(due: due) }
                 }
@@ -321,7 +321,7 @@ struct Bannieres: View {
             Bandeau(couleur: P.averti) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(fe("« \(montre) » ressemble à un mot de passe. Est-ce un mot de passe?", "“\(montre)” looks like a password. Is it one?"))
-                        .font(.system(size: 14)).foregroundStyle(P.texte)
+                        .font(P.police(14)).foregroundStyle(P.texte)
                     HStack(spacing: 8) {
                         Bouton(libelle: t("Oui, le cacher"), primaire: true) {
                             edition.sale = true
@@ -343,7 +343,7 @@ struct Bannieres: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(fe("Cette note touche \(sujets.count) sujets (\(noms)). Séparer et reclasser?",
                             "This note covers \(sujets.count) topics (\(noms)). Split and refile?"))
-                        .font(.system(size: 14)).foregroundStyle(P.texte)
+                        .font(P.police(14)).foregroundStyle(P.texte)
                     HStack(spacing: 8) {
                         Bouton(libelle: t("Séparer"), primaire: true) { edition.separerTout(sujets) }
                         Bouton(libelle: t("Plus tard")) { edition.sujetsEcartes.insert(edition.cleSujets(sujets)) }
@@ -355,7 +355,7 @@ struct Bannieres: View {
             Bandeau(couleur: P.succes) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(fe("\(suite.count) points détectés. En faire des tâches?", "\(suite.count) bullet points found. Make them tasks?"))
-                        .font(.system(size: 14)).foregroundStyle(P.texte)
+                        .font(P.police(14)).foregroundStyle(P.texte)
                     HStack(spacing: 8) {
                         Bouton(libelle: t("Transformer"), primaire: true) {
                             edition.remplacer(Analyse.pucesEnTaches(edition.corps, suite))

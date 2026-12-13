@@ -8,7 +8,7 @@ use gpui::{
 
 use calepin::i18n::{tr, trs};
 
-use super::super::theme::{icon, th};
+use super::super::theme::{frame, icon, radius, th};
 use super::{Calepin, button, local};
 
 impl Calepin {
@@ -27,8 +27,8 @@ impl Calepin {
                     .items_center()
                     .gap(px(14.))
                     .p(px(14.))
-                    .rounded(px(10.))
-                    .bg(th().surface)
+                    .rounded(radius(10.))
+                    .bg(th().surface).shadow(frame(false))
                     .child(
                         div()
                             .flex_1()
@@ -55,7 +55,7 @@ impl Calepin {
                             div()
                                 .id(("purger", ix))
                                 .p(px(7.))
-                                .rounded(px(8.))
+                                .rounded(radius(8.))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(th().hover))
                                 .child(icon("trash-2", 16., th().danger))

@@ -13,14 +13,25 @@ struct CalepinApp: App {
 
     var body: some Scene {
         WindowGroup {
-            AppView()
-                .preferredColorScheme(.dark)
-                .tint(P.accent)
+            Racine()
         }
         .onChange(of: phase) { _, p in
             // Back in front: pull from the server now.
             if p == .active { Synchroniseur.shared.maintenant() }
         }
+    }
+}
+
+/// The app under the chosen theme: rebuilt whole when it changes (the
+/// editor's UIKit colors and fonts are set when it is created).
+struct Racine: View {
+    @State private var apparence = Apparence.shared
+
+    var body: some View {
+        AppView()
+            .id(apparence.theme)
+            .preferredColorScheme(P.schema)
+            .tint(P.accent)
     }
 }
 

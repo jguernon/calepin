@@ -20,13 +20,13 @@ struct ChoixRangee: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: icone).font(.system(size: 19)).foregroundStyle(actif ? P.accent : P.textePale).frame(width: 24)
+                Image(systemName: icone).font(P.police(19)).foregroundStyle(actif ? P.accent : P.textePale).frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(titre).font(.system(size: 15, weight: .semibold)).foregroundStyle(P.texteFort)
-                    if !detail.isEmpty { Text(detail).font(.system(size: 13)).foregroundStyle(P.textePale) }
+                    Text(titre).font(P.police(15, weight: .semibold)).foregroundStyle(P.texteFort)
+                    if !detail.isEmpty { Text(detail).font(P.police(13)).foregroundStyle(P.textePale) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if actif { Image(systemName: Icone.coche).font(.system(size: 17, weight: .semibold)).foregroundStyle(P.accent) }
+                if actif { Image(systemName: Icone.coche).font(P.police(17, weight: .semibold)).foregroundStyle(P.accent) }
             }
             .padding(.horizontal, 16).padding(.vertical, 13)
             .contentShape(Rectangle())
@@ -42,7 +42,7 @@ private struct Filet: View {
 private struct TitreGroupe: View {
     let texte: String
     var body: some View {
-        Text(texte).font(.system(size: 13, weight: .semibold)).foregroundStyle(P.textePale)
+        Text(texte).font(P.police(13, weight: .semibold)).foregroundStyle(P.textePale)
             .padding(.leading, 6).padding(.top, 18).padding(.bottom, 6)
     }
 }
@@ -50,7 +50,7 @@ private struct TitreGroupe: View {
 private struct Remarque: View {
     let texte: String
     var body: some View {
-        Text(texte).font(.system(size: 13)).foregroundStyle(P.textePale)
+        Text(texte).font(P.police(13)).foregroundStyle(P.textePale)
             .padding(.horizontal, 16).padding(.vertical, 6)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -68,6 +68,7 @@ struct DocumentZip: FileDocument {
 struct EcranReglages: View {
     @State private var depot = Depot.shared
     @State private var langue = Langue.shared
+    @State private var apparence = Apparence.shared
     @State private var adresse = ""
     @State private var code = ""
     @State private var tic = 0
@@ -89,6 +90,16 @@ struct EcranReglages: View {
                     ChoixRangee(icone: Icone.langues, titre: "Français", detail: "", actif: langue.choix == "fr") { langue.choisir("fr") }
                     Filet()
                     ChoixRangee(icone: Icone.langues, titre: "English", detail: "", actif: langue.choix == "en") { langue.choisir("en") }
+                }
+
+                // ---- theme (Jasette's: dark, light, EGA)
+                TitreGroupe(texte: t("Thème"))
+                Groupe {
+                    ChoixRangee(icone: Icone.theme, titre: t("Sombre"), detail: "", actif: apparence.theme == .sombre) { apparence.choisir(.sombre) }
+                    Filet()
+                    ChoixRangee(icone: Icone.theme, titre: t("Clair"), detail: "", actif: apparence.theme == .clair) { apparence.choisir(.clair) }
+                    Filet()
+                    ChoixRangee(icone: Icone.theme, titre: "EGA", detail: "", actif: apparence.theme == .ega) { apparence.choisir(.ega) }
                 }
 
                 // ---- sync
@@ -166,9 +177,9 @@ struct EcranReglages: View {
         if Synchro.coffre(depot.m) != nil {
             let serveur = Synchro.pairsManuels(depot.m).joined(separator: ", ")
             HStack(spacing: 10) {
-                Image(systemName: Icone.serveur).font(.system(size: 16)).foregroundStyle(P.succes)
+                Image(systemName: Icone.serveur).font(P.police(16)).foregroundStyle(P.succes)
                 Text(serveur.isEmpty ? t("Pas encore jumelé à un serveur.") : fe("Jumelé au serveur \(serveur)", "Paired with the server \(serveur)"))
-                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(P.texteFort)
+                    .font(P.police(14, weight: .semibold)).foregroundStyle(P.texteFort)
             }
             .padding(.horizontal, 16).padding(.vertical, 6)
             let st = etatLong()
@@ -227,11 +238,11 @@ struct ChoixIcone: View {
                     } label: {
                         VStack(spacing: 6) {
                             Image(image).resizable().frame(width: 64, height: 64)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            Text(nom).font(.system(size: 13)).foregroundStyle(choisie ? P.texteFort : P.texte)
+                                .clipShape(Forme(r: 14))
+                            Text(nom).font(P.police(13)).foregroundStyle(choisie ? P.texteFort : P.texte)
                         }
                         .padding(12)
-                        .background(choisie ? P.accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .background(choisie ? P.accent.opacity(0.18) : .clear, in: Forme(r: 16))
                     }
                     .buttonStyle(.plain)
                 }
