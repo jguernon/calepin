@@ -2943,7 +2943,9 @@ impl Calepin {
 
     // ---------------------------------------------------------- render: score bar
 
-    fn render_score(&self) -> impl IntoElement {
+    /// `corners`: the window's own corner radii (a client-decorated window is
+    /// rounded; the bar touches its two bottom corners and rounds them too).
+    fn render_score(&self, corners: gpui::Corners<gpui::Pixels>) -> impl IntoElement {
         const SCORE_H: f32 = 68.;
         let gain = self.score.gain.filter(|(_, t)| t.elapsed() < Duration::from_millis(1800));
         let fade = gain.map(|(_, t)| 1. - t.elapsed().as_secs_f32() / 1.8).unwrap_or(0.);
@@ -2972,7 +2974,7 @@ impl Calepin {
         let frost = gpui::canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                window.paint_quad(gpui::fill(bounds, base));
+                window.paint_quad(gpui::fill(bounds, base).corner_radii(gpui::Corners { top_left: px(0.), top_right: px(0.), ..corners }));
                 let blob = |window: &mut Window, x: gpui::Pixels, y: gpui::Pixels, w: gpui::Pixels, h: gpui::Pixels, color: gpui::Hsla, r: f32| {
                     let b = gpui::Bounds::new(gpui::point(x, y), gpui::size(w.max(px(1.)), h));
                     if b.intersects(&bounds.dilate(px(r))) {
@@ -3020,8 +3022,10 @@ impl Calepin {
                 .px(px(18.))
                 .relative()
                 .overflow_hidden()
+                .rounded_bl(corners.bottom_left)
+                .rounded_br(corners.bottom_right)
                 .child(frost)
-                .child(div().absolute().inset_0().bg(alpha(th().surface, 0.74)))
+                .child(div().absolute().inset_0().rounded_bl(corners.bottom_left).rounded_br(corners.bottom_right).bg(alpha(th().surface, 0.74)))
                 .border_t_1()
                 .border_color(th().rule)
                 .text_size(px(13.))
@@ -3276,7 +3280,7 @@ impl Render for Calepin {
                 .into_any_element(),
         };
         let viewer = self.render_photo_viewer(cx);
-        let score = self.render_score().into_any_element();
+        let score = self.render_score(gpui_component::window_corner_radii(window, cx)).into_any_element();
         let rail = (!compact || self.drawer).then(|| self.render_rail(cx).into_any_element());
         if std::env::var_os("CALEPIN_DEBUG_RENDERS").is_some() {
             eprintln!("render {:?} in {:?}", self.view, started.elapsed());
