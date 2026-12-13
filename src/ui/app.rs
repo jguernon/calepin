@@ -189,6 +189,8 @@ pub struct Calepin {
     /// for the frosted copy under the phone drawer.
     row_rects: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, bool)>>>,
     drawer_frame: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Where the timeline cards landed this frame (the bottom bar's frost copies them).
+    card_rects: std::rc::Rc<std::cell::RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
 }
 
 fn fmt_int(n: usize) -> String {
@@ -436,6 +438,7 @@ impl Calepin {
             editor_frame: Default::default(),
             row_rects: Default::default(),
             drawer_frame: Default::default(),
+            card_rects: Default::default(),
         };
         this.reload(cx);
         this.score.shown = this.score.words as f64;
@@ -2255,7 +2258,15 @@ impl Calepin {
             // The last row leaves room so the cards scroll under the floating bar.
             div().px(pad).when(ix == 0, |d| d.pt(px(if compact { 16. } else { 24. }))).when(last, |d| d.pb(px(UNDER_BAR))).child(body).into_any_element()
         });
-        let column = div().flex_1().min_w(px(0.)).h_full().child(gpui::list(self.timeline_list.clone(), item).size_full());
+        let cards = self.card_rects.clone();
+        let column = div()
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            // Cards record where they land (for the bottom bar's frost); this clears first.
+            .child(gpui::canvas(move |_, _, _| cards.borrow_mut().clear(), |_, _, _, _| {}).absolute().size_0())
+            .child(gpui::list(self.timeline_list.clone(), item).size_full());
 
         // The month scrubber on the right: click to jump.
         let mut scrub = div().id("mois").flex().flex_col().w(px(130.)).flex_none().h_full().overflow_y_scroll().pt(px(24.)).pb(px(UNDER_BAR)).pr(px(12.)).gap(px(2.));
@@ -2449,8 +2460,11 @@ impl Calepin {
         let thumbs: Vec<Arc<gpui::Image>> =
             self.images.get(&n.id).cloned().unwrap_or_default().iter().take(4).filter_map(|i| self.image_handle(i)).collect();
         let words = analysis::word_count(&n.body);
+        let rects = self.card_rects.clone();
         div()
             .id(("carte", ix))
+            .relative()
+            .child(gpui::canvas(move |b, _, _| rects.borrow_mut().push(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
             .flex()
             .gap(px(14.))
             .p(px(14.))
@@ -2949,6 +2963,50 @@ impl Calepin {
         // Narrow window: like Jasette's phone bar, a full-width panel flush
         // with the bottom, a thin line on top.
         let narrow = self.compact;
+        // A blurred copy of what scrolls under the bar (as the drawer does):
+        // the note rows or timeline cards, redrawn as soft blobs at the
+        // positions they were laid out at in this very frame.
+        let rows = (self.view == View::Notes && !(narrow && self.phone_note)).then(|| self.row_rects.clone());
+        let cards = (self.view == View::Timeline).then(|| self.card_rects.clone());
+        let (base, sel, strong, text, card) = (th().main, alpha(th().selected, 0.9), alpha(th().text_strong, 0.45), alpha(th().text, 0.25), th().surface);
+        let frost = gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.paint_quad(gpui::fill(bounds, base));
+                let blob = |window: &mut Window, x: gpui::Pixels, y: gpui::Pixels, w: gpui::Pixels, h: gpui::Pixels, color: gpui::Hsla, r: f32| {
+                    let b = gpui::Bounds::new(gpui::point(x, y), gpui::size(w.max(px(1.)), h));
+                    if b.intersects(&bounds.dilate(px(r))) {
+                        window.paint_drop_shadows(b, gpui::Corners::all(px(6.)), &[gpui::BoxShadow {
+                            color,
+                            offset: gpui::point(px(0.), px(0.)),
+                            blur_radius: px(r),
+                            spread_radius: px(-2.),
+                            inset: false,
+                        }]);
+                    }
+                };
+                if let Some(rows) = &rows {
+                    for (b, active) in rows.borrow().iter() {
+                        let (x, y) = (b.origin.x, b.origin.y);
+                        if *active {
+                            blob(window, x, y, b.size.width, b.size.height, sel, 16.);
+                        }
+                        blob(window, x + px(12.), y + px(10.), (b.size.width - px(24.)).min(px(150.)), px(14.), strong, 14.);
+                        blob(window, x + px(12.), y + px(34.), b.size.width - px(24.), px(12.), text, 14.);
+                    }
+                }
+                if let Some(cards) = &cards {
+                    for b in cards.borrow().iter() {
+                        let (x, y) = (b.origin.x, b.origin.y);
+                        blob(window, x, y, b.size.width, b.size.height, card, 14.);
+                        blob(window, x + px(16.), y + px(16.), (b.size.width - px(32.)).min(px(180.)), px(14.), strong, 14.);
+                        blob(window, x + px(16.), y + px(40.), b.size.width - px(32.), px(12.), text, 14.);
+                    }
+                }
+            },
+        )
+        .absolute()
+        .size_full();
         div().absolute().left(px(if narrow { 0. } else { 8. })).right(px(if narrow { 0. } else { 8. })).bottom(px(if narrow { 0. } else { 8. })).child(
             div()
                 .id("barre-score")
@@ -2958,7 +3016,10 @@ impl Calepin {
                 .gap(px(18.))
                 .h(px(SCORE_H))
                 .px(px(18.))
-                .bg(alpha(th().surface, 0.78))
+                .relative()
+                .overflow_hidden()
+                .child(frost)
+                .child(div().absolute().inset_0().bg(alpha(th().surface, 0.74)))
                 .when(narrow, |d| d.border_t_1().border_color(th().rule))
                 .when(!narrow, |d| {
                     d.rounded(px(14.)).border_1().border_color(gpui::hsla(0., 0., 1., 0.07)).shadow(vec![gpui::BoxShadow {
