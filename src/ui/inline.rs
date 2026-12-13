@@ -309,8 +309,10 @@ impl Calepin {
                     let full_w = b.size.width + px(if k + 1 < n { 20. } else { 8. });
                     let pill_left = b.left() - px(2.);
                     // The last piece leaves room for the copy button after it.
-                    // Cut short at the edge: the copy button sits over its end.
-                    let pill_w = right_edge.map_or(full_w, |e| full_w.min((e - pill_left).max(px(48.))));
+                    // Cut short before the edge: the last piece leaves room for the
+                    // copy button beside it (not over it).
+                    let room = if k + 1 == n { px(COPY_W + 8.) } else { px(0.) };
+                    let pill_w = right_edge.map_or(full_w, |e| full_w.min((e - room - pill_left).max(px(48.))));
                     // « … » only where the code really goes on past the edge.
                     let cut = k + 1 == n && pill_w < full_w;
                     let fp2 = fp.clone();
@@ -339,15 +341,16 @@ impl Calepin {
                             .on_click(cx.listener(move |this, _, _, cx| this.copy(&value, tr("Mot de passe", "Password"), cx)))
                             .into_any_element(),
                     );
-                    // Cut short: past the button, the code's end would show up to the
-                    // editor's edge; covered with the page's own color.
-                    if cut && let (Some(e), Some(f)) = (right_edge, self.editor_frame.get()) {
+                    // Cut short: the rest of the code, beside and past the button, is
+                    // covered with the page's own color up to the editor's edge.
+                    if cut && let Some(f) = self.editor_frame.get() {
+                        let from = pill_left + pill_w;
                         out.push(
                             div()
                                 .absolute()
-                                .left(e - origin.x)
+                                .left(from - origin.x)
                                 .top(b.top() - origin.y)
-                                .w(f.right() - e)
+                                .w(f.right() - from)
                                 .h(lh)
                                 .bg(th().main)
                                 .into_any_element(),
