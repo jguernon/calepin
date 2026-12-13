@@ -79,7 +79,7 @@ impl Calepin {
         let recent = chrono::Utc::now().timestamp_millis() - RECENT_DAYS * 86_400_000;
         let items: Vec<LoopItem> = self.loops.iter().filter(|i| all || i.modified >= recent).cloned().collect();
         let compact = self.compact;
-        let mut col = div().id("boucles").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().gap(px(8.)).pb(px(24.));
+        let mut col = div().id("boucles").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().gap(px(8.)).pb(px(super::UNDER_BAR));
         if items.is_empty() {
             col = col.child(div().text_color(th().text_pale).child(if all {
                 tr("Aucune boucle ouverte. Tout est réglé!", "No open loops. All settled!")

@@ -16,7 +16,7 @@ impl Calepin {
         let notes = self.store.trash().unwrap_or_default();
         let n = notes.len();
         let confirm_all = self.confirm_empty;
-        let mut col = div().id("corbeille").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().px(px(28.)).pb(px(24.)).gap(px(8.));
+        let mut col = div().id("corbeille").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().px(px(28.)).pb(px(super::UNDER_BAR)).gap(px(8.));
         for (ix, note) in notes.iter().enumerate() {
             let (id_r, id_p, id_c) = (note.id.clone(), note.id.clone(), note.id.clone());
             let asking = self.confirm_purge.as_deref() == Some(note.id.as_str());

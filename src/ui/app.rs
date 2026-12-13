@@ -204,6 +204,10 @@ fn fmt_int(n: usize) -> String {
     out
 }
 
+/// Room left at the bottom of scrolling views for the floating words /
+/// tasks / sync bar (68 high, 8 from the edge, plus a little air).
+pub(super) const UNDER_BAR: f32 = 88.;
+
 fn local(ms: i64) -> chrono::DateTime<chrono::Local> {
     chrono::DateTime::from_timestamp_millis(ms).unwrap_or_default().with_timezone(&chrono::Local)
 }
@@ -1298,7 +1302,7 @@ impl Calepin {
             .id("nouvelle-verre")
             .absolute()
             .right(px(16.))
-            .bottom(px(16.))
+            .bottom(px(UNDER_BAR + 8.))
             .size(px(56.))
             .flex()
             .items_center()
@@ -1353,6 +1357,8 @@ impl Calepin {
             .when(!self.compact, |d| d.bg(th().rail))
             .px(px(10.))
             .pt(px(14.))
+            // Trash and Settings stay above the floating bar.
+            .pb(px(UNDER_BAR - 8.))
             .gap(px(2.))
             .child(
                 div()
@@ -1605,6 +1611,7 @@ impl Calepin {
             .flex_1()
             .min_h(px(0.))
             .px(px(14.))
+            .pb(px(UNDER_BAR))
             // Rows record where they land (for the frosted drawer); this clears first.
             .child(gpui::canvas(move |_, _, _| rects.borrow_mut().clear(), |_, _, _, _| {}).absolute().size_0())
             .child(gpui::list(self.list_state.clone(), item).size_full());
@@ -2246,10 +2253,10 @@ impl Calepin {
             };
             div().px(pad).when(ix == 0, |d| d.pt(px(if compact { 16. } else { 24. }))).child(body).into_any_element()
         });
-        let column = div().flex_1().min_w(px(0.)).h_full().child(gpui::list(self.timeline_list.clone(), item).size_full());
+        let column = div().flex_1().min_w(px(0.)).h_full().pb(px(UNDER_BAR)).child(gpui::list(self.timeline_list.clone(), item).size_full());
 
         // The month scrubber on the right: click to jump.
-        let mut scrub = div().id("mois").flex().flex_col().w(px(130.)).flex_none().h_full().overflow_y_scroll().py(px(24.)).pr(px(12.)).gap(px(2.));
+        let mut scrub = div().id("mois").flex().flex_col().w(px(130.)).flex_none().h_full().overflow_y_scroll().pt(px(24.)).pb(px(UNDER_BAR)).pr(px(12.)).gap(px(2.));
         let mut last_year = None;
         let rows = self.timeline_rows.clone();
         for (row_ix, row) in rows.iter().enumerate() {
@@ -2504,7 +2511,7 @@ impl Calepin {
 
     fn render_tasks(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let f = self.task_filter;
-        let mut col = div().id("toutes-taches").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().gap(px(14.)).pb(px(20.));
+        let mut col = div().id("toutes-taches").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().gap(px(14.)).pb(px(UNDER_BAR));
         let mut any = false;
         for (ni, n) in self.notes.iter().enumerate() {
             let tasks: Vec<analysis::Task> = analysis::tasks(&n.body)
@@ -2904,7 +2911,7 @@ impl Calepin {
                     .gap(px(14.))
                     .max_w(px(760.))
                     .px(px(if self.compact { 14. } else { 32. }))
-                    .py(px(24.))
+                    .pt(px(24.)).pb(px(UNDER_BAR))
                     .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(tr("Réglages", "Settings")))
                     .child(langue)
                     .child(claude)
@@ -2921,6 +2928,7 @@ impl Calepin {
     // ---------------------------------------------------------- render: score bar
 
     fn render_score(&self) -> impl IntoElement {
+        const SCORE_H: f32 = 68.;
         let gain = self.score.gain.filter(|(_, t)| t.elapsed() < Duration::from_millis(1800));
         let fade = gain.map(|(_, t)| 1. - t.elapsed().as_secs_f32() / 1.8).unwrap_or(0.);
         let words = self.score.shown.round().max(0.) as usize;
@@ -2934,15 +2942,28 @@ impl Calepin {
         // A card of its own under the panes, like Jasette's boxes: rounded,
         // set off from the edges, words over tasks on the left, sync over
         // devices on the right.
-        div().flex_none().px(px(8.)).pb(px(8.)).child(
+        // Floats over the panes' bottom: a frosted glass (gpui has no
+        // backdrop blur on Linux), the content showing through faintly.
+        div().absolute().left(px(8.)).right(px(8.)).bottom(px(8.)).child(
             div()
+                .id("barre-score")
+                .occlude()
                 .flex()
                 .items_center()
                 .gap(px(18.))
-                .h(px(68.))
+                .h(px(SCORE_H))
                 .px(px(18.))
-                .rounded(px(12.))
-                .bg(th().surface)
+                .rounded(px(14.))
+                .bg(alpha(th().surface, 0.9))
+                .border_1()
+                .border_color(gpui::hsla(0., 0., 1., 0.07))
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., 0.45),
+                    offset: gpui::point(px(0.), px(8.)),
+                    blur_radius: px(28.),
+                    spread_radius: px(-6.),
+                    inset: false,
+                }])
                 .text_size(px(13.))
                 .child(
                     div()
@@ -3185,13 +3206,13 @@ impl Render for Calepin {
             View::Photos => self.render_photos(cx),
             View::Trash => self.render_trash(cx),
             View::Settings => self.render_settings(cx),
-            View::Notes if compact && self.phone_note && self.selected.is_some() => self.render_editor(window, cx),
+            View::Notes if compact && self.phone_note && self.selected.is_some() => div().size_full().pb(px(UNDER_BAR)).child(self.render_editor(window, cx)).into_any_element(),
             View::Notes if compact => self.render_list(cx).into_any_element(),
             View::Notes => div()
                 .flex()
                 .size_full()
                 .child(self.render_list(cx))
-                .child(div().flex_1().min_w(px(0.)).h_full().child(self.render_editor(window, cx)))
+                .child(div().flex_1().min_w(px(0.)).h_full().pb(px(UNDER_BAR)).child(self.render_editor(window, cx)))
                 .into_any_element(),
         };
         let viewer = self.render_photo_viewer(cx);

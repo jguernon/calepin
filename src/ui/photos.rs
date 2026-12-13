@@ -113,7 +113,7 @@ impl Calepin {
 
     pub(super) fn render_photos(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let photos = self.photos(cx);
-        let mut col = div().id("photos").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().px(px(28.)).pb(px(24.)).gap(px(6.));
+        let mut col = div().id("photos").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().px(px(28.)).pb(px(super::UNDER_BAR)).gap(px(6.));
         let mut day: Option<chrono::NaiveDate> = None;
         let mut row = div().flex().flex_wrap().gap(px(4.));
         let mut row_has = false;

@@ -409,7 +409,7 @@ impl Calepin {
         for it in items {
             groups[bucket(&it)].push(it);
         }
-        let mut col = div().id("echeances").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().px(px(14.)).pb(px(12.)).gap(px(2.));
+        let mut col = div().id("echeances").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().px(px(14.)).pb(px(super::UNDER_BAR)).gap(px(2.));
         let mut row_ix = 0usize;
         for (g, list) in groups.iter().enumerate() {
             if list.is_empty() {
