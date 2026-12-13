@@ -85,31 +85,39 @@ private fun voileBarre(opacite: Float): Color = lerp(P.menu, P.accent, 0.05f).co
  * The bars' style: 24 dp blur, little grain, the theme's veil on top.
  * Below Android 12 (API 31), Haze doesn't blur: a semi-opaque background instead.
  */
-private val STYLE_BARRE = HazeBlurStyle {
-    blurRadius(24.dp)
-    noiseFactor(0.05f)
-    colorEffects(listOf(HazeColorEffect.tint(voileBarre(0.68f))))
-    fallbackColorEffect(HazeColorEffect.tint(voileBarre(0.94f)))
+private val stylesBarre = mutableMapOf<Theme, HazeBlurStyle>()
+private val STYLE_BARRE: HazeBlurStyle get() = stylesBarre.getOrPut(Apparence.theme) {
+    HazeBlurStyle {
+        blurRadius(24.dp)
+        noiseFactor(0.05f)
+        colorEffects(listOf(HazeColorEffect.tint(voileBarre(0.68f))))
+        fallbackColorEffect(HazeColorEffect.tint(voileBarre(0.94f)))
+    }
 }
 
 /** A blurred floating bar or panel: the blur of the content behind it ([opaque] without state). */
 @Composable
 fun Modifier.barreFloutee(selection: HazeSourceSelection = SELECTION_LISTE, opaque: Color = P.liste): Modifier {
-    val etat = LocalFlou.current ?: return if (opaque.alpha > 0f) background(opaque) else this
+    val etat = LocalFlou.current
+    if (etat == null || P.ega) return if (opaque.alpha > 0f) background(opaque) else this
     return hazeBlur(HazeInput.Sources(etat, selection), STYLE_BARRE)
 }
 
 /** The drawer's frosted glass: the bar's blur, a little more opaque (text on top must stay readable). */
-private val STYLE_TIROIR = HazeBlurStyle {
-    blurRadius(28.dp)
-    noiseFactor(0.06f)
-    colorEffects(listOf(HazeColorEffect.tint(voileBarre(0.74f))))
-    fallbackColorEffect(HazeColorEffect.tint(voileBarre(0.96f)))
+private val stylesTiroir = mutableMapOf<Theme, HazeBlurStyle>()
+private val STYLE_TIROIR: HazeBlurStyle get() = stylesTiroir.getOrPut(Apparence.theme) {
+    HazeBlurStyle {
+        blurRadius(28.dp)
+        noiseFactor(0.06f)
+        colorEffects(listOf(HazeColorEffect.tint(voileBarre(0.74f))))
+        fallbackColorEffect(HazeColorEffect.tint(voileBarre(0.96f)))
+    }
 }
 
 @Composable
 fun Modifier.verreTiroir(): Modifier {
-    val etat = LocalFlou.current ?: return background(P.liste)
+    val etat = LocalFlou.current
+    if (etat == null || P.ega) return background(P.liste)
     return hazeBlur(HazeInput.Sources(etat, SELECTION_LISTE), STYLE_TIROIR)
 }
 

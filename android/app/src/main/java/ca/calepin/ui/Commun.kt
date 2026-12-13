@@ -151,7 +151,7 @@ fun RowScope.Segment(icone: ImageVector, libelle: String, choisi: Boolean, badge
         if (badge > 0) {
             Spacer(Modifier.width(6.dp))
             Text(
-                badge.toString(), color = P.texteFort, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                badge.toString(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(formePilule).background(P.danger).padding(horizontal = 6.dp),
             )
         }
@@ -188,8 +188,8 @@ fun PuceEcheance(due: String, taille: TextUnit = 13.sp) {
         ),
         modifier = Modifier
             .padding(1.dp)
-            .background(couleur.copy(alpha = 0.12f), RoundedCornerShape(50))
-            .border(1.dp, couleur.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .background(couleur.copy(alpha = 0.12f), formePilule)
+            .border(1.dp, couleur.copy(alpha = 0.35f), formePilule)
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }

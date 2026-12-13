@@ -83,6 +83,8 @@ private val ANGLAIS: Map<String, String> = mapOf(
     "Jumelé : synchro en cours" to "Paired: syncing",
     "Icône de l'app" to "App icon",
     "Sombre" to "Dark",
+    "Clair" to "Light",
+    "Thème" to "Theme",
     "Blanche" to "White",
     "Le lanceur peut prendre quelques secondes à montrer la nouvelle icône." to "The launcher may take a few seconds to show the new icon.",
     "Par Jonathan Guernon" to "By Jonathan Guernon",

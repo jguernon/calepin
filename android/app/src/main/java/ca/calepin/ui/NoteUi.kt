@@ -650,7 +650,7 @@ private fun PiluleSecrete(x: Float, y: Float, largeur: Float, hauteur: Float, gr
                     val a = 0.75f + cos(temps * tau + phase) * 0.15f
                     val lw = (pas * 0.9f).coerceAtLeast(10.dp.toPx())
                     val lh = 10.dp.toPx()
-                    val gris = Color(0.85f, 0.85f, 0.85f)
+                    val gris = if (P.clair) P.textePale else Color(0.85f, 0.85f, 0.85f)
                     drawOval(
                         Brush.radialGradient(
                             0f to gris.copy(alpha = a), 0.55f to gris.copy(alpha = a * 0.45f), 1f to gris.copy(alpha = 0f),

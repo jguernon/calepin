@@ -150,6 +150,8 @@ object Icones {
     val restaurer by lazy { icone("rotate-ccw", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5") }
     val coche by lazy { icone("check", "M20 6 9 17l-5-5") }
     val langues by lazy { icone("languages", "m5 8 6 6", "m4 14 6-6 2-3", "M2 5h12", "M7 2h1", "m22 22-5-10-5 10", "M14 18h6") }
+    /** Lucide « contrast »: the theme choice. */
+    val theme by lazy { icone("contrast", cercle(12f, 12f, 10f), plein = listOf("M12 18a6 6 0 0 0 0-12v12z")) }
     val telephone by lazy { icone("smartphone", rect(5f, 2f, 14f, 20f, 2f), "M12 18h.01") }
     val info by lazy { icone("info", cercle(12f, 12f, 10f), "M12 16v-4", "M12 8h.01") }
     val wifi by lazy { icone("wifi", "M12 20h.01", "M2 8.82a15 15 0 0 1 20 0", "M5 12.859a10 10 0 0 1 14 0", "M8.5 16.429a5 5 0 0 1 7 0") }

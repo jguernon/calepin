@@ -137,6 +137,16 @@ fun EcranReglages() {
             ChoixRangee(Icones.langues, "English", "", Langue.choix == "en") { Langue.choisir("en") }
         }
 
+        // ---- theme (Jasette's: dark, light, EGA)
+        TitreGroupe(t("Thème"))
+        Groupe {
+            ChoixRangee(Icones.theme, t("Sombre"), "", Apparence.theme == Theme.SOMBRE) { Apparence.choisir(Theme.SOMBRE) }
+            HorizontalDivider(Modifier.padding(start = 52.dp), color = P.traitFin)
+            ChoixRangee(Icones.theme, t("Clair"), "", Apparence.theme == Theme.CLAIR) { Apparence.choisir(Theme.CLAIR) }
+            HorizontalDivider(Modifier.padding(start = 52.dp), color = P.traitFin)
+            ChoixRangee(Icones.theme, "EGA", "", Apparence.theme == Theme.EGA) { Apparence.choisir(Theme.EGA) }
+        }
+
         // ---- sync
         TitreGroupe(t("Synchro entre appareils"))
         Groupe {
