@@ -309,9 +309,8 @@ impl Calepin {
                     let full_w = b.size.width + px(if k + 1 < n { 20. } else { 8. });
                     let pill_left = b.left() - px(2.);
                     // The last piece leaves room for the copy button after it.
-                    // It runs under the button (drawn over it), so no letter shows between.
-                    let room = if k + 1 == n { px(COPY_W - 10.) } else { px(0.) };
-                    let pill_w = right_edge.map_or(full_w, |e| full_w.min((e - room - pill_left).max(px(48.))));
+                    // Cut short at the edge: the copy button sits over its end.
+                    let pill_w = right_edge.map_or(full_w, |e| full_w.min((e - pill_left).max(px(48.))));
                     // « … » only where the code really goes on past the edge.
                     let cut = k + 1 == n && pill_w < full_w;
                     let fp2 = fp.clone();
@@ -329,21 +328,6 @@ impl Calepin {
                             .overflow_hidden()
                             .cursor_pointer()
                             .when(!hovered, |d| d.child(blur(ci * 100 + k, pill_w, lh - px(2.))))
-                            // Cut short: « … » at its end says there is more.
-                            .when(cut && !hovered, |d| {
-                                d.child(
-                                    div()
-                                        .absolute()
-                                        .right(px(8.))
-                                        .top_0()
-                                        .h_full()
-                                        .flex()
-                                        .items_center()
-                                        .text_size(px(13.))
-                                        .text_color(th().text_strong)
-                                        .child("…"),
-                                )
-                            })
                             .on_hover(cx.listener(move |this, h: &bool, _, cx| {
                                 if *h {
                                     this.hover_secret = Some(fp2.clone());
