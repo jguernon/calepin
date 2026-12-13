@@ -3007,8 +3007,13 @@ impl Calepin {
                 }
             },
         )
+        // Absolute children are placed in the content box: reach over the
+        // bar's 18 px side padding too.
         .absolute()
-        .size_full();
+        .top_0()
+        .bottom_0()
+        .left(px(-18.))
+        .right(px(-18.));
         // Wide or narrow: like Jasette's phone bar, a full-width panel flush
         // with the bottom, a thin line on top.
         div().absolute().left_0().right_0().bottom_0().child(
@@ -3025,7 +3030,7 @@ impl Calepin {
                 .rounded_bl(corners.bottom_left)
                 .rounded_br(corners.bottom_right)
                 .child(frost)
-                .child(div().absolute().inset_0().rounded_bl(corners.bottom_left).rounded_br(corners.bottom_right).bg(alpha(th().surface, 0.74)))
+                .child(div().absolute().top_0().bottom_0().left(px(-18.)).right(px(-18.)).rounded_bl(corners.bottom_left).rounded_br(corners.bottom_right).bg(alpha(th().surface, 0.74)))
                 .border_t_1()
                 .border_color(th().rule)
                 .text_size(px(13.))
