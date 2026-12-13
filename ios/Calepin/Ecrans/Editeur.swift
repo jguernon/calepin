@@ -136,7 +136,7 @@ final class ConteneurEditeur: UIView {
         texte.backgroundColor = .clear
         texte.textContainerInset = .zero
         texte.textContainer.lineFragmentPadding = 0
-        texte.font = .systemFont(ofSize: 16)
+        texte.font = P.U.police(16)
         texte.textColor = P.U.texte
         texte.tintColor = P.U.accent
         texte.keyboardAppearance = .dark
@@ -148,7 +148,7 @@ final class ConteneurEditeur: UIView {
         let indication = UILabel()
         indication.tag = 77
         indication.text = t("Écris… #hashtag pour classer, - pour une liste")
-        indication.font = .systemFont(ofSize: 16)
+        indication.font = P.U.police(16)
         indication.textColor = P.U.textePale
         indication.numberOfLines = 0
         insertSubview(indication, belowSubview: texte)
@@ -164,8 +164,8 @@ final class ConteneurEditeur: UIView {
     }()
 
     static let base: [NSAttributedString.Key: Any] = [
-        .font: UIFont.systemFont(ofSize: 16), .foregroundColor: P.U.texte, .paragraphStyle: paragraphe,
-        .baselineOffset: (LIGNE - UIFont.systemFont(ofSize: 16).lineHeight) / 4,
+        .font: P.U.police(16), .foregroundColor: P.U.texte, .paragraphStyle: paragraphe,
+        .baselineOffset: (LIGNE - P.U.police(16).lineHeight) / 4,
     ]
 
     /// Hashtags in the tag color, picture lines pale (the desktop's text decorations).
@@ -177,7 +177,7 @@ final class ConteneurEditeur: UIView {
         s.setAttributes(ConteneurEditeur.base, range: tout)
         let corps = texte.text ?? ""
         for tg in Analyse.tags(corps) where tg.fin <= s.length {
-            s.addAttributes([.foregroundColor: P.U.tag, .font: UIFont.systemFont(ofSize: 16, weight: .medium)],
+            s.addAttributes([.foregroundColor: P.U.tag, .font: P.U.police(16, weight: .medium)],
                             range: NSRange(location: tg.debut, length: tg.fin - tg.debut))
         }
         var debut = 0
@@ -185,7 +185,7 @@ final class ConteneurEditeur: UIView {
             let n = l.longueur
             if Analyse.idImage(l) != nil {
                 let lg = l.hasSuffix("\n") ? n - 1 : n
-                s.addAttributes([.foregroundColor: P.U.textePale.withAlphaComponent(0.6), .font: UIFont.systemFont(ofSize: 12)],
+                s.addAttributes([.foregroundColor: P.U.textePale.withAlphaComponent(0.6), .font: P.U.police(12)],
                                 range: NSRange(location: debut, length: lg))
             }
             debut += n
@@ -379,7 +379,7 @@ func copier(_ valeur: String, _ quoi: String, secret: Bool) {
 /// Touch and hold shows the password; a tap copies it.
 final class PiluleSecrete: UIView {
     let valeur: String
-    private let flou = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let flou = UIVisualEffectView(effect: UIBlurEffect(style: P.clair ? .systemUltraThinMaterialLight : .systemUltraThinMaterialDark))
     private let fond = UIView()
     private var taches: [CAGradientLayer] = []
 
@@ -481,7 +481,7 @@ final class PiluleCopier: UIView {
         backgroundColor = P.U.surface
         icone.tintColor = P.U.icone
         etiquette.text = t("Copier")
-        etiquette.font = .systemFont(ofSize: 12)
+        etiquette.font = P.U.police(12)
         etiquette.textColor = P.U.texte
         addSubview(icone)
         addSubview(etiquette)

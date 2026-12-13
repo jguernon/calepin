@@ -73,6 +73,8 @@ private let anglaisDe: [String: String] = [
     "Jumelé : synchro en cours": "Paired: syncing",
     "Icône de l'app": "App icon",
     "Sombre": "Dark",
+    "Clair": "Light",
+    "Thème": "Theme",
     "Blanche": "White",
     "Par Jonathan Guernon": "By Jonathan Guernon",
     "Code invalide": "Invalid code",

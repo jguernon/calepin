@@ -44,20 +44,20 @@ struct EcranBoucles: View {
             HStack(spacing: 8) {
                 ForEach([(false, t("Récentes")), (true, t("Toutes"))], id: \.1) { v, nom in
                     Button { toutes = v } label: {
-                        Text(nom).font(.system(size: 14)).foregroundStyle(toutes == v ? P.texteFort : P.texte)
+                        Text(nom).font(P.police(14)).foregroundStyle(toutes == v ? P.texteFort : P.texte)
                             .padding(.horizontal, 14).padding(.vertical, 7)
-                            .background(toutes == v ? P.choisi : P.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(toutes == v ? P.choisi : P.surface, in: Forme(r: 8))
                     }
                     .buttonStyle(.plain)
                 }
             }
             Text(t("Ce que tes notes promettent, attendent ou demandent, pas encore réglé. « Réglé » ajoute ✓ au bout de la ligne."))
-                .font(.system(size: 13)).foregroundStyle(P.textePale)
+                .font(P.police(13)).foregroundStyle(P.textePale)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if montres.isEmpty {
                         Text(toutes ? t("Aucune boucle ouverte. Tout est réglé!") : t("Aucune boucle ouverte ces 45 derniers jours."))
-                            .font(.system(size: 15)).foregroundStyle(P.textePale).padding(8)
+                            .font(P.police(15)).foregroundStyle(P.textePale).padding(8)
                     }
                     ForEach(montres) { e in RangeeBoucle(e: e) }
                     Spacer().frame(height: 150)
@@ -85,14 +85,14 @@ private struct RangeeBoucle: View {
         let titre = e.note.titreAffiche.isEmpty ? t("Nouvelle note") : e.note.titreAffiche
         let meta = [genre, e.boucle.personne, titre, f.string(from: date)].compactMap { $0 }.joined(separator: " · ")
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: ic).font(.system(size: 15)).foregroundStyle(P.tag).frame(width: 20).padding(.top, 2)
+            Image(systemName: ic).font(P.police(15)).foregroundStyle(P.tag).frame(width: 20).padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
-                Text(e.boucle.texte).font(.system(size: 15)).foregroundStyle(P.texteFort).fixedSize(horizontal: false, vertical: true)
-                Text(meta).font(.system(size: 12)).foregroundStyle(P.textePale).lineLimit(1)
+                Text(e.boucle.texte).font(P.police(15)).foregroundStyle(P.texteFort).fixedSize(horizontal: false, vertical: true)
+                Text(meta).font(P.police(12)).foregroundStyle(P.textePale).lineLimit(1)
                 if let r = e.reponse {
                     let rt = r.titreAffiche.isEmpty ? t("Nouvelle note") : r.titreAffiche
                     Button { Depot.shared.ouvrir(r.id) } label: {
-                        Text(fe("Peut-être réglé dans « \(rt) »", "Maybe settled in “\(rt)”")).font(.system(size: 13)).foregroundStyle(P.accent)
+                        Text(fe("Peut-être réglé dans « \(rt) »", "Maybe settled in “\(rt)”")).font(P.police(13)).foregroundStyle(P.accent)
                     }
                     .buttonStyle(.plain)
                     .padding(.top, 2)
@@ -102,16 +102,16 @@ private struct RangeeBoucle: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Button { Depot.shared.fermerBoucle(e.note.id, e.boucle.ligne) } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: Icone.coche).font(.system(size: 12, weight: .semibold)).foregroundStyle(P.succes)
-                    Text(t("Réglé")).font(.system(size: 13)).foregroundStyle(P.texte)
+                    Image(systemName: Icone.coche).font(P.police(12, weight: .semibold)).foregroundStyle(P.succes)
+                    Text(t("Réglé")).font(P.police(13)).foregroundStyle(P.texte)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(P.fil, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(P.fil, in: Forme(r: 8))
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 12).padding(.vertical, 11)
-        .background(P.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(P.surface, in: Forme(r: 12))
         .contentShape(Rectangle())
         .onTapGesture { Depot.shared.ouvrir(e.note.id) }
     }

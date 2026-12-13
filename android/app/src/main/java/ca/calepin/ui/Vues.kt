@@ -324,7 +324,7 @@ private fun Visionneuse(info: ImageInfo, note: Note?, fermer: () -> Unit) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (w in info.words) {
                     Text(
-                        "#$w  ✕", color = P.texteFort, fontSize = 13.sp,
+                        "#$w  ✕", color = Color.White, fontSize = 13.sp,
                         modifier = Modifier.clip(formePilule).background(Color.Black.copy(alpha = 0.45f))
                             .clickable { Depot.mettreAJourImage(info.copy(words = info.words - w)) }
                             .padding(horizontal = 9.dp, vertical = 3.dp),

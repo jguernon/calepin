@@ -30,7 +30,7 @@ struct IconeBouton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icone)
-                .font(.system(size: taille, weight: .regular))
+                .font(P.police(taille, weight: .regular))
                 .foregroundStyle(teinte)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
@@ -47,7 +47,7 @@ struct Bandeau<Contenu: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Circle().fill(couleur).frame(width: 8, height: 8)
+            Rond().fill(couleur).frame(width: 8, height: 8)
             contenu()
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -64,13 +64,13 @@ struct ChampFiltre: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: Icone.chercher).font(.system(size: 16)).foregroundStyle(P.textePale)
+            Image(systemName: Icone.chercher).font(P.police(16)).foregroundStyle(P.textePale)
             TextField("", text: $texte, prompt: Text(indication).foregroundStyle(P.textePale))
-                .font(.system(size: 15)).foregroundStyle(P.texteFort).tint(P.accent)
+                .font(P.police(15)).foregroundStyle(P.texteFort).tint(P.accent)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
             if !texte.isEmpty {
                 Button { texte = "" } label: {
-                    Image(systemName: Icone.fermer).font(.system(size: 14)).foregroundStyle(P.textePale)
+                    Image(systemName: Icone.fermer).font(P.police(14)).foregroundStyle(P.textePale)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(t("Effacer"))
@@ -89,7 +89,7 @@ struct ChampTexte: View {
 
     var body: some View {
         TextField("", text: $texte, prompt: Text(indication).foregroundStyle(P.textePale))
-            .font(.system(size: 15)).foregroundStyle(P.texteFort).tint(P.accent)
+            .font(P.police(15)).foregroundStyle(P.texteFort).tint(P.accent)
             .keyboardType(clavier)
             .autocorrectionDisabled().textInputAutocapitalization(.never)
             .padding(.horizontal, 16)
@@ -103,7 +103,7 @@ struct Segments<Contenu: View>: View {
     var body: some View {
         HStack(spacing: 4) { contenu() }
             .padding(3)
-            .background(P.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(P.surface, in: Forme(r: 10))
     }
 }
 
@@ -117,17 +117,17 @@ struct Segment: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icone).font(.system(size: 14)).foregroundStyle(choisi ? P.texteFort : P.icone)
-                Text(libelle).font(.system(size: 14)).foregroundStyle(choisi ? P.texteFort : P.texte).lineLimit(1)
+                Image(systemName: icone).font(P.police(14)).foregroundStyle(choisi ? P.texteFort : P.icone)
+                Text(libelle).font(P.police(14)).foregroundStyle(choisi ? P.texteFort : P.texte).lineLimit(1)
                 if badge > 0 {
-                    Text("\(badge)").font(.system(size: 11, weight: .bold)).foregroundStyle(P.texteFort)
+                    Text("\(badge)").font(P.police(11, weight: .bold)).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(P.danger, in: Capsule())
+                        .background(P.danger, in: Pilule())
                 }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
-            .background(choisi ? P.choisi : P.liste, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(choisi ? P.choisi : P.liste, in: Forme(r: 8))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -138,14 +138,15 @@ struct Segment: View {
 struct Bouton: View {
     let libelle: String
     var primaire = false
-    var couleurTexte: Color = P.texteFort
+    var couleurTexte: Color? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(libelle).font(.system(size: 14)).foregroundStyle(couleurTexte).lineLimit(1)
+            Text(libelle).font(P.police(14)).foregroundStyle(couleurTexte ?? (primaire ? P.surAccent : P.texteFort)).lineLimit(1)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(primaire ? P.accent : P.choisi, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(primaire ? P.accentPlein : (P.ega ? P.surface : P.choisi), in: Forme(r: 8))
+                .overlay { if !primaire, let b = P.bordCarte { Forme(r: 8).stroke(b, lineWidth: 1) } }
         }
         .buttonStyle(.plain)
     }
@@ -160,12 +161,12 @@ struct PuceEcheance: View {
         if let texte = Echeances.libelle(due, Jour.aujourdhui, Langue.anglais) {
             let couleur = Echeances.enRetard(due) ? Color(hex: 0xF87171) : P.accent
             Text(texte)
-                .font(.system(size: taille * 0.95, weight: .semibold))
+                .font(P.police(taille * 0.95, weight: .semibold))
                 .foregroundStyle(couleur)
                 .lineLimit(1)
                 .padding(.horizontal, 8).padding(.vertical, 2)
-                .background(couleur.opacity(0.12), in: Capsule())
-                .overlay(Capsule().stroke(couleur.opacity(0.35), lineWidth: 1))
+                .background(couleur.opacity(0.12), in: Pilule())
+                .overlay(Pilule().stroke(couleur.opacity(0.35), lineWidth: 1))
         }
     }
 }
@@ -175,7 +176,7 @@ struct TitreSection: View {
     let texte: String
     var couleur: Color = P.textePale
     var body: some View {
-        Text(texte.uppercased()).font(.system(size: 11, weight: .bold)).foregroundStyle(couleur)
+        Text(texte.uppercased()).font(P.police(11, weight: .bold)).foregroundStyle(couleur)
             .padding(.leading, 10).padding(.top, 12).padding(.bottom, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -188,20 +189,20 @@ struct BoutonNouveau: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: Icone.plus).font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
+            Image(systemName: Icone.plus).font(P.police(24, weight: .semibold)).foregroundStyle(.white)
                 .frame(width: 56, height: 56)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .background(P.accent.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(P.ega ? AnyShapeStyle(Color(hex: EGA_BLEU)) : AnyShapeStyle(.ultraThinMaterial), in: Forme(r: 16))
+                .background(P.accent.opacity(0.35), in: Forme(r: 16))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    Forme(r: 16)
                         .fill(LinearGradient(colors: [.white.opacity(0.22), .clear], startPoint: .top, endPoint: .center))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    Forme(r: 16)
                         .stroke(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.08), .white.opacity(0.18)],
                                                startPoint: .top, endPoint: .bottom), lineWidth: 1)
                 )
-                .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
+                .ombre(.black.opacity(0.4), rayon: 8, y: 3)
         }
         .buttonStyle(Rebond())
         .accessibilityLabel(t("Nouvelle note"))
