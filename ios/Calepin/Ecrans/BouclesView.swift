@@ -60,7 +60,7 @@ struct EcranBoucles: View {
                             .font(.system(size: 15)).foregroundStyle(P.textePale).padding(8)
                     }
                     ForEach(montres) { e in RangeeBoucle(e: e) }
-                    Spacer().frame(height: 88)
+                    Spacer().frame(height: 150)
                 }
             }
         }

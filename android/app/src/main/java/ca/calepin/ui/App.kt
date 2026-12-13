@@ -101,9 +101,10 @@ fun App() {
                     }
                 },
             ) { marges ->
-                Box(Modifier.fillMaxSize().padding(marges).background(P.fil).sourceFlou(flou, FLOU_LISTE)) {
+                Box(Modifier.fillMaxSize().padding(top = marges.calculateTopPadding()).background(P.fil).sourceFlou(flou, FLOU_LISTE)) {
                     when {
-                        edition != null && note != null -> EcranNote(note, edition)
+                        // The note stops above the bar (its text field scrolls on its own).
+                        edition != null && note != null -> Box(Modifier.padding(bottom = marges.calculateBottomPadding())) { EcranNote(note, edition) }
                         Depot.vue == Vue.NOTES -> EcranListe()
                         Depot.vue == Vue.LIGNE_DU_TEMPS -> EcranLigneDuTemps()
                         Depot.vue == Vue.TACHES -> EcranTaches()
@@ -228,27 +229,34 @@ private fun BarreScore() {
             delay(1000)
         }
     }
+    // Like Jasette's bottom bar: a full-width panel floating over the content,
+    // which scrolls underneath, blurred.
+    val (heure, appareils) = etat.split(" · ", limit = 2).let { it[0] to it.getOrNull(1) }
     Column(
-        Modifier.fillMaxWidth().background(P.barre)
+        Modifier.fillMaxWidth().barreFloutee()
             .drawBehind { drawLine(P.traitFin, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
             .navigationBarsPadding(),
     ) {
         Row(
-            Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(Icones.crayon, null, tint = P.accent, modifier = Modifier.size(15.dp))
-            Text(entier(kotlin.math.round(affiche).toInt().coerceAtLeast(0)), color = P.texteFort, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text(t("mots"), color = P.textePale, fontSize = 14.sp)
-            val g = gain
-            if (g != null && fondu > 0f) {
-                Text("+${g.first}", color = P.succes.copy(alpha = fondu), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icones.crayon, null, tint = P.accent, modifier = Modifier.size(15.dp))
+                    Text(entier(kotlin.math.round(affiche).toInt().coerceAtLeast(0)), color = P.texteFort, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(t("mots"), color = P.textePale, fontSize = 14.sp)
+                    val g = gain
+                    if (g != null && fondu > 0f) {
+                        Text("+${g.first}", color = P.succes.copy(alpha = fondu), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icones.caseCochee, null, tint = P.succes, modifier = Modifier.size(15.dp))
+                    Text("${entier(faites)}/${entier(taches.size)}", color = P.texteFort, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(t("tâches"), color = P.textePale, fontSize = 14.sp)
+                }
             }
-            Spacer(Modifier.width(12.dp))
-            Icon(Icones.caseCochee, null, tint = P.succes, modifier = Modifier.size(15.dp))
-            Text("${entier(faites)}/${entier(taches.size)}", color = P.texteFort, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text(t("tâches"), color = P.textePale, fontSize = 14.sp)
             Spacer(Modifier.weight(1f))
             val toast = Depot.toast
             if (toast != null) {
@@ -257,8 +265,15 @@ private fun BarreScore() {
                     modifier = Modifier.clip(forme(6.dp)).background(P.choisi).padding(horizontal = 10.dp, vertical = 2.dp),
                 )
             } else if (etat.isNotEmpty()) {
-                Icon(Icones.synchro, null, tint = P.textePale, modifier = Modifier.size(12.dp))
-                Text(etat, color = P.textePale, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icones.synchro, null, tint = P.textePale, modifier = Modifier.size(12.dp))
+                        Text(heure, color = P.textePale, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (appareils != null) {
+                        Text(appareils + " " + t("appareil(s)"), color = P.textePale, fontSize = 13.sp, maxLines = 1)
+                    }
+                }
             }
         }
     }
@@ -270,8 +285,7 @@ fun etatSynchro(): String {
     val st = Synchro.etat
     val p = st.split(' ', limit = 4)
     return when (p.firstOrNull()) {
-        "ok" -> if (Langue.anglais) "${p.getOrElse(3) { "" }} · ${p.getOrElse(1) { "0" }}/${p.getOrElse(2) { "0" }}"
-        else "${p.getOrElse(3) { "" }} · ${p.getOrElse(1) { "0" }}/${p.getOrElse(2) { "0" }}"
+        "ok" -> "${t("Synchro")} ${p.getOrElse(3) { "" }} · ${p.getOrElse(1) { "0" }}/${p.getOrElse(2) { "0" }}"
         "err" -> t("Synchro : erreur")
         else -> t("Cherche…")
     }
@@ -423,7 +437,7 @@ private fun ListeNotes() {
         }
         itemsIndexed(notes, key = { _, n -> n.id }) { _, n -> RangeeNote(n) }
         // Room for the floating button.
-        item { Spacer(Modifier.height(88.dp)) }
+        item { Spacer(Modifier.height(170.dp)) }
     }
 }
 
@@ -539,7 +553,7 @@ private fun ListeEcheances(elements: List<ElementEcheance>) {
             }
             itemsIndexed(liste.take(if (g == 6) 30 else 500), key = { _, e -> "e${e.noteId}-${e.ligne}" }) { _, e -> RangeeEcheance(e) }
         }
-        item { Spacer(Modifier.height(88.dp)) }
+        item { Spacer(Modifier.height(170.dp)) }
     }
 }
 

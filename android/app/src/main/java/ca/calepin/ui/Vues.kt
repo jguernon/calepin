@@ -188,7 +188,7 @@ fun EcranTaches() {
                     for (tache in l) RangeeTache(tache) { Depot.basculerTache(n.id, tache.ligne) }
                 }
             }
-            item { Spacer(Modifier.height(88.dp)) }
+            item { Spacer(Modifier.height(170.dp)) }
         }
     }
 }
@@ -231,7 +231,7 @@ fun EcranLigneDuTemps() {
                     items(duJour, key = { "c" + it.id }) { n -> CarteTemps(n) }
                 }
             }
-            item { Spacer(Modifier.height(88.dp)) }
+            item { Spacer(Modifier.height(170.dp)) }
         }
         if (reperes.first.size > 1) GlissiereMois(etat, reperes.first, reperes.second, Modifier.align(Alignment.CenterEnd))
     }
@@ -303,7 +303,7 @@ fun EcranPhotos() {
             items(photos, key = { it.id }) { i ->
                 Vignette(i, Modifier.aspectRatio(1f).clip(forme(8.dp)).clickable { ouverte = i }, cote = 360)
             }
-            item { Spacer(Modifier.height(88.dp)) }
+            item { Spacer(Modifier.height(170.dp)) }
         }
     }
     ouverte?.let { i -> Visionneuse(Depot.images[i.noteId]?.firstOrNull { it.id == i.id } ?: i, parNote[i.noteId]) { ouverte = null } }

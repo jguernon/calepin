@@ -101,7 +101,7 @@ fun EcranBoucles() {
                 }
             }
             itemsIndexed(montres, key = { _, e -> e.note.id + ":" + e.boucle.ligne }) { _, e -> RangeeBoucle(e) }
-            item { Spacer(Modifier.height(88.dp)) }
+            item { Spacer(Modifier.height(170.dp)) }
         }
     }
 }

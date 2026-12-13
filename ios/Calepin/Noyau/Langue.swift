@@ -139,6 +139,8 @@ private let anglaisDe: [String: String] = [
     "Synchroniser": "Sync now",
     "tâches": "tasks",
     "Tâches": "Tasks",
+    "Synchro": "Synced",
+    "appareil(s)": "device(s)",
     "Boucles ouvertes": "Open loops",
     "Boucle fermée": "Loop closed",
     "Récentes": "Recent",

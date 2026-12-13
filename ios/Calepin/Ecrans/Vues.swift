@@ -74,7 +74,7 @@ struct EcranTaches: View {
                             ForEach(l, id: \.self) { tache in RangeeTache(tache: tache) { depot.basculerTache(n.id, tache.ligne) } }
                         }
                     }
-                    Spacer().frame(height: 88)
+                    Spacer().frame(height: 150)
                 }
             }
             .scrollDismissesKeyboard(.immediately)
@@ -134,7 +134,7 @@ struct EcranLigneDuTemps: View {
                             CarteTemps(n: n).padding(.bottom, 10)
                         }
                     }
-                    Spacer().frame(height: 88)
+                    Spacer().frame(height: 150)
                 }
                 .scrollTargetLayout()
                 .padding(.leading, 14).padding(.trailing, 30)
@@ -389,7 +389,7 @@ struct EcranPhotos: View {
                             .onTapGesture { ouverte = i }
                     }
                 }
-                Spacer().frame(height: 88)
+                Spacer().frame(height: 150)
             }
         }
         .padding(.horizontal, 14)

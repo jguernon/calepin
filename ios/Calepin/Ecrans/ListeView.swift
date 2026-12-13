@@ -61,7 +61,7 @@ struct ListeNotes: View {
                     Text(t("Aucune note")).font(.system(size: 14)).foregroundStyle(P.textePale).padding(32)
                 }
                 ForEach(notes) { RangeeNote(n: $0) }
-                Spacer().frame(height: 88)
+                Spacer().frame(height: 150)
             }
         }
         .scrollDismissesKeyboard(.immediately)
@@ -194,7 +194,7 @@ struct ListeEcheances: View {
                         ForEach(groupes[g].prefix(g == 6 ? 30 : 500)) { RangeeEcheance(e: $0) }
                     }
                 }
-                Spacer().frame(height: 88)
+                Spacer().frame(height: 150)
             }
             .padding(.horizontal, 14)
         }

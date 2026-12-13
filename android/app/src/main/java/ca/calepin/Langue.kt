@@ -154,6 +154,8 @@ private val ANGLAIS: Map<String, String> = mapOf(
     "Synchroniser" to "Sync now",
     "tâches" to "tasks",
     "Tâches" to "Tasks",
+    "Synchro" to "Synced",
+    "appareil(s)" to "device(s)",
     "Boucles ouvertes" to "Open loops",
     "Boucle fermée" to "Loop closed",
     "Récentes" to "Recent",

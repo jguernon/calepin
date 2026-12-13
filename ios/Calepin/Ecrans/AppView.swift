@@ -19,7 +19,8 @@ struct AppView: View {
                 ZStack {
                     P.fil
                     if let note, let e = edition, e.id == note.id {
-                        EcranNote(note: note, edition: e).id(note.id)
+                        // The note stops above the bar (its text scrolls on its own).
+                        EcranNote(note: note, edition: e).id(note.id).padding(.bottom, BarreScore.hauteur)
                     } else {
                         switch depot.vue {
                         case .notes: EcranListe()
@@ -33,12 +34,14 @@ struct AppView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                BarreScore()
+                // Like Jasette's bottom bar: a full-width panel floating over
+                // the content, which scrolls underneath, blurred.
+                .overlay(alignment: .bottom) { BarreScore() }
             }
             if edition == nil && depot.vue != .reglages && depot.vue != .corbeille {
                 BoutonNouveau { depot.nouvelle() }
                     .padding(.trailing, 16)
-                    .padding(.bottom, 54)
+                    .padding(.bottom, BarreScore.hauteur + 16)
             }
             Tiroir()
         }
@@ -106,6 +109,7 @@ struct AppView: View {
 
 /// The desktop's bottom bar: words (rolling, « +N » on a gain), tasks, toast, sync.
 struct BarreScore: View {
+    static let hauteur: CGFloat = 68
     @State private var depot = Depot.shared
     @State private var gain: Int?
     @State private var avant = 0
@@ -116,34 +120,53 @@ struct BarreScore: View {
         let mots = notes.reduce(0) { $0 + Analyse.mots($1.title) + Analyse.mots($1.body) }
         let taches = notes.flatMap { Analyse.taches($0.body) }
         let faites = taches.filter(\.faite).count
-        HStack(spacing: 6) {
-            Image(systemName: Icone.crayon).font(.system(size: 13)).foregroundStyle(P.accent)
-            Text(entier(mots)).font(.system(size: 14, weight: .bold)).foregroundStyle(P.texteFort)
-                .contentTransition(.numericText(value: Double(mots)))
-                .animation(.easeOut(duration: 0.6), value: mots)
-            Text(t("mots")).font(.system(size: 14)).foregroundStyle(P.textePale)
-            if let g = gain {
-                Text("+\(g)").font(.system(size: 14, weight: .bold)).foregroundStyle(P.succes)
-                    .transition(.opacity)
+        let morceaux = etat.components(separatedBy: " · ")
+        HStack(alignment: .center, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: Icone.crayon).font(.system(size: 13)).foregroundStyle(P.accent)
+                    Text(entier(mots)).font(.system(size: 14, weight: .bold)).foregroundStyle(P.texteFort)
+                        .contentTransition(.numericText(value: Double(mots)))
+                        .animation(.easeOut(duration: 0.6), value: mots)
+                    Text(t("mots")).font(.system(size: 14)).foregroundStyle(P.textePale)
+                    if let g = gain {
+                        Text("+\(g)").font(.system(size: 14, weight: .bold)).foregroundStyle(P.succes)
+                            .transition(.opacity)
+                    }
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: Icone.caseCochee).font(.system(size: 13)).foregroundStyle(P.succes)
+                    Text("\(entier(faites))/\(entier(taches.count))").font(.system(size: 14, weight: .bold)).foregroundStyle(P.texteFort)
+                    Text(t("tâches")).font(.system(size: 14)).foregroundStyle(P.textePale)
+                }
             }
-            Spacer().frame(width: 12)
-            Image(systemName: Icone.caseCochee).font(.system(size: 13)).foregroundStyle(P.succes)
-            Text("\(entier(faites))/\(entier(taches.count))").font(.system(size: 14, weight: .bold)).foregroundStyle(P.texteFort)
-            Text(t("tâches")).font(.system(size: 14)).foregroundStyle(P.textePale)
             Spacer(minLength: 4)
             if let toast = depot.toast {
                 Text(toast).font(.system(size: 13)).foregroundStyle(P.texteFort).lineLimit(1)
                     .padding(.horizontal, 10).padding(.vertical, 2)
                     .background(P.choisi, in: RoundedRectangle(cornerRadius: 6))
             } else if !etat.isEmpty {
-                Image(systemName: Icone.synchro).font(.system(size: 11)).foregroundStyle(P.textePale)
-                Text(etat).font(.system(size: 12)).foregroundStyle(P.textePale).lineLimit(1)
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Image(systemName: Icone.synchro).font(.system(size: 11)).foregroundStyle(P.textePale)
+                        Text(morceaux[0]).font(.system(size: 13)).foregroundStyle(P.textePale).lineLimit(1)
+                    }
+                    if morceaux.count > 1 {
+                        Text(morceaux[1] + " " + t("appareil(s)")).font(.system(size: 13)).foregroundStyle(P.textePale).lineLimit(1)
+                    }
+                }
             }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 38)
+        .padding(.horizontal, 18)
+        .frame(height: Self.hauteur)
         .frame(maxWidth: .infinity)
-        .background(P.barre.ignoresSafeArea(edges: .bottom))
+        .background {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                P.barre.opacity(0.62)
+            }
+            .ignoresSafeArea(edges: .bottom)
+        }
         .overlay(alignment: .top) { Rectangle().fill(P.traitFin).frame(height: 1) }
         .onChange(of: mots) { ancien, nouveau in
             if nouveau > ancien && ancien > 0 {
@@ -174,7 +197,7 @@ func etatSynchro() -> String {
     guard let m = Depot.shared.m, Synchro.coffre(m) != nil else { return "" }
     let p = Synchroniseur.shared.etat.split(separator: " ", maxSplits: 3).map(String.init)
     switch p.first {
-    case "ok": return "\(p.count > 3 ? p[3] : "") · \(p.count > 1 ? p[1] : "0")/\(p.count > 2 ? p[2] : "0")"
+    case "ok": return "\(t("Synchro")) \(p.count > 3 ? p[3] : "") · \(p.count > 1 ? p[1] : "0")/\(p.count > 2 ? p[2] : "0")"
     case "err": return t("Synchro : erreur")
     default: return t("Cherche…")
     }

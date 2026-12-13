@@ -2944,7 +2944,10 @@ impl Calepin {
         // devices on the right.
         // Floats over the panes' bottom: a frosted glass (gpui has no
         // backdrop blur on Linux), the content showing through faintly.
-        div().absolute().left(px(8.)).right(px(8.)).bottom(px(8.)).child(
+        // Narrow window: like Jasette's phone bar, a full-width panel flush
+        // with the bottom, a thin line on top.
+        let narrow = self.compact;
+        div().absolute().left(px(if narrow { 0. } else { 8. })).right(px(if narrow { 0. } else { 8. })).bottom(px(if narrow { 0. } else { 8. })).child(
             div()
                 .id("barre-score")
                 .occlude()
@@ -2953,17 +2956,17 @@ impl Calepin {
                 .gap(px(18.))
                 .h(px(SCORE_H))
                 .px(px(18.))
-                .rounded(px(14.))
                 .bg(alpha(th().surface, 0.9))
-                .border_1()
-                .border_color(gpui::hsla(0., 0., 1., 0.07))
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., 0.45),
-                    offset: gpui::point(px(0.), px(8.)),
-                    blur_radius: px(28.),
-                    spread_radius: px(-6.),
-                    inset: false,
-                }])
+                .when(narrow, |d| d.border_t_1().border_color(th().rule))
+                .when(!narrow, |d| {
+                    d.rounded(px(14.)).border_1().border_color(gpui::hsla(0., 0., 1., 0.07)).shadow(vec![gpui::BoxShadow {
+                        color: gpui::hsla(0., 0., 0., 0.45),
+                        offset: gpui::point(px(0.), px(8.)),
+                        blur_radius: px(28.),
+                        spread_radius: px(-6.),
+                        inset: false,
+                    }])
+                })
                 .text_size(px(13.))
                 .child(
                     div()
