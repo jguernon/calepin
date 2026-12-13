@@ -1603,7 +1603,8 @@ impl Calepin {
             let Some(n) = ids.get(i).and_then(|id| this.notes.iter().find(|n| &n.id == id)).cloned() else {
                 return div().into_any_element();
             };
-            this.note_row(i, &n, cx).into_any_element()
+            let last = i + 1 == ids.len();
+            div().when(last, |d| d.pb(px(UNDER_BAR))).child(this.note_row(i, &n, cx)).into_any_element()
         });
         let rects = self.row_rects.clone();
         let mut list = div()
@@ -1611,7 +1612,6 @@ impl Calepin {
             .flex_1()
             .min_h(px(0.))
             .px(px(14.))
-            .pb(px(UNDER_BAR))
             // Rows record where they land (for the frosted drawer); this clears first.
             .child(gpui::canvas(move |_, _, _| rects.borrow_mut().clear(), |_, _, _, _| {}).absolute().size_0())
             .child(gpui::list(self.list_state.clone(), item).size_full());
@@ -2251,9 +2251,11 @@ impl Calepin {
                     }
                 }
             };
-            div().px(pad).when(ix == 0, |d| d.pt(px(if compact { 16. } else { 24. }))).child(body).into_any_element()
+            let last = ix + 1 == rows.len();
+            // The last row leaves room so the cards scroll under the floating bar.
+            div().px(pad).when(ix == 0, |d| d.pt(px(if compact { 16. } else { 24. }))).when(last, |d| d.pb(px(UNDER_BAR))).child(body).into_any_element()
         });
-        let column = div().flex_1().min_w(px(0.)).h_full().pb(px(UNDER_BAR)).child(gpui::list(self.timeline_list.clone(), item).size_full());
+        let column = div().flex_1().min_w(px(0.)).h_full().child(gpui::list(self.timeline_list.clone(), item).size_full());
 
         // The month scrubber on the right: click to jump.
         let mut scrub = div().id("mois").flex().flex_col().w(px(130.)).flex_none().h_full().overflow_y_scroll().pt(px(24.)).pb(px(UNDER_BAR)).pr(px(12.)).gap(px(2.));
@@ -2956,7 +2958,7 @@ impl Calepin {
                 .gap(px(18.))
                 .h(px(SCORE_H))
                 .px(px(18.))
-                .bg(alpha(th().surface, 0.9))
+                .bg(alpha(th().surface, 0.78))
                 .when(narrow, |d| d.border_t_1().border_color(th().rule))
                 .when(!narrow, |d| {
                     d.rounded(px(14.)).border_1().border_color(gpui::hsla(0., 0., 1., 0.07)).shadow(vec![gpui::BoxShadow {
