@@ -174,6 +174,9 @@ pub struct Calepin {
     // Inline pictures and credentials (src/ui/inline.rs)
     img_dims: HashMap<String, (u32, u32)>,
     hover_secret: Option<String>,
+    /// « Modifier les codes »: the open note's passwords shown and editable
+    /// (no pills over them) until « Cacher » or another note.
+    reveal_secrets: bool,
     // Photos (src/ui/photos.rs)
     photo_open: Option<String>,
     photo_search: Entity<InputState>,
@@ -432,6 +435,7 @@ impl Calepin {
             list_tab: ListTab::Notes,
             img_dims: HashMap::new(),
             hover_secret: None,
+            reveal_secrets: false,
             photo_open: None,
             photo_search,
             photo_word_input,
@@ -678,6 +682,7 @@ impl Calepin {
         self.save_now(cx);
         let Some(n) = self.notes.iter().find(|n| n.id == id).cloned() else { return };
         self.selected = Some(n.id.clone());
+        self.reveal_secrets = false;
         self.opened_at = Instant::now();
         self.pasted_image = None;
         self.ai_open = false;
@@ -1988,6 +1993,10 @@ impl Calepin {
         let tasks = if compact { tasks.filter(|_| only_tasks) } else { tasks };
         let inline = self.render_inline(cx);
         let confirm = self.confirm_delete;
+        // A confirmed password in this note (its text sits under a pill).
+        let has_hidden = secrets::detect(&note.body)
+            .iter()
+            .any(|c| c.kind == Kind::Password && note.secrets.yes.contains(&secrets::fingerprint(&c.value)));
         let sparkle = self.sparkle_button(cx);
         let sparkle_box = self.sparkle_box(cx);
         // The ✨ floats top right: the meta row keeps clear of it.
@@ -2026,6 +2035,33 @@ impl Calepin {
                             .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(folder_label))
                             .child(div().flex_none().child("·"))
                             .child(div().flex_none().whitespace_nowrap().child(edited_label(note.modified)))
+                    })
+                    // Hidden passwords cover their text: « Modifier les codes » lifts
+                    // the pills to edit them, « Cacher les codes » puts them back.
+                    .when(has_hidden && !confirm, |d| {
+                        let shown = self.reveal_secrets;
+                        d.child(
+                            div()
+                                .id("reveler-codes")
+                                .flex_none()
+                                .ml(px(6.))
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .px(px(8.))
+                                .py(px(3.))
+                                .rounded(radius(6.))
+                                .cursor_pointer()
+                                .when(shown, |d| d.bg(th().selected))
+                                .hover(|s| s.bg(th().hover))
+                                .child(icon(if shown { "eye-off" } else { "eye" }, 14., if shown { th().warn } else { th().icon }))
+                                .child(if shown { tr("Cacher les codes", "Hide codes") } else { tr("Modifier les codes", "Edit codes") })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.reveal_secrets = !this.reveal_secrets;
+                                    this.hover_secret = None;
+                                    cx.notify();
+                                })),
+                        )
                     })
                     // Pin and trash sit by the date, far from the ✨.
                     .child(

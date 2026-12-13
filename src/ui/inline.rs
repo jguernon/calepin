@@ -286,7 +286,7 @@ impl Calepin {
             if c.kind != Kind::Password && note.secrets.no.contains(&fp) {
                 continue;
             }
-            if c.kind == Kind::Password {
+            if c.kind == Kind::Password && !self.reveal_secrets {
                 // One pill per laid-out line: a long password wrapped by the
                 // editor must not show its second half in clear.
                 let mut segs: Vec<(gpui::Bounds<gpui::Pixels>, std::ops::Range<usize>)> = Vec::new();
@@ -309,9 +309,11 @@ impl Calepin {
                     let full_w = b.size.width + px(if k + 1 < n { 20. } else { 8. });
                     let pill_left = b.left() - px(2.);
                     // The last piece leaves room for the copy button after it.
-                    let room = if k + 1 == n { px(COPY_W + 12.) } else { px(0.) };
+                    // It runs under the button (drawn over it), so no letter shows between.
+                    let room = if k + 1 == n { px(COPY_W - 10.) } else { px(0.) };
                     let pill_w = right_edge.map_or(full_w, |e| full_w.min((e - room - pill_left).max(px(48.))));
-                    let cut = pill_w < full_w;
+                    // « … » only where the code really goes on past the edge.
+                    let cut = k + 1 == n && pill_w < full_w;
                     let fp2 = fp.clone();
                     let value = c.value.clone();
                     out.push(
@@ -353,6 +355,20 @@ impl Calepin {
                             .on_click(cx.listener(move |this, _, _, cx| this.copy(&value, tr("Mot de passe", "Password"), cx)))
                             .into_any_element(),
                     );
+                    // Cut short: past the button, the code's end would show up to the
+                    // editor's edge; covered with the page's own color.
+                    if cut && let (Some(e), Some(f)) = (right_edge, self.editor_frame.get()) {
+                        out.push(
+                            div()
+                                .absolute()
+                                .left(e - origin.x)
+                                .top(b.top() - origin.y)
+                                .w(f.right() - e)
+                                .h(lh)
+                                .bg(th().main)
+                                .into_any_element(),
+                        );
+                    }
                     follow(&mut out, &self.editor, r, b.origin);
                 }
             }
