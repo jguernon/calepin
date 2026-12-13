@@ -3007,7 +3007,9 @@ impl Calepin {
         )
         .absolute()
         .size_full();
-        div().absolute().left(px(if narrow { 0. } else { 8. })).right(px(if narrow { 0. } else { 8. })).bottom(px(if narrow { 0. } else { 8. })).child(
+        // Wide or narrow: like Jasette's phone bar, a full-width panel flush
+        // with the bottom, a thin line on top.
+        div().absolute().left_0().right_0().bottom_0().child(
             div()
                 .id("barre-score")
                 .occlude()
@@ -3020,16 +3022,8 @@ impl Calepin {
                 .overflow_hidden()
                 .child(frost)
                 .child(div().absolute().inset_0().bg(alpha(th().surface, 0.74)))
-                .when(narrow, |d| d.border_t_1().border_color(th().rule))
-                .when(!narrow, |d| {
-                    d.rounded(px(14.)).border_1().border_color(gpui::hsla(0., 0., 1., 0.07)).shadow(vec![gpui::BoxShadow {
-                        color: gpui::hsla(0., 0., 0., 0.45),
-                        offset: gpui::point(px(0.), px(8.)),
-                        blur_radius: px(28.),
-                        spread_radius: px(-6.),
-                        inset: false,
-                    }])
-                })
+                .border_t_1()
+                .border_color(th().rule)
                 .text_size(px(13.))
                 .child(
                     div()
