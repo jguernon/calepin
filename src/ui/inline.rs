@@ -271,7 +271,11 @@ impl Calepin {
             follow(&mut out, &self.editor, anchor, was);
         }
 
-        // Credentials: blurred passwords, copy buttons at line ends.
+        // Credentials: blurred passwords, copy buttons at line ends. Nothing
+        // past the editor's right edge (a long code in a narrow window): the
+        // pill stops short with « … » and the button stays in view.
+        const COPY_W: f32 = 84.;
+        let right_edge = self.editor_frame.get().map(|f| f.right() - px(24.));
         let mut copy_lines = std::collections::HashSet::new();
         for (ci, c) in secrets::detect(&text).into_iter().enumerate() {
             let fp = secrets::fingerprint(&c.value);
@@ -283,34 +287,74 @@ impl Calepin {
                 continue;
             }
             if c.kind == Kind::Password {
-                let Some(b) = bounds(cx, c.range.clone()) else { continue };
+                // One pill per laid-out line: a long password wrapped by the
+                // editor must not show its second half in clear.
+                let mut segs: Vec<(gpui::Bounds<gpui::Pixels>, std::ops::Range<usize>)> = Vec::new();
+                for (i, ch) in text[c.range.clone()].char_indices() {
+                    let r = c.range.start + i..c.range.start + i + ch.len_utf8();
+                    let Some(cb) = bounds(cx, r.clone()) else { continue };
+                    match segs.last_mut() {
+                        Some((sb, sr)) if (sb.top() - cb.top()).abs() < px(2.) => {
+                            *sb = sb.union(&cb);
+                            sr.end = r.end;
+                        }
+                        _ => segs.push((cb, r)),
+                    }
+                }
                 let hovered = self.hover_secret.as_deref() == Some(fp.as_str());
-                let fp2 = fp.clone();
-                let value = c.value.clone();
-                out.push(
-                    div()
-                        .id(("secret", ci))
-                        .absolute()
-                        // Starts on the word (not over the « : » before it).
-                        .left(b.left() - origin.x - px(2.))
-                        .top(b.top() - origin.y + px(1.))
-                        .w(b.size.width + px(8.))
-                        .h(lh - px(2.))
-                        .rounded_full()
-                        .cursor_pointer()
-                        .when(!hovered, |d| d.child(blur(ci, b.size.width + px(8.), lh - px(2.))))
-                        .on_hover(cx.listener(move |this, h: &bool, _, cx| {
-                            if *h {
-                                this.hover_secret = Some(fp2.clone());
-                            } else if this.hover_secret.as_deref() == Some(fp2.as_str()) {
-                                this.hover_secret = None;
-                            }
-                            cx.notify();
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| this.copy(&value, tr("Mot de passe", "Password"), cx)))
-                        .into_any_element(),
-                );
-                follow(&mut out, &self.editor, c.range.clone(), b.origin);
+                let n = segs.len();
+                for (k, (b, r)) in segs.into_iter().enumerate() {
+                    // A piece the editor wrapped also covers the break character
+                    // left at its end (measured on the next line).
+                    let full_w = b.size.width + px(if k + 1 < n { 20. } else { 8. });
+                    let pill_left = b.left() - px(2.);
+                    // The last piece leaves room for the copy button after it.
+                    let room = if k + 1 == n { px(COPY_W + 12.) } else { px(0.) };
+                    let pill_w = right_edge.map_or(full_w, |e| full_w.min((e - room - pill_left).max(px(48.))));
+                    let cut = pill_w < full_w;
+                    let fp2 = fp.clone();
+                    let value = c.value.clone();
+                    out.push(
+                        div()
+                            .id(("secret", ci * 100 + k))
+                            .absolute()
+                            // Starts on the word (not over the « : » before it).
+                            .left(pill_left - origin.x)
+                            .top(b.top() - origin.y + px(1.))
+                            .w(pill_w)
+                            .h(lh - px(2.))
+                            .rounded_full()
+                            .overflow_hidden()
+                            .cursor_pointer()
+                            .when(!hovered, |d| d.child(blur(ci * 100 + k, pill_w, lh - px(2.))))
+                            // Cut short: « … » at its end says there is more.
+                            .when(cut && !hovered, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(8.))
+                                        .top_0()
+                                        .h_full()
+                                        .flex()
+                                        .items_center()
+                                        .text_size(px(13.))
+                                        .text_color(th().text_strong)
+                                        .child("…"),
+                                )
+                            })
+                            .on_hover(cx.listener(move |this, h: &bool, _, cx| {
+                                if *h {
+                                    this.hover_secret = Some(fp2.clone());
+                                } else if this.hover_secret.as_deref() == Some(fp2.as_str()) {
+                                    this.hover_secret = None;
+                                }
+                                cx.notify();
+                            }))
+                            .on_click(cx.listener(move |this, _, _, cx| this.copy(&value, tr("Mot de passe", "Password"), cx)))
+                            .into_any_element(),
+                    );
+                    follow(&mut out, &self.editor, r, b.origin);
+                }
             }
             // One copy button per line, after its text.
             let li = starts.partition_point(|&s| s <= c.range.start) - 1;
@@ -330,7 +374,7 @@ impl Calepin {
                 div()
                     .id(("copier", ci))
                     .absolute()
-                    .left(b.right() - origin.x + px(12.))
+                    .left(right_edge.map_or(b.right() + px(12.), |r| (b.right() + px(12.)).min(r - px(COPY_W))) - origin.x)
                     // A pill, the same height as the hidden password's.
                     .top(b.top() - origin.y + px(1.))
                     .h(lh - px(2.))
