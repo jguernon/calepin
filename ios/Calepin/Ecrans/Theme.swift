@@ -153,6 +153,7 @@ enum P {
         static var tag: UIColor { UIColor(hex: p.expediteur) }
         static var champ: UIColor { UIColor(hex: p.champ) }
         static var surface: UIColor { UIColor(hex: p.surface) }
+        static var fil: UIColor { UIColor(hex: p.fil) }
         static var icone: UIColor { UIColor(hex: p.icone) }
         /// The editor's font: the system's, or IBM VGA in EGA.
         static func police(_ taille: CGFloat, weight poids: UIFont.Weight = .regular) -> UIFont {
@@ -227,6 +228,8 @@ enum Icone {
     static let ligneDuTemps = "rectangle.stack"
     static let reglages = "gearshape"
     static let copier = "doc.on.doc"
+    static let oeil = "eye"
+    static let oeilBarre = "eye.slash"
     static let synchro = "arrow.triangle.2.circlepath"
     static let exporter = "square.and.arrow.up"
     static let importer = "square.and.arrow.down"

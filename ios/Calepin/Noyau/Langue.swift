@@ -79,6 +79,8 @@ private let anglaisDe: [String: String] = [
     "Par Jonathan Guernon": "By Jonathan Guernon",
     "Code invalide": "Invalid code",
     "Copier": "Copy",
+    "Modifier les codes": "Edit codes",
+    "Cacher les codes": "Hide codes",
     "Corbeille": "Trash",
     "Courriel": "Email",
     "Demain": "Tomorrow",

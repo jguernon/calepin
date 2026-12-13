@@ -105,6 +105,8 @@ class Edition(n: Note) {
     var sujetsEcartes by mutableStateOf(setOf<String>())
     /** The split banner waits a little after opening (the cut lines show right away). */
     var banniereSujets by mutableStateOf(false)
+    /** « Modifier les codes »: the passwords shown and editable (no pills, no copy) until hidden again or another note. */
+    var revelerCodes by mutableStateOf(false)
 
     fun cleSujets(s: List<Analyse.Section>) = s.joinToString("\u001f") { it.titre }
 
@@ -187,6 +189,16 @@ fun BarreNote(note: Note, edition: Edition) {
             }
         },
         actions = {
+            val cache = remember(note.body, note.secretsYes) {
+                Secrets.detecter(note.body).any { it.genre == Secrets.Genre.MOT_DE_PASSE && Secrets.empreinte(it.valeur) in note.secretsYes }
+            }
+            if (cache) {
+                IconeBouton(
+                    if (edition.revelerCodes) Icones.oeilBarre else Icones.oeil,
+                    t(if (edition.revelerCodes) "Cacher les codes" else "Modifier les codes"),
+                    if (edition.revelerCodes) P.averti else P.iconeBarre, taille = 20.dp,
+                ) { edition.revelerCodes = !edition.revelerCodes }
+            }
             IconeBouton(Icones.ajouterImage, t("Ajouter une photo"), P.iconeBarre, taille = 20.dp) {
                 photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
@@ -483,7 +495,7 @@ private fun Editeur(note: Note, edition: Edition) {
         )
         val m = mise
         if (m != null && m.layoutInput.text.text == texte) {
-            Superpositions(note, texte, m)
+            if (!edition.revelerCodes) Superpositions(note, texte, m)
             LignesDeCoupe(edition, texte, m)
         }
     }
@@ -556,7 +568,12 @@ private fun Superpositions(note: Note, texte: String, m: TextLayoutResult) {
     val densite = LocalDensity.current
     val idents = remember(texte) { Secrets.detecter(texte) }
     val un = with(densite) { 1.dp.toPx() }
+    // The copy pill's width (icon, « Copier », padding): a cut password leaves it this room.
+    val largeurCopie = with(densite) { (if (Langue.anglais) 74.dp else 82.dp).toPx() }
+    val largeur = m.size.width.toFloat()
     val lignesCopie = HashSet<Int>()
+    // Where each password's copy pill goes (right after its cut pill), by line.
+    val apresPilule = HashMap<Int, Float>()
     val debuts = remember(texte) {
         buildList {
             add(0)
@@ -578,9 +595,32 @@ private fun Superpositions(note: Note, texte: String, m: TextLayoutResult) {
                 val x1 = if (l == l1) m.getHorizontalPosition(c.fin, true).let { if (it <= x0) m.getLineRight(l) else it } else m.getLineRight(l)
                 val haut = m.getLineTop(l) + un
                 val h = m.getLineBottom(l) - m.getLineTop(l) - 2 * un
+                val gauche = x0 - 2 * un
+                var w = (x1 - x0) + 6 * un
+                // The last piece stops short so its copy pill fits beside it, on screen.
+                var coupe = false
+                if (l == l1) {
+                    val max = largeur - largeurCopie - 8 * un - gauche
+                    if (w > max) {
+                        w = max.coerceAtLeast(24 * un)
+                        coupe = true
+                        apresPilule[l] = gauche + w + 8 * un
+                    }
+                }
                 key(k, l) {
+                    // Under the pill, the page's own color: no letter shows at its rounded ends,
+                    // nor (cut short) past it up to the edge.
+                    Box(
+                        Modifier
+                            .offset { IntOffset(gauche.roundToInt(), m.getLineTop(l).roundToInt()) }
+                            .size(
+                                with(densite) { ((if (coupe) largeur - gauche else w)).coerceAtLeast(0f).toDp() },
+                                with(densite) { (m.getLineBottom(l) - m.getLineTop(l)).toDp() },
+                            )
+                            .background(P.fil),
+                    )
                     PiluleSecrete(
-                        x = x0 - 2 * un, y = haut, largeur = (x1 - x0) + 6 * un, hauteur = h,
+                        x = gauche, y = haut, largeur = w, hauteur = h,
                         graine = k * 7 + l,
                     ) { copier(ctx, c.valeur, t("Mot de passe")) }
                 }
@@ -598,7 +638,7 @@ private fun Superpositions(note: Note, texte: String, m: TextLayoutResult) {
         }
         key("c", k) {
             PiluleCopier(
-                x = m.getLineRight(lv) + 12 * un, y = m.getLineTop(lv) + un,
+                x = apresPilule[lv] ?: (m.getLineRight(lv) + 12 * un), y = m.getLineTop(lv) + un,
                 hauteur = m.getLineBottom(lv) - m.getLineTop(lv) - 2 * un, largeurMax = m.size.width.toFloat(),
             ) { copier(ctx, c.valeur, quoi) }
         }

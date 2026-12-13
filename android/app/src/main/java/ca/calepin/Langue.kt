@@ -91,6 +91,8 @@ private val ANGLAIS: Map<String, String> = mapOf(
     "Code de tes appareils (à taper sur l'autre) :" to "Your devices' code (type it on the other one):",
     "Code invalide" to "Invalid code",
     "Copier" to "Copy",
+    "Modifier les codes" to "Edit codes",
+    "Cacher les codes" to "Hide codes",
     "Corbeille" to "Trash",
     "Courriel" to "Email",
     "Créer un code" to "Create a code",

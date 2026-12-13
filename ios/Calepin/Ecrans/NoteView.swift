@@ -11,6 +11,8 @@ final class Edition {
     var sale = false
     /// The note's tasks instead of its text.
     var vueTaches = false
+    /// « Modifier les codes »: the passwords shown and editable (no pills, no copy) until hidden again or another note.
+    var revelerCodes = false
     /// A new note: the text takes the keyboard.
     let nouvelle: Bool
     /// Goes up when the text is replaced from outside the editor (toggle, conversion, sync).
@@ -122,6 +124,13 @@ struct BarreNote: View {
             }
             .buttonStyle(.plain)
         } actions: {
+            if Secrets.detecter(note.body).contains(where: { $0.genre == .motDePasse && note.secretsYes.contains(Secrets.empreinte($0.valeur)) }) {
+                IconeBouton(icone: edition.revelerCodes ? Icone.oeilBarre : Icone.oeil,
+                            description: t(edition.revelerCodes ? "Cacher les codes" : "Modifier les codes"),
+                            teinte: edition.revelerCodes ? P.averti : P.icone, taille: 18) {
+                    edition.revelerCodes.toggle()
+                }
+            }
             PhotosPicker(selection: $photo, matching: .images) {
                 Image(systemName: Icone.ajouterImage).font(P.police(18)).foregroundStyle(P.icone).frame(width: 44, height: 44)
             }
@@ -259,7 +268,7 @@ struct EcranNote: View {
                         }
                     }
                 } else {
-                    EditeurNote(edition: edition, secretsOui: note.secretsYes, secretsNon: note.secretsNo)
+                    EditeurNote(edition: edition, secretsOui: note.secretsYes, secretsNon: note.secretsNo, revelerCodes: edition.revelerCodes)
                     let images = depot.images[note.id] ?? []
                     ForEach(images) { i in
                         Vignette(info: i, ajuster: true)

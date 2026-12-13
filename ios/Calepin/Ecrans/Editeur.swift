@@ -14,6 +14,7 @@ struct EditeurNote: UIViewRepresentable {
     let edition: Edition
     let secretsOui: [String]
     let secretsNon: [String]
+    var revelerCodes = false
 
     func makeCoordinator() -> Coordinateur { Coordinateur(edition) }
 
@@ -52,9 +53,10 @@ struct EditeurNote: UIViewRepresentable {
             v.sujets = sujets
             v.setNeedsLayout()
         }
-        if v.secretsOui != secretsOui || v.secretsNon != secretsNon {
+        if v.secretsOui != secretsOui || v.secretsNon != secretsNon || v.revelerCodes != revelerCodes {
             v.secretsOui = secretsOui
             v.secretsNon = secretsNon
+            v.revelerCodes = revelerCodes
             v.setNeedsLayout()
         }
     }
@@ -124,6 +126,8 @@ final class ConteneurEditeur: UIView {
     private let calque = CalquePassant()
     var secretsOui: [String] = []
     var secretsNon: [String] = []
+    /// « Modifier les codes »: no pills over the passwords, no copy pills.
+    var revelerCodes = false
     private var pilules: [String: UIView] = [:]
     /// The note's topics: a cut line with scissors before each but the first.
     var sujets: [Analyse.Section]?
@@ -252,28 +256,57 @@ final class ConteneurEditeur: UIView {
         let n = (corps as NSString).length
         var gardees = Set<String>()
         var lignesCopie = Set<Int>()
+        // Where a cut password's copy pill goes (right after it), by visual line top.
+        var apresPilule: [CGFloat: CGFloat] = [:]
+        let largeurCopie = PiluleCopier.largeurType
         let debuts: [Int] = {
             var d = [0]
             for (i, c) in corps.utf16.enumerated() where c == 10 { d.append(i + 1) }
             return d
         }()
-        for (k, c) in Secrets.detecter(corps).enumerated() {
+        for (k, c) in (revelerCodes ? [] : Secrets.detecter(corps)).enumerated() {
             let e = Secrets.empreinte(c.valeur)
             let confirme = secretsOui.contains(e)
             if c.genre == .motDePasse && !confirme { continue }
             if c.genre != .motDePasse && secretsNon.contains(e) { continue }
             if c.fin > n { continue }
             if c.genre == .motDePasse {
-                for (j, r) in rectangles(c.debut, c.fin).enumerated() {
+                let rs = rectangles(c.debut, c.fin)
+                for (j, r) in rs.enumerated() {
                     let cle = "s\(k)-\(j)-\(c.valeur.hashValue)"
                     gardees.insert(cle)
                     let p = (pilules[cle] as? PiluleSecrete) ?? {
                         let x = PiluleSecrete(valeur: c.valeur)
-                        self.calque.addSubview(x)
+                        self.calque.insertSubview(x, at: self.calque.subviews.count)
                         self.pilules[cle] = x
                         return x
                     }()
-                    p.frame = CGRect(x: r.minX - 2, y: r.minY + 1, width: r.width + 6, height: LIGNE - 2)
+                    let gauche = r.minX - 2
+                    var w = r.width + 6
+                    // The last piece stops short so its copy pill fits beside it, on screen.
+                    var coupe = false
+                    if j == rs.count - 1 {
+                        let max = bounds.width - largeurCopie - 8 - gauche
+                        if w > max {
+                            w = Swift.max(24, max)
+                            coupe = true
+                            apresPilule[r.minY] = gauche + w + 8
+                        }
+                    }
+                    p.frame = CGRect(x: gauche, y: r.minY + 1, width: w, height: LIGNE - 2)
+                    // Under the pill, the page's own color: no letter at its rounded ends,
+                    // nor (cut short) past it up to the edge.
+                    let cleF = "f" + cle
+                    gardees.insert(cleF)
+                    let f = pilules[cleF] ?? {
+                        let x = UIView()
+                        x.isUserInteractionEnabled = false
+                        self.pilules[cleF] = x
+                        return x
+                    }()
+                    f.backgroundColor = P.U.fil
+                    if f.superview == nil { calque.insertSubview(f, belowSubview: p) }
+                    f.frame = CGRect(x: gauche, y: r.minY, width: coupe ? bounds.width - gauche : w, height: LIGNE)
                 }
             }
             // One copy pill per line, after its text.
@@ -298,7 +331,9 @@ final class ConteneurEditeur: UIView {
             p.configurer(valeur: c.valeur, quoi: quoi, secret: c.genre == .motDePasse)
             let l = p.largeur
             let ligneHaut = floor(caret.midY / LIGNE) * LIGNE
-            p.frame = CGRect(x: max(0, min(caret.maxX + 12, bounds.width - l)), y: ligneHaut + 1, width: l, height: LIGNE - 2)
+            let x = apresPilule[ligneHaut] ?? max(0, min(caret.maxX + 12, bounds.width - l))
+            p.frame = CGRect(x: x, y: ligneHaut + 1, width: l, height: LIGNE - 2)
+            calque.bringSubviewToFront(p)
         }
         for (cle, v) in pilules where !gardees.contains(cle) {
             v.removeFromSuperview()
@@ -501,6 +536,13 @@ final class PiluleCopier: UIView {
     }
 
     var largeur: CGFloat { 11 + 13 + 5 + etiquette.sizeThatFits(.zero).width + 11 }
+    /// The same width before any pill exists (a cut password leaves it this room).
+    static var largeurType: CGFloat {
+        let l = UILabel()
+        l.text = t("Copier")
+        l.font = P.U.police(12)
+        return 11 + 13 + 5 + l.sizeThatFits(.zero).width + 11
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
