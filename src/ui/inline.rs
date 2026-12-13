@@ -315,6 +315,23 @@ impl Calepin {
                     let pill_w = right_edge.map_or(full_w, |e| full_w.min((e - room - pill_left).max(px(48.))));
                     // « … » only where the code really goes on past the edge.
                     let cut = k + 1 == n && pill_w < full_w;
+                    // Cut short: the rest of the code, beside and past the button, is
+                    // covered with the page's own color up to the editor's edge.
+                    if cut && let Some(f) = self.editor_frame.get() {
+                        // From under the pill's rounded end (its corners would let
+                        // letters show), drawn before the pill so it stays on top.
+                        let from = pill_left + pill_w - lh / 2.;
+                        out.push(
+                            div()
+                                .absolute()
+                                .left(from - origin.x)
+                                .top(b.top() - origin.y)
+                                .w(f.right() - from)
+                                .h(lh)
+                                .bg(th().main)
+                                .into_any_element(),
+                        );
+                    }
                     let fp2 = fp.clone();
                     let value = c.value.clone();
                     out.push(
@@ -341,21 +358,6 @@ impl Calepin {
                             .on_click(cx.listener(move |this, _, _, cx| this.copy(&value, tr("Mot de passe", "Password"), cx)))
                             .into_any_element(),
                     );
-                    // Cut short: the rest of the code, beside and past the button, is
-                    // covered with the page's own color up to the editor's edge.
-                    if cut && let Some(f) = self.editor_frame.get() {
-                        let from = pill_left + pill_w;
-                        out.push(
-                            div()
-                                .absolute()
-                                .left(from - origin.x)
-                                .top(b.top() - origin.y)
-                                .w(f.right() - from)
-                                .h(lh)
-                                .bg(th().main)
-                                .into_any_element(),
-                        );
-                    }
                     follow(&mut out, &self.editor, r, b.origin);
                 }
             }
