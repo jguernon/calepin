@@ -356,7 +356,11 @@ impl Calepin {
                     follow(&mut out, &self.editor, r, b.origin);
                 }
             }
-            // One copy button per line, after its text.
+            // One copy button per line, after its text; none while the codes
+            // are being edited (« Modifier les codes »): the text is free.
+            if self.reveal_secrets {
+                continue;
+            }
             let li = starts.partition_point(|&s| s <= c.range.start) - 1;
             if !copy_lines.insert(li) {
                 continue;
