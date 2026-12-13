@@ -2925,48 +2925,67 @@ impl Calepin {
         let fade = gain.map(|(_, t)| 1. - t.elapsed().as_secs_f32() / 1.8).unwrap_or(0.);
         let words = self.score.shown.round().max(0.) as usize;
         let status = self.sync_status();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(18.))
-            .h(px(34.))
-            .px(px(16.))
-            .bg(th().rail)
-            .border_t_1()
-            .border_color(th().rule)
-            .text_size(px(13.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon("pencil", 14., th().accent))
-                    .child(div().font_weight(FontWeight::BOLD).text_color(th().text_strong).child(fmt_int(words)))
-                    .child(div().text_color(th().text_pale).child(tr("mots", "words")))
-                    .when_some(gain, |d, (g, _)| {
-                        d.child(div().font_weight(FontWeight::BOLD).text_color(alpha(th().success, fade)).child(format!("+{g}")))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(icon("square-check", 14., th().success))
-                    .child(div().font_weight(FontWeight::BOLD).text_color(th().text_strong).child(format!(
-                        "{}/{}",
-                        fmt_int(self.score.done),
-                        fmt_int(self.score.total)
-                    )))
-                    .child(div().text_color(th().text_pale).child(tr("tâches", "tasks"))),
-            )
-            .child(div().flex_1())
-            .when_some(self.toast.as_ref(), |d, (msg, _)| {
-                d.child(div().px(px(10.)).py(px(2.)).rounded(px(6.)).bg(th().selected).text_color(th().text_strong).child(msg.clone()))
-            })
-            .when(!status.is_empty(), |d| {
-                d.child(div().flex().items_center().gap(px(6.)).text_color(th().text_pale).child(icon("refresh-cw", 12., th().text_pale)).child(status))
-            })
+        // « Synchro 19:13 » over « 2/2 appareil(s) ».
+        let (sync_line, devices_line) = match status.split_once(" · ") {
+            Some((a, b)) => (a.to_string(), Some(b.to_string())),
+            None => (status.clone(), None),
+        };
+        let row = || div().flex().items_center().gap(px(6.)).h(px(22.));
+        // A card of its own under the panes, like Jasette's boxes: rounded,
+        // set off from the edges, words over tasks on the left, sync over
+        // devices on the right.
+        div().flex_none().px(px(8.)).pb(px(8.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(18.))
+                .h(px(68.))
+                .px(px(18.))
+                .rounded(px(12.))
+                .bg(th().surface)
+                .text_size(px(13.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            row()
+                                .child(icon("pencil", 14., th().accent))
+                                .child(div().font_weight(FontWeight::BOLD).text_color(th().text_strong).child(fmt_int(words)))
+                                .child(div().text_color(th().text_pale).child(tr("mots", "words")))
+                                .when_some(gain, |d, (g, _)| {
+                                    d.child(div().font_weight(FontWeight::BOLD).text_color(alpha(th().success, fade)).child(format!("+{g}")))
+                                }),
+                        )
+                        .child(
+                            row()
+                                .child(icon("square-check", 14., th().success))
+                                .child(div().font_weight(FontWeight::BOLD).text_color(th().text_strong).child(format!(
+                                    "{}/{}",
+                                    fmt_int(self.score.done),
+                                    fmt_int(self.score.total)
+                                )))
+                                .child(div().text_color(th().text_pale).child(tr("tâches", "tasks"))),
+                        ),
+                )
+                .child(div().flex_1())
+                .when_some(self.toast.as_ref(), |d, (msg, _)| {
+                    d.child(div().px(px(10.)).py(px(2.)).rounded(px(6.)).bg(th().selected).text_color(th().text_strong).child(msg.clone()))
+                })
+                .when(!status.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap(px(2.))
+                            .text_color(th().text_pale)
+                            .child(row().child(icon("refresh-cw", 12., th().text_pale)).child(sync_line))
+                            .when_some(devices_line, |d, l| d.child(row().child(icon("monitor-smartphone", 12., th().text_pale)).child(l))),
+                    )
+                }),
+        )
     }
 }
 
