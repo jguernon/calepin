@@ -14,7 +14,7 @@ use gpui::{
 use calepin::i18n::tr;
 use calepin::secrets::{self, Kind};
 
-use super::super::theme::{icon, th};
+use super::super::theme::{alpha, frame, icon, radius, round, th};
 use super::Calepin;
 
 /// Wraps the last overlay pushed so it follows its anchor (see [`Follow`]).
@@ -215,9 +215,9 @@ impl Calepin {
                     .top(top - origin.y + px(3.))
                     .w(px(w))
                     .h(px(h))
-                    .rounded(px(10.))
+                    .rounded(radius(10.))
                     .overflow_hidden()
-                    .bg(th().surface)
+                    .bg(th().surface).shadow(frame(false))
                     .cursor_pointer()
                     .group("photo")
                     .child(img(handle).size_full().object_fit(ObjectFit::Cover))
@@ -235,7 +235,7 @@ impl Calepin {
                                     div()
                                         .px(px(7.))
                                         .py(px(1.))
-                                        .rounded(px(999.))
+                                        .rounded(radius(999.))
                                         .bg(hsla(0., 0., 0., 0.6))
                                         .text_size(px(12.))
                                         .text_color(th().text_strong)
@@ -296,7 +296,7 @@ impl Calepin {
                         .top(b.top() - origin.y + px(1.))
                         .w(b.size.width + px(8.))
                         .h(lh - px(2.))
-                        .rounded_full()
+                        .rounded(round())
                         .cursor_pointer()
                         .when(!hovered, |d| d.child(blur(ci, b.size.width + px(8.), lh - px(2.))))
                         .on_hover(cx.listener(move |this, h: &bool, _, cx| {
@@ -338,9 +338,9 @@ impl Calepin {
                     .items_center()
                     .gap(px(5.))
                     .px(px(11.))
-                    .rounded_full()
+                    .rounded(round())
                     .cursor_pointer()
-                    .bg(th().surface)
+                    .bg(th().surface).shadow(frame(false))
                     .hover(|s| s.bg(th().selected))
                     .child(icon("copy", 12., th().icon))
                     .child(div().text_size(px(12.)).text_color(th().text).child(tr("Copier", "Copy")))
@@ -382,7 +382,7 @@ impl Calepin {
                                 .id(("couper", k))
                                 .flex_none()
                                 .p(px(2.))
-                                .rounded(px(4.))
+                                .rounded(radius(4.))
                                 .cursor_pointer()
                                 .hover(|d| d.bg(th().selected))
                                 .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tr("Couper ici : ce sujet devient une note", "Cut here: this topic becomes a note")).build(window, cx))
@@ -396,7 +396,7 @@ impl Calepin {
                                 .overflow_hidden()
                                 .flex()
                                 .gap(px(5.))
-                                .children((0..300).map(|_| div().flex_none().w(px(8.)).h_full().rounded(px(1.)).bg(color))),
+                                .children((0..300).map(|_| div().flex_none().w(px(8.)).h_full().rounded(radius(1.)).bg(color))),
                         )
                         .into_any_element(),
                 );
@@ -419,9 +419,9 @@ fn blur(id: usize, w: Pixels, h: Pixels) -> impl IntoElement {
         .relative()
         .w(w)
         .h(h)
-        .rounded_full()
+        .rounded(round())
         .overflow_hidden()
-        .bg(th().field)
+        .bg(th().field).shadow(frame(false))
         .child(div().absolute().inset_0().with_animation(
             ("secret-flou", id),
             Animation::new(std::time::Duration::from_millis(4000)).repeat(),
@@ -432,14 +432,14 @@ fn blur(id: usize, w: Pixels, h: Pixels) -> impl IntoElement {
                     let phase = i as f32 * 2.1;
                     let x = 8. + i as f32 * step + (t * tau + phase).sin() * 2.5;
                     let a = 0.75 + (t * tau + phase).cos() * 0.15;
-                    let color = hsla(0., 0., 0.85, a);
+                    let color = if th().light { alpha(th().text_pale, a) } else { hsla(0., 0., 0.85, a) };
                     div()
                         .absolute()
                         .left(px(x))
                         .top(px(hf / 2. - 3.))
                         .w(px((step * 0.5).max(6.)))
                         .h(px(6.))
-                        .rounded_full()
+                        .rounded(round())
                         // No fill: only a wide blurred shadow, so no sharp edge
                         // anywhere (GPUI has no backdrop blur; this is the blur).
                         .shadow(vec![BoxShadow { color, offset: point(px(0.), px(0.)), blur_radius: px(8.), spread_radius: px(1.), inset: false }])
@@ -447,7 +447,7 @@ fn blur(id: usize, w: Pixels, h: Pixels) -> impl IntoElement {
             },
         ))
         // The frost on top: the pill itself, see-through, softening what moves under it.
-        .child(div().absolute().inset_0().rounded_full().bg(gpui::Hsla { a: 0.35, ..th().field }))
+        .child(div().absolute().inset_0().rounded(round()).bg(gpui::Hsla { a: 0.35, ..th().field }))
 }
 
 fn photo_tool(_id: &'static str, ic: &'static str, label: &'static str) -> gpui::Div {
@@ -457,9 +457,9 @@ fn photo_tool(_id: &'static str, ic: &'static str, label: &'static str) -> gpui:
         .gap(px(4.))
         .px(px(8.))
         .py(px(3.))
-        .rounded(px(999.))
+        .rounded(radius(999.))
         .bg(hsla(0., 0., 0., 0.65))
         .hover(|s| s.bg(hsla(0., 0., 0., 0.85)))
-        .child(icon(ic, 12., th().text_strong))
-        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(th().text_strong).child(label))
+        .child(icon(ic, 12., gpui::white()))
+        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(gpui::white()).child(label))
 }

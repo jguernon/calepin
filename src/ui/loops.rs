@@ -11,7 +11,7 @@ use gpui::{
 use calepin::analysis::{self, LoopKind, OpenLoop};
 use calepin::i18n::{tr, trs};
 
-use super::super::theme::{icon, th};
+use super::super::theme::{frame, icon, radius, th};
 use super::{Calepin, button, local};
 
 /// « Récentes »: loops in notes changed in the last 45 days.
@@ -141,8 +141,8 @@ impl Calepin {
                     .items_start()
                     .gap(px(12.))
                     .p(px(12.))
-                    .rounded(px(10.))
-                    .bg(th().surface)
+                    .rounded(radius(10.))
+                    .bg(th().surface).shadow(frame(false))
                     .cursor_pointer()
                     .hover(|d| d.bg(th().hover))
                     .child(div().pt(px(2.)).child(icon(kind_icon, 16., th().tag)))
@@ -155,7 +155,7 @@ impl Calepin {
                             .gap(px(5.))
                             .px(px(10.))
                             .py(px(5.))
-                            .rounded(px(8.))
+                            .rounded(radius(8.))
                             .text_size(px(13.))
                             .text_color(th().text)
                             .bg(th().rail)
@@ -178,10 +178,11 @@ impl Calepin {
                 .id(id)
                 .px(px(12.))
                 .py(px(5.))
-                .rounded(px(8.))
+                .rounded(radius(8.))
                 .cursor_pointer()
                 .text_size(px(13.))
                 .bg(if me { th().selected } else { th().surface })
+                .when(!me, |d| d.shadow(frame(false)))
                 .text_color(if me { th().text_strong } else { th().text })
                 .child(label)
         };

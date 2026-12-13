@@ -32,7 +32,7 @@ mod loops;
 
 use super::scribble::{Scribble, ScribbleEvent};
 use super::tags::{TagCompletion, TagList};
-use super::theme::{alpha, icon, th};
+use super::theme::{Theme, alpha, apply_theme, frame, icon, radius, round, shadow, shadow_lg, th};
 
 /// After this long with a note open, a multi-topic note gets the "split"
 /// banner (its cut lines and scissors show right away).
@@ -266,17 +266,19 @@ fn button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, primar
         .gap(px(6.))
         .px(px(12.))
         .py(px(5.))
-        .rounded(px(8.))
+        .rounded(radius(8.))
         .cursor_pointer()
         .text_size(px(13.))
-        .bg(if primary { th().accent } else { th().selected })
-        .text_color(th().text_strong)
+        // EGA: blue for the chosen one, a black framed button otherwise.
+        .bg(if primary { th().accent_fill } else if th().ega { th().surface } else { th().selected })
+        .when(!primary, |d| d.shadow(frame(false)))
+        .text_color(if primary { th().on_accent } else { th().text_strong })
         .hover(|s| s.opacity(0.85))
         .child(label.into())
 }
 
 fn field() -> gpui::Div {
-    div().bg(th().field).rounded(px(8.)).px(px(10.)).py(px(2.))
+    div().bg(th().field).shadow(frame(false)).rounded(radius(8.)).px(px(10.)).py(px(2.))
 }
 
 impl Calepin {
@@ -284,6 +286,8 @@ impl Calepin {
         let store = Store::open_default().expect("database");
         let lang = store.meta("lang").unwrap_or_else(|| "auto".into());
         calepin::i18n::set_language(&lang);
+        let theme = Theme::from_id(&store.meta("theme").unwrap_or_default());
+        apply_theme(theme, cx);
 
         let tags: TagList = Rc::new(std::cell::RefCell::new(Vec::new()));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Titre", "Title")));
@@ -1069,6 +1073,13 @@ impl Calepin {
         .detach();
     }
 
+    /// « Sombre », « Clair » or « EGA »: saved with the other settings.
+    fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        let _ = self.store.set_meta("theme", theme.id());
+        apply_theme(theme, cx);
+        cx.notify();
+    }
+
     fn set_lang(&mut self, lang: &str, cx: &mut Context<Self>) {
         self.lang = lang.into();
         let _ = self.store.set_meta("lang", lang);
@@ -1174,7 +1185,7 @@ impl Calepin {
             .gap(px(10.))
             .px(px(10.))
             .py(px(6.))
-            .rounded(px(8.))
+            .rounded(radius(8.))
             .cursor_pointer()
             .when(active, |d| d.bg(th().selected))
             .when(!active, |d| d.hover(|s| s.bg(th().hover)))
@@ -1251,7 +1262,7 @@ impl Calepin {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(10.))
+                .rounded(radius(10.))
                 .cursor_pointer()
                 .hover(|s| s.bg(th().hover))
                 .child(icon(name, 20., th().icon))
@@ -1299,7 +1310,7 @@ impl Calepin {
     /// (Android's BoutonNouveau): clear liquid glass tinted with the accent,
     /// a highlight on the top half, a light rim, a soft shadow, a white +.
     fn render_glass_plus(&self, cx: &mut Context<Self>) -> AnyElement {
-        let r = px(16.);
+        let r = radius(16.);
         let white = |a: f32| gpui::hsla(0., 0., 1., a);
         div()
             .id("nouvelle-verre")
@@ -1314,16 +1325,16 @@ impl Calepin {
             .cursor_pointer()
             .occlude()
             .bg(white(0.16))
-            .shadow(vec![
+            .shadow(shadow(vec![
                 gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.4), offset: gpui::point(px(0.), px(4.)), blur_radius: px(16.), spread_radius: px(0.), inset: false },
                 gpui::BoxShadow { color: white(0.2), offset: gpui::point(px(0.), px(0.)), blur_radius: px(4.), spread_radius: px(0.), inset: false },
-            ])
+            ], 3.))
             .child(
                 div()
                     .absolute()
                     .inset_0()
                     .rounded(r)
-                    .bg(super::theme::alpha(th().accent, 0.55))
+                    .bg(super::theme::alpha(th().accent_fill, if th().ega { 1. } else if th().light { 0.85 } else { 0.55 }))
                     .border_1()
                     .border_color(white(0.3)),
             )
@@ -1377,10 +1388,10 @@ impl Calepin {
                         div()
                             .id("nouvelle")
                             .p(px(6.))
-                            .rounded(px(8.))
+                            .rounded(radius(8.))
                             .cursor_pointer()
-                            .bg(th().accent)
-                            .child(icon("plus", 16., th().text_strong))
+                            .bg(th().accent_fill)
+                            .child(icon("plus", 16., th().on_accent))
                             .on_click(cx.listener(|this, _, window, cx| this.new_note(window, cx))),
                     ),
             )
@@ -1520,7 +1531,7 @@ impl Calepin {
                     .gap(px(3.))
                     .px(px(12.))
                     .py(px(9.))
-                    .rounded(px(10.))
+                    .rounded(radius(10.))
                     .cursor_pointer()
                     .when(active, |d| d.bg(th().selected))
                     .when(!active, |d| d.hover(|s| s.bg(th().hover)))
@@ -1638,7 +1649,7 @@ impl Calepin {
                 .justify_center()
                 .gap(px(6.))
                 .py(px(6.))
-                .rounded(px(8.))
+                .rounded(radius(8.))
                 .cursor_pointer()
                 .bg(if on { th().selected } else { th().list })
                 .hover(|s| s.bg(th().hover))
@@ -1648,7 +1659,7 @@ impl Calepin {
                     d.child(
                         div()
                             .px(px(6.))
-                            .rounded_full()
+                            .rounded(round())
                             .bg(th().danger)
                             .text_size(px(11.))
                             .font_weight(FontWeight::BOLD)
@@ -1661,8 +1672,8 @@ impl Calepin {
             .flex()
             .gap(px(4.))
             .p(px(3.))
-            .rounded(px(10.))
-            .bg(th().surface)
+            .rounded(radius(10.))
+            .bg(th().surface).shadow(frame(false))
             .child(tab_button("onglet-notes", "notebook", tr("Notes", "Notes"), ListTab::Notes, 0).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.list_tab = ListTab::Notes;
@@ -1684,6 +1695,7 @@ impl Calepin {
             .map(|d| if compact { d.w_full() } else { d.w(px(330.)).flex_none() })
             .h_full()
             .bg(th().list)
+            .when(!compact, |d| d.shadow(super::theme::pane_rule()))
             .child(
                 div()
                     .flex()
@@ -1724,8 +1736,8 @@ impl Calepin {
             .py(px(8.))
             .flex_none()
             .min_w(px(0.))
-            .rounded(px(10.))
-            .bg(th().surface)
+            .rounded(radius(10.))
+            .bg(th().surface).shadow(frame(false))
             .child(
                 div()
                     .flex()
@@ -1919,7 +1931,7 @@ impl Calepin {
                 .justify_center()
                 .gap(px(6.))
                 .py(px(6.))
-                .rounded(px(8.))
+                .rounded(radius(8.))
                 .cursor_pointer()
                 .bg(if on { th().selected } else { th().list })
                 .hover(|s| s.bg(th().hover))
@@ -1930,8 +1942,8 @@ impl Calepin {
             .flex()
             .gap(px(4.))
             .p(px(3.))
-            .rounded(px(10.))
-            .bg(th().surface)
+            .rounded(radius(10.))
+            .bg(th().surface).shadow(frame(false))
             .child(seg("bascule-note", "notebook", tr("Note", "Note").into(), !on_tasks).on_click(cx.listener(|this, _, _, cx| {
                 this.phone_tasks = false;
                 cx.notify();
@@ -2022,7 +2034,7 @@ impl Calepin {
                             .flex_none()
                             .ml(px(6.))
                             .p(px(4.))
-                            .rounded(px(6.))
+                            .rounded(radius(6.))
                             .cursor_pointer()
                             .hover(|s| s.bg(th().hover))
                             .child(icon(if pinned { "pin-off" } else { "pin" }, 14., if pinned { th().warn } else { th().icon }))
@@ -2044,7 +2056,7 @@ impl Calepin {
                                 .id("supprimer")
                                 .flex_none()
                                 .p(px(4.))
-                                .rounded(px(6.))
+                                .rounded(radius(6.))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(th().hover))
                                 .child(icon("trash", 14., th().icon))
@@ -2097,7 +2109,7 @@ impl Calepin {
                             .child(
                                 Editor::new(&self.editor)
                                     .appearance(false)
-                                    .font_family(super::theme::FONT)
+                                    .font_family(super::theme::font())
                                     .text_size(px(16.))
                                     .line_height(px(inline::LINE))
                                     .h_full(),
@@ -2290,12 +2302,12 @@ impl Calepin {
                     .gap(px(8.))
                     .px(px(8.))
                     .py(px(3.))
-                    .rounded(px(6.))
+                    .rounded(radius(6.))
                     .cursor_pointer()
                     .hover(|s| s.bg(th().hover))
                     .child(div().flex_1().text_size(px(13.)).text_color(th().text).child(name))
                     // A bar whose length shows how busy the month was.
-                    .child(div().h(px(4.)).w(px((count as f32 * 4.).min(48.))).rounded_full().bg(th().accent))
+                    .child(div().h(px(4.)).w(px((count as f32 * 4.).min(48.))).rounded(round()).bg(th().accent))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.timeline_list.scroll_to(gpui::ListOffset { item_ix: row_ix, offset_in_item: px(0.) });
                         cx.notify();
@@ -2365,12 +2377,12 @@ impl Calepin {
                     .right(px(3.))
                     .w(px(len))
                     .h(px(if near { 3. } else { 1.5 }))
-                    .rounded_full()
+                    .rounded(round())
                     .bg(if near { th().tag } else { alpha(th().accent, if active { 0.9 } else { 0.55 }) }),
             );
             if year != Some(y) {
                 year = Some(y);
-                strip = strip.child(div().absolute().top(inner(f)).right(px(1.)).size(px(4.)).rounded_full().bg(th().text_pale));
+                strip = strip.child(div().absolute().top(inner(f)).right(px(1.)).size(px(4.)).rounded(round()).bg(th().text_pale));
             }
         }
         // The thumb: where you are.
@@ -2382,8 +2394,8 @@ impl Calepin {
                 .right(px(0.))
                 .w(px(6.))
                 .h(px(28.))
-                .rounded(px(3.))
-                .bg(if active { gpui::white() } else { th().accent }),
+                .rounded(radius(3.))
+                .bg(if active { th().text_strong } else { th().accent }),
         );
 
         div()
@@ -2407,11 +2419,11 @@ impl Calepin {
                         .items_end()
                         .px(px(16.))
                         .py(px(8.))
-                        .rounded(px(18.))
-                        .bg(th().accent)
-                        .shadow_lg()
-                        .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).text_color(gpui::white()).child(name))
-                        .child(div().text_size(px(12.)).text_color(alpha(gpui::white(), 0.85)).child(notes)),
+                        .rounded(radius(18.))
+                        .bg(th().accent_fill)
+                        .shadow(shadow_lg())
+                        .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).text_color(th().on_accent).child(name))
+                        .child(div().text_size(px(12.)).text_color(alpha(th().on_accent, 0.85)).child(notes)),
                 )
             })
             // While dragging, follow the mouse anywhere over the timeline.
@@ -2468,8 +2480,8 @@ impl Calepin {
             .flex()
             .gap(px(14.))
             .p(px(14.))
-            .rounded(px(12.))
-            .bg(th().surface)
+            .rounded(radius(12.))
+            .bg(th().surface).shadow(frame(false))
             .cursor_pointer()
             .hover(|s| s.bg(th().selected))
             .child(
@@ -2514,7 +2526,7 @@ impl Calepin {
             )
             .when(!thumbs.is_empty(), |d| {
                 d.child(div().flex().gap(px(6.)).children(thumbs.into_iter().map(|h| {
-                    div().w(px(84.)).h(px(64.)).rounded(px(8.)).overflow_hidden().child(img(h).size_full().object_fit(gpui::ObjectFit::Cover))
+                    div().w(px(84.)).h(px(64.)).rounded(radius(8.)).overflow_hidden().child(img(h).size_full().object_fit(gpui::ObjectFit::Cover))
                 })))
             })
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -2588,10 +2600,11 @@ impl Calepin {
                 .id(id)
                 .px(px(12.))
                 .py(px(5.))
-                .rounded(px(8.))
+                .rounded(radius(8.))
                 .cursor_pointer()
                 .text_size(px(13.))
                 .bg(if f == me { th().selected } else { th().surface })
+                .when(f != me, |d| d.shadow(frame(false)))
                 .text_color(if f == me { th().text_strong } else { th().text })
                 .child(label)
         };
@@ -2629,9 +2642,9 @@ impl Calepin {
                 div()
                     .h(px(6.))
                     .w_full()
-                    .rounded_full()
-                    .bg(th().surface)
-                    .child(div().h_full().w(gpui::relative(pct)).rounded_full().bg(th().success)),
+                    .rounded(round())
+                    .bg(th().surface).shadow(frame(false))
+                    .child(div().h_full().w(gpui::relative(pct)).rounded(round()).bg(th().success)),
             )
             .child(
                 field()
@@ -2655,8 +2668,9 @@ impl Calepin {
                 .flex_col()
                 .gap(px(10.))
                 .p(px(18.))
-                .rounded(px(12.))
+                .rounded(radius(12.))
                 .bg(th().rail)
+                .shadow(frame(false))
                 .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(th().text_strong).child(title))
         };
         let note = |t: String| div().text_size(px(13.)).text_color(th().text_pale).child(t);
@@ -2673,6 +2687,19 @@ impl Calepin {
                 .child(lang_btn("l-fr", "Français", "fr", &self.lang))
                 .child(lang_btn("l-en", "English", "en", &self.lang)),
         );
+        let cur = super::theme::theme();
+        let theme_btn = |id: &'static str, label: &'static str, t: Theme| {
+            button(id, label, cur == t).on_click(cx.listener(move |this, _, _, cx| this.set_theme(t, cx)))
+        };
+        let themes = card(tr("Thème", "Theme")).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .child(theme_btn("t-sombre", tr("Sombre", "Dark"), Theme::Sombre))
+                .child(theme_btn("t-clair", tr("Clair", "Light"), Theme::Clair))
+                .child(theme_btn("t-ega", "EGA", Theme::Ega)),
+        );
 
         let st = self.claude;
         let dot = |ok: bool, label: &'static str| {
@@ -2683,7 +2710,7 @@ impl Calepin {
                 .gap(px(6.))
                 .text_size(px(13.))
                 .text_color(th().text)
-                .child(div().size(px(8.)).rounded_full().bg(if ok { th().success } else { th().text_pale }))
+                .child(div().size(px(8.)).rounded(round()).bg(if ok { th().success } else { th().text_pale }))
                 .child(label)
         };
         let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
@@ -2774,7 +2801,7 @@ impl Calepin {
                         .flex_wrap()
                         .items_center()
                         .gap(px(10.))
-                        .child(div().px(px(12.)).py(px(8.)).rounded(px(8.)).bg(th().surface).text_size(px(14.)).text_color(th().text_strong).child(addr.clone()))
+                        .child(div().px(px(12.)).py(px(8.)).rounded(radius(8.)).bg(th().surface).shadow(frame(false)).text_size(px(14.)).text_color(th().text_strong).child(addr.clone()))
                         .child(button("copier-adresse", tr("Copier", "Copy"), false).on_click(cx.listener(move |this, _, _, cx| {
                             this.copy(&addr, tr("Adresse", "Address"), cx)
                         }))),
@@ -2888,7 +2915,7 @@ impl Calepin {
                 .items_center()
                 .gap(px(8.))
                 .p(px(10.))
-                .rounded(px(14.))
+                .rounded(radius(14.))
                 .cursor_pointer()
                 .border_2()
                 .border_color(if chosen { th().accent } else { gpui::hsla(0., 0., 0., 0.) })
@@ -2930,6 +2957,7 @@ impl Calepin {
                     .pt(px(24.)).pb(px(UNDER_BAR))
                     .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(tr("Réglages", "Settings")))
                     .child(langue)
+                    .child(themes)
                     .child(claude)
                     .child(api)
                     .child(sync)
@@ -3092,7 +3120,7 @@ fn task_row(id: impl Into<gpui::ElementId>, t: &analysis::Task, _note: Option<&s
         .gap(px(10.))
         .px(px(8.))
         .py(px(5.))
-        .rounded(px(8.))
+        .rounded(radius(8.))
         .cursor_pointer()
         .hover(|s| s.bg(th().hover))
         .child(div().flex_none().pt(px(1.)).child(icon(if t.done { "square-check" } else { "square" }, 17., if t.done { th().success } else { th().icon })))
@@ -3129,7 +3157,7 @@ fn check_all_row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
         .gap(px(10.))
         .px(px(8.))
         .py(px(5.))
-        .rounded(px(8.))
+        .rounded(radius(8.))
         .cursor_pointer()
         .text_size(px(13.))
         .text_color(th().text_pale)
@@ -3302,7 +3330,7 @@ impl Render for Calepin {
             .flex_col()
             .bg(th().bg)
             .text_color(th().text)
-            .font_family(super::theme::FONT)
+            .font_family(super::theme::font())
             .children(top_bar)
             .child(if compact {
                 // Phone: one column; the rail slides over it.
@@ -3337,7 +3365,7 @@ impl Render for Calepin {
                                 .overflow_hidden()
                                 .border_r_1()
                                 .border_color(th().rule)
-                                .shadow_lg()
+                                .shadow(shadow_lg())
                                 .child(self.frosted_copy())
                                 .child({
                                     let frame = self.drawer_frame.clone();
@@ -3371,7 +3399,7 @@ impl Render for Calepin {
                         .h_full()
                         .p(px(8.))
                         .pl(px(0.))
-                        .child(div().relative().size_full().rounded(px(12.)).overflow_hidden().bg(th().main).child(main).children(viewer)),
+                        .child(div().relative().size_full().rounded(radius(12.)).shadow(frame(true)).overflow_hidden().bg(th().main).child(main).children(viewer)),
                 )
             })
             .child(score)
@@ -3396,7 +3424,7 @@ impl Render for Calepin {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .font_family(super::theme::FONT)
+                            .font_family(super::theme::font())
                             .text_size(px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(th().text)

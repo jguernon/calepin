@@ -16,7 +16,7 @@ use calepin::i18n::tr;
 use calepin::scribble::PALETTE;
 use calepin::store::Stroke;
 
-use super::theme::{alpha, icon, th};
+use super::theme::{alpha, frame, icon, radius, round, th};
 
 pub enum ScribbleEvent {
     /// Save these strokes.
@@ -121,9 +121,10 @@ impl Scribble {
             .gap(px(6.))
             .px(px(10.))
             .py(px(6.))
-            .rounded(px(8.))
+            .rounded(radius(8.))
             .cursor_pointer()
             .bg(if on { th().selected } else { th().surface })
+            .when(!on, |d| d.shadow(frame(false)))
             .hover(|s| s.bg(th().hover))
             .child(icon(icon_name, 16., if on { th().text_strong } else { th().icon }))
             .when(!label.is_empty(), |d| d.child(div().text_size(px(13.)).text_color(th().text).child(label.to_string())))
@@ -143,7 +144,7 @@ impl Render for Scribble {
                 div()
                     .id(("couleur", i))
                     .size(px(24.))
-                    .rounded_full()
+                    .rounded(round())
                     .cursor_pointer()
                     .bg(rgba(col))
                     .border_2()
@@ -162,7 +163,7 @@ impl Render for Scribble {
             .px(px(14.))
             .py(px(10.))
             .bg(th().rail)
-            .rounded(px(12.))
+            .rounded(radius(12.))
             .child(
                 Self::tool_button("stylo", "pen", tr("Stylo", "Pen"), !self.highlighter)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -222,12 +223,12 @@ impl Render for Scribble {
                     .gap(px(6.))
                     .px(px(14.))
                     .py(px(6.))
-                    .rounded(px(8.))
+                    .rounded(radius(8.))
                     .cursor_pointer()
-                    .bg(th().accent)
-                    .text_color(th().text_strong)
+                    .bg(th().accent_fill)
+                    .text_color(th().on_accent)
                     .text_size(px(13.))
-                    .child(icon("check", 16., th().text_strong))
+                    .child(icon("check", 16., th().on_accent))
                     .child(tr("Terminé", "Done"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let s = std::mem::take(&mut this.strokes);
