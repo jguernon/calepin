@@ -1,0 +1,2 @@
+• Liste des notes plus lisible : fond noir, une carte par note, la première ligne de texte, la pastille « Tâches 2/4 » avec sa barre, les photos en vignettes.
+• Ligne du temps : une horloge en haut de la liste la fait glisser en place, avec les mois, les jours et la glissière à droite.

@@ -395,7 +395,8 @@ private fun EcranListe() {
     val auj = LocalDate.now()
     val elements = remember(Depot.notes) { elementsEcheances(Depot.notes, auj) }
     val urgents = elements.count { e -> !e.faite && e.due?.let { Echeances.lire(it) }?.first?.let { !it.isAfter(auj) } == true }
-    Column(Modifier.fillMaxSize().background(P.liste)) {
+    // The page's black: each note stands out as its own card.
+    Column(Modifier.fillMaxSize().background(P.fil)) {
         Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Segments {
                 Segment(Icones.carnet, t("Notes"), Depot.onglet == Onglet.NOTES) { Depot.onglet = Onglet.NOTES }
@@ -456,50 +457,10 @@ private fun ListeNotes() {
     }
 }
 
-/** A row of the list: title, date, a one-line preview (passwords masked), folder and tasks. */
+/** A row of the list: a note on the page's black as its own card. */
 @Composable
 private fun RangeeNote(n: Note) {
-    val apercu = remember(n.body, n.secretsYes) {
-        Secrets.masquer(n.body.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ").take(120), n.secretsYes)
-    }
-    val taches = remember(n.body) { Analyse.taches(n.body) }
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(forme(10.dp))
-            .clickable { Depot.ouvrir(n.id) }.padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (n.pinned) {
-                Icon(Icones.epingle, null, tint = P.averti, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(6.dp))
-            }
-            Text(
-                n.titreAffiche.ifEmpty { t("Nouvelle note") }, color = P.texteFort, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(dateCourte(n.modified), color = P.textePale, fontSize = 12.sp)
-        }
-        if (apercu.isNotEmpty()) Text(apercu, color = P.apercu, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (taches.isNotEmpty() || n.folder.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (n.folder.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icones.dossier, null, tint = P.textePale, modifier = Modifier.size(12.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(n.folder, color = P.textePale, fontSize = 12.sp, maxLines = 1)
-                    }
-                }
-                if (taches.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icones.caseCochee, null, tint = P.textePale, modifier = Modifier.size(12.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("${taches.count { it.faite }}/${taches.size}", color = P.textePale, fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-    }
+    Box(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp)) { CarteNote(n) }
 }
 
 // ------------------------------------------------------------ due

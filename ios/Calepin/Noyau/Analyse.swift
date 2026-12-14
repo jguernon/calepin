@@ -94,6 +94,33 @@ enum Analyse {
         return nil
     }
 
+    /// The list's preview (the desktop's `preview_line`): the first line of real text,
+    /// not the title again, not a task, a picture, a rule or a line of hashtags only.
+    static func apercuLigne(_ titreAffiche: String, _ corps: String) -> String {
+        func norme(_ t: String) -> String {
+            var s = Substring(t)
+            while let c = s.first, "#-* ".contains(c) { s = s.dropFirst() }
+            var r = String(s).trimmingCharacters(in: .whitespaces)
+            while r.hasSuffix("…") { r.removeLast() }
+            return r.lowercased()
+        }
+        let tete = norme(titreAffiche)
+        for l in lignes(corps) {
+            let t = l.trimmingCharacters(in: .whitespaces)
+            if t.isEmpty || caseACocher(l) != nil { continue }
+            if t.hasPrefix("![") && t.contains("](calepin:") { continue }
+            if t.allSatisfy({ "-_=*\u{2063}".contains($0) }) { continue }
+            let n = norme(t)
+            if n.isEmpty || (!tete.isEmpty && (n == tete || n.hasPrefix(tete) && tete.count >= 40)) { continue }
+            let mots = t.split(whereSeparator: { $0.isWhitespace })
+            if !mots.isEmpty && mots.allSatisfy({ $0.hasPrefix("#") && $0.count > 1 }) { continue }
+            var r = Substring(t)
+            while let c = r.first, c == "#" || c == " " { r = r.dropFirst() }
+            return String(r.prefix(140))
+        }
+        return ""
+    }
+
     /// Lines like Rust's `str::lines()`: split on \n, a trailing \r dropped, no last empty line.
     static func lignes(_ texte: String) -> [String] {
         if texte.isEmpty { return [] }

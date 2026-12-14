@@ -1,0 +1,2 @@
+• A clearer notes list: black background, one card per note, the first line of text, a « Tasks 2/4 » pill with its bar, the photos as thumbnails.
+• Timeline: a clock at the top of the list slides it in, with the months, the days and the scrubber on the right.

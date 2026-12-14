@@ -84,6 +84,24 @@ object Analyse {
         return if (texte.endsWith('\n')) l.dropLast(1) else l
     }
 
+    /** The list's preview (the desktop's `preview_line`): the first line of real text,
+     *  not the title again, not a task, a picture, a rule or a line of hashtags only. */
+    fun apercuLigne(titreAffiche: String, corps: String): String {
+        fun norme(t: String) = t.trimStart('#', '-', '*', ' ').trim().trimEnd('…').lowercase()
+        val tete = norme(titreAffiche)
+        for (l in lignes(corps)) {
+            val t = l.trim()
+            if (t.isEmpty() || caseACocher(l) != null) continue
+            if (t.startsWith("![") && t.contains("](calepin:")) continue
+            if (t.all { it in "-_=*\u2063" }) continue
+            val n = norme(t)
+            if (n.isEmpty() || (tete.isNotEmpty() && (n == tete || n.startsWith(tete) && tete.length >= 40))) continue
+            if (t.split(Regex("\\s+")).all { it.startsWith("#") && it.length > 1 }) continue
+            return t.trimStart('#', ' ').take(140)
+        }
+        return ""
+    }
+
     /** All checkbox tasks of a note, in order. */
     fun taches(texte: String): List<Tache> =
         lignes(texte).mapIndexedNotNull { i, l -> caseACocher(l)?.let { (f, t) -> Tache(i, f, t) } }

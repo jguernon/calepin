@@ -228,7 +228,7 @@ fun EcranLigneDuTemps(montrees: List<Note>) {
                     item(key = "j$jour") {
                         Text(jourLibelle(jour), color = P.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp, top = 4.dp, start = 4.dp))
                     }
-                    items(duJour, key = { "c" + it.id }) { n -> CarteTemps(n) }
+                    items(duJour, key = { "c" + it.id }) { n -> Box(Modifier.padding(bottom = 6.dp)) { CarteNote(n, petite = true) } }
                 }
             }
             item { Spacer(Modifier.height(170.dp)) }
@@ -237,42 +237,74 @@ fun EcranLigneDuTemps(montrees: List<Note>) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * A note as a card, read at a glance (the desktop's `note_row`): title and date,
+ * the first line of text, the pictures as small thumbnails, then the tasks as a
+ * « Tâches 2/4 » pill with its bar, and the folder. [petite]: the timeline's,
+ * a little smaller, with the hour (the day is above it).
+ */
 @Composable
-private fun CarteTemps(n: Note) {
-    val lignes = remember(n.body, n.secretsYes) {
-        Analyse.lignes(Secrets.masquer(n.body, n.secretsYes)).map { it.trim() }
-            .filter { l -> l.isNotEmpty() && !l.startsWith("![") && (!l.startsWith("#") || !l.startsWith("# ")) }
-            .take(3).map { it.take(140) }
-    }
-    val tags = remember(n.body) { Analyse.hashtags(n.body) }
+fun CarteNote(n: Note, petite: Boolean = false) {
+    val apercu = remember(n.title, n.body, n.secretsYes) { Secrets.masquer(Analyse.apercuLigne(n.titreAffiche, n.body), n.secretsYes) }
     val taches = remember(n.body) { Analyse.taches(n.body) }
-    val mots = remember(n.body) { Analyse.mots(n.body) }
-    val vignettes = Depot.images[n.id].orEmpty().take(3)
-    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        Column(
-            Modifier.weight(1f).carte(10.dp).clickable { Depot.ouvrir(n.id) }.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    n.titreAffiche.ifEmpty { t("Nouvelle note") }, color = P.texteFort, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(heure(n.modified), color = P.textePale, fontSize = 12.sp)
+    val faites = taches.count { it.faite }
+    val photos = Depot.images[n.id].orEmpty().filter { !it.deleted }
+    val cote = if (petite) 34.dp else 40.dp
+    Column(
+        Modifier.fillMaxWidth().clip(forme(10.dp)).background(P.liste).clickable { Depot.ouvrir(n.id) }
+            .padding(horizontal = if (petite) 10.dp else 12.dp, vertical = if (petite) 8.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (n.pinned) {
+                Icon(Icones.epingle, null, tint = P.averti, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
             }
-            for (l in lignes) Text(l, color = P.apercu, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (vignettes.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    for (i in vignettes) Vignette(i, Modifier.size(64.dp, 48.dp).clip(forme(6.dp)), cote = 256)
+            Text(
+                n.titreAffiche.ifEmpty { t("Nouvelle note") }, color = P.texteFort, fontSize = if (petite) 15.sp else 16.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(if (petite) heure(n.modified) else dateCourte(n.modified), color = P.textePale, fontSize = 12.sp)
+        }
+        if (apercu.isNotEmpty()) {
+            Text(apercu, color = P.apercu, fontSize = if (petite) 13.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (photos.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                for (i in photos.take(4)) Vignette(i, Modifier.size(cote).clip(forme(6.dp)), cote = 160)
+                if (photos.size > 4) {
+                    Box(Modifier.size(cote).clip(forme(6.dp)).background(P.surface), contentAlignment = Alignment.Center) {
+                        Text("+${photos.size - 4}", color = P.texte, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                for (tg in tags.take(6)) Text("#$tg", color = P.tag, fontSize = 12.sp)
-                if (n.folder.isNotEmpty()) Text(n.folder, color = P.textePale, fontSize = 12.sp)
-                if (taches.isNotEmpty()) Text("✓ ${taches.count { it.faite }}/${taches.size}", color = P.succes, fontSize = 12.sp)
-                Text(if (Langue.anglais) "$mots words" else "$mots mots", color = P.textePale, fontSize = 12.sp)
+        }
+        if (taches.isNotEmpty() || n.folder.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                if (taches.isNotEmpty()) {
+                    // Blue while some remain, green once all are done.
+                    val teinte = if (faites == taches.size) P.succes else P.accent
+                    Row(
+                        Modifier.clip(formeRonde).background(teinte.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icones.caseCochee, null, tint = teinte, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("${t("Tâches")} $faites/${taches.size}", color = teinte, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.width(7.dp))
+                        Box(Modifier.size(36.dp, 4.dp).clip(formeRonde).background(teinte.copy(alpha = 0.25f))) {
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(faites.toFloat() / taches.size).clip(formeRonde).background(teinte))
+                        }
+                    }
+                }
+                if (n.folder.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f, fill = false)) {
+                        Icon(Icones.dossier, null, tint = P.textePale, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(n.folder, color = P.textePale, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
     }

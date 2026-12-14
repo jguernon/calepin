@@ -131,7 +131,7 @@ struct EcranLigneDuTemps: View {
                         case .jour(let j):
                             Text(jourLibelle(j)).font(P.police(13, weight: .bold)).foregroundStyle(P.accent).padding(.top, 4).padding(.bottom, 6).padding(.leading, 4)
                         case .carte(let n):
-                            CarteTemps(n: n).padding(.bottom, 8)
+                            CarteNote(n: n, petite: true).padding(.bottom, 6)
                         }
                     }
                     Spacer().frame(height: 150)
@@ -168,55 +168,6 @@ struct EcranLigneDuTemps: View {
             }
         }
         return (elements, reperes)
-    }
-}
-
-struct CarteTemps: View {
-    let n: Note
-    @State private var depot = Depot.shared
-
-    var body: some View {
-        let lignes = Analyse.lignes(Secrets.masquer(n.body, n.secretsYes)).map { $0.rogne }
-            .filter { !$0.isEmpty && !$0.hasPrefix("![") && !$0.hasPrefix("# ") }
-            .prefix(3).map { String($0.prefix(140)) }
-        let tags = Analyse.hashtags(n.body)
-        let taches = Analyse.taches(n.body)
-        let mots = Analyse.mots(n.body)
-        let vignettes = (depot.images[n.id] ?? []).prefix(3)
-        Button { depot.ouvrir(n.id) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(n.titreAffiche.isEmpty ? t("Nouvelle note") : n.titreAffiche)
-                        .font(P.police(15, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
-                    Spacer(minLength: 0)
-                    Text(heure(n.modified)).font(P.police(12)).foregroundStyle(P.textePale)
-                }
-                ForEach(Array(lignes.enumerated()), id: \.offset) { _, l in
-                    Text(l).font(P.police(13)).foregroundStyle(P.apercu).lineLimit(1)
-                }
-                if !vignettes.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(Array(vignettes)) { i in
-                            Vignette(info: i, cote: 256).frame(width: 64, height: 48)
-                                .clipShape(Forme(r: 8))
-                        }
-                    }
-                    .padding(.top, 4)
-                }
-                FlowLayout(espace: 8) {
-                    ForEach(tags.prefix(6), id: \.self) { Text("#\($0)").foregroundStyle(P.tag) }
-                    if !n.folder.isEmpty { Text(n.folder).foregroundStyle(P.textePale) }
-                    if !taches.isEmpty { Text("✓ \(taches.filter(\.faite).count)/\(taches.count)").foregroundStyle(P.succes) }
-                    Text(fe("\(mots) mots", "\(mots) words")).foregroundStyle(P.textePale)
-                }
-                .font(P.police(12))
-                .padding(.top, 4)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .carte(12)
-        }
-        .buttonStyle(.plain)
     }
 }
 

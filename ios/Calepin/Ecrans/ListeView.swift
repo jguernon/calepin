@@ -41,7 +41,8 @@ struct EcranListe: View {
                 }
             }
         }
-        .background(P.liste)
+        // The page's black: each note stands out as its own card.
+        .background(P.fil)
     }
 
     private var entete: String {
@@ -81,51 +82,92 @@ struct ListeNotes: View {
     }
 }
 
-/// A row of the list: title, date, a one-line preview (passwords masked), folder and tasks.
+/// A row of the list: a note on the page's black as its own card.
 struct RangeeNote: View {
     let n: Note
 
     var body: some View {
-        let mots = n.body.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        let apercu = Secrets.masquer(String(mots.prefix(120)), n.secretsYes)
+        CarteNote(n: n).padding(.horizontal, 14).padding(.bottom, 6)
+    }
+}
+
+/// A note as a card, read at a glance (the desktop's `note_row`): title and date,
+/// the first line of text, the pictures as small thumbnails, then the tasks as a
+/// « Tâches 2/4 » pill with its bar, and the folder. `petite`: the timeline's,
+/// a little smaller, with the hour (the day is above it).
+struct CarteNote: View {
+    let n: Note
+    var petite = false
+    @State private var depot = Depot.shared
+
+    var body: some View {
+        let apercu = Secrets.masquer(Analyse.apercuLigne(n.titreAffiche, n.body), n.secretsYes)
         let taches = Analyse.taches(n.body)
-        Button { Depot.shared.ouvrir(n.id) } label: {
-            VStack(alignment: .leading, spacing: 3) {
+        let faites = taches.filter(\.faite).count
+        let photos = (depot.images[n.id] ?? []).filter { !$0.deleted }
+        let cote: CGFloat = petite ? 34 : 40
+        Button { depot.ouvrir(n.id) } label: {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     if n.pinned {
                         Image(systemName: Icone.epingle).font(P.police(11)).foregroundStyle(P.averti)
                     }
                     Text(n.titreAffiche.isEmpty ? t("Nouvelle note") : n.titreAffiche)
-                        .font(P.police(16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
+                        .font(P.police(petite ? 15 : 16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(dateCourte(n.modified)).font(P.police(12)).foregroundStyle(P.textePale)
+                    Text(petite ? heure(n.modified) : dateCourte(n.modified)).font(P.police(12)).foregroundStyle(P.textePale)
                 }
                 if !apercu.isEmpty {
-                    Text(apercu).font(P.police(14)).foregroundStyle(P.apercu).lineLimit(1)
+                    Text(apercu).font(P.police(petite ? 13 : 14)).foregroundStyle(P.apercu).lineLimit(1)
+                }
+                if !photos.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(Array(photos.prefix(4))) { i in
+                            Vignette(info: i, cote: 160).frame(width: cote, height: cote).clipShape(Forme(r: 6))
+                        }
+                        if photos.count > 4 {
+                            Text("+\(photos.count - 4)").font(P.police(12, weight: .semibold)).foregroundStyle(P.texte)
+                                .frame(width: cote, height: cote).background(P.surface, in: Forme(r: 6))
+                        }
+                    }
+                    .padding(.top, 2)
                 }
                 if !taches.isEmpty || !n.folder.isEmpty {
                     HStack(spacing: 10) {
+                        if !taches.isEmpty {
+                            // Blue while some remain, green once all are done.
+                            let teinte = faites == taches.count ? P.succes : P.accent
+                            HStack(spacing: 5) {
+                                Image(systemName: Icone.caseCochee).font(P.police(10))
+                                Text("\(t("Tâches")) \(faites)/\(taches.count)").font(P.police(12, weight: .semibold))
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(teinte.opacity(0.25))
+                                    Capsule().fill(teinte).frame(width: 36 * CGFloat(faites) / CGFloat(taches.count))
+                                }
+                                .frame(width: 36, height: 4)
+                                .padding(.leading, 2)
+                            }
+                            .foregroundStyle(teinte)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(teinte.opacity(0.14), in: Capsule())
+                        }
                         if !n.folder.isEmpty {
                             HStack(spacing: 4) {
                                 Image(systemName: Icone.dossier).font(P.police(10))
                                 Text(n.folder).font(P.police(12)).lineLimit(1)
                             }
-                        }
-                        if !taches.isEmpty {
-                            HStack(spacing: 4) {
-                                Image(systemName: Icone.caseCochee).font(P.police(10))
-                                Text("\(taches.filter(\.faite).count)/\(taches.count)").font(P.police(12))
-                            }
+                            .foregroundStyle(P.textePale)
                         }
                     }
-                    .foregroundStyle(P.textePale)
+                    .padding(.top, 2)
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, petite ? 10 : 12).padding(.vertical, petite ? 8 : 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(P.liste, in: Forme(r: 10))
             .contentShape(Rectangle())
         }
-        .buttonStyle(RangeeStyle())
-        .padding(.horizontal, 14)
+        .buttonStyle(.plain)
     }
 }
 
