@@ -1,5 +1,5 @@
 //! The main window: rail (navigation, folders, hashtags), note list,
-//! editor with its smart banners, timeline, tasks, settings, and the score
+//! editor with its smart banners, tasks, settings, and the score
 //! bar at the bottom.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext, ClipboardItem, Context, Entity, FontWeight, HighlightStyle, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, PathPromptOptions, Render, SharedString,
+    IntoElement, MouseButton, ParentElement, PathPromptOptions, Render, SharedString,
     StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px,
 };
 use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, TextDecoration, TextDecorationCollection};
@@ -43,7 +43,6 @@ const REVEAL_FOR: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
-    Timeline,
     Notes,
     Tasks,
     Loops,
@@ -132,19 +131,14 @@ pub struct Calepin {
     scribble: Option<Entity<Scribble>>,
     image_cache: HashMap<(String, i64), Arc<gpui::Image>>,
     toast: Option<(String, Instant)>,
-    /// The timeline, drawn as a virtual list (only what's on screen):
-    /// its rows (month headers and cards), and a key to know when to rebuild.
-    timeline_list: gpui::ListState,
-    /// The compact timeline's month scrubber: its last measured bounds, and
-    /// where the finger/mouse is while dragging it (fraction from the top).
-    timeline_scrub: std::rc::Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
-    timeline_drag: Option<f32>,
     /// The notes list, drawn as a virtual list: its ids and a key to rebuild.
     list_state: gpui::ListState,
     list_ids: std::rc::Rc<Vec<String>>,
     list_key: u64,
-    timeline_rows: std::rc::Rc<Vec<TimelineRow>>,
-    timeline_key: u64,
+    /// The clock toggle: the list as a timeline (a blue line, the days), and
+    /// when it was last flipped (its slide in or out is drawn from that).
+    timeline_on: bool,
+    timeline_at: Instant,
     /// Serving, announcing and pulling (src/sync.rs); started once.
     sync: Option<calepin::sync::Node>,
     sync_applied: usize,
@@ -192,8 +186,21 @@ pub struct Calepin {
     /// for the frosted copy under the phone drawer.
     row_rects: std::rc::Rc<std::cell::RefCell<Vec<(gpui::Bounds<gpui::Pixels>, bool)>>>,
     drawer_frame: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
-    /// Where the timeline cards landed this frame (the bottom bar's frost copies them).
-    card_rects: std::rc::Rc<std::cell::RefCell<Vec<gpui::Bounds<gpui::Pixels>>>>,
+}
+
+/// The clock's slide, in seconds.
+const TIMELINE_SLIDE: f32 = 0.28;
+
+trait TapSort {
+    fn tap_sort(self, on: bool) -> Self;
+}
+impl TapSort for Vec<&Note> {
+    fn tap_sort(mut self, on: bool) -> Self {
+        if on {
+            self.sort_by(|a, b| b.modified.cmp(&a.modified));
+        }
+        self
+    }
 }
 
 fn fmt_int(n: usize) -> String {
@@ -223,10 +230,6 @@ const MONTHS: [&str; 12] =
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const JOURS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
 const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-
-fn month_label(y: i32, m: u32) -> String {
-    if is_english() { format!("{} {y}", MONTHS[m as usize - 1]) } else { format!("{} {y}", MOIS[m as usize - 1]) }
-}
 
 fn day_label(d: chrono::NaiveDate) -> String {
     use chrono::Datelike;
@@ -382,7 +385,7 @@ impl Calepin {
             images: HashMap::new(),
             tags,
             folders: vec![],
-            view: View::Timeline,
+            view: View::Notes,
             filter: Filter::All,
             task_filter: TaskFilter::Todo,
             loops: Vec::new(),
@@ -408,14 +411,11 @@ impl Calepin {
             scribble: None,
             image_cache: HashMap::new(),
             toast: None,
-            timeline_list: gpui::ListState::new(0, gpui::ListAlignment::Top, px(600.)),
-            timeline_scrub: Default::default(),
-            timeline_drag: None,
             list_state: gpui::ListState::new(0, gpui::ListAlignment::Top, px(600.)),
             list_ids: Default::default(),
             list_key: 0,
-            timeline_rows: Default::default(),
-            timeline_key: 0,
+            timeline_on: false,
+            timeline_at: Instant::now() - std::time::Duration::from_secs(5),
             sync: None,
             sync_applied: 0,
             claude: calepin::claude_link::status(),
@@ -446,7 +446,6 @@ impl Calepin {
             editor_frame: Default::default(),
             row_rects: Default::default(),
             drawer_frame: Default::default(),
-            card_rects: Default::default(),
         };
         this.reload(cx);
         this.score.shown = this.score.words as f64;
@@ -649,9 +648,9 @@ impl Calepin {
             Ok("trash") => self.view = View::Trash,
             _ => {}
         }
-        // CALEPIN_SCRUB=0.4: the compact timeline's scrubber, held at 40 %.
-        if let Some(f) = std::env::var("CALEPIN_SCRUB").ok().and_then(|v| v.parse::<f32>().ok()) {
-            self.timeline_drag = Some(f.clamp(0., 1.));
+        if std::env::var("CALEPIN_TIMELINE").as_deref() == Ok("1") {
+            self.timeline_on = true;
+            cx.notify();
         }
         if std::env::var("CALEPIN_TAB").as_deref() == Ok("due") {
             self.list_tab = ListTab::Due;
@@ -1248,7 +1247,6 @@ impl Calepin {
     fn render_phone_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let in_note = self.view == View::Notes && self.phone_note && self.selected.is_some();
         let title: SharedString = match self.view {
-            View::Timeline => tr("Ligne du temps", "Timeline").into(),
             View::Tasks => tr("Tâches", "Tasks").into(),
             View::Loops => tr("Boucles ouvertes", "Open loops").into(),
             View::Photos => tr("Photos", "Photos").into(),
@@ -1400,13 +1398,6 @@ impl Calepin {
                             .on_click(cx.listener(|this, _, window, cx| this.new_note(window, cx))),
                     ),
             )
-            .child(self.nav_item("nav-temps", "gallery-vertical-end", tr("Ligne du temps", "Timeline").into(), None, v == View::Timeline).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.save_now(cx);
-                    this.view = View::Timeline;
-                    cx.notify();
-                }),
-            ))
             .child(
                 self.nav_item("nav-notes", "notebook", tr("Toutes les notes", "All notes").into(), Some(self.notes.len()), all_active)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1512,11 +1503,20 @@ impl Calepin {
                 Filter::Folder(f) => &n.folder == f || n.folder.starts_with(&format!("{f}/")),
             })
             .filter(|n| q.is_empty() || n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q))
-            .collect()
+            .collect::<Vec<_>>()
+            // As a timeline: strictly newest first (the pinned ones take their place).
+            .tap_sort(self.timeline_on)
+    }
+
+    /// How far the timeline is drawn in (0 = plain list, 1 = timeline), eased.
+    fn timeline_t(&self) -> f32 {
+        let t = (self.timeline_at.elapsed().as_secs_f32() / TIMELINE_SLIDE).min(1.);
+        let e = 1. - (1. - t).powi(3);
+        if self.timeline_on { e } else { 1. - e }
     }
 
     /// One note of the list.
-    fn note_row(&mut self, i: usize, n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
+    fn note_row(&mut self, i: usize, n: &Note, tl: f32, cx: &mut Context<Self>) -> impl IntoElement {
             let active = self.selected.as_deref() == Some(n.id.as_str());
             let id = n.id.clone();
             // The first line of real text (not the title again, not the tasks: counted apart).
@@ -1529,9 +1529,10 @@ impl Calepin {
             let more = pics.len().saturating_sub(4);
             let thumbs: Vec<Arc<gpui::Image>> = pics.iter().take(4).filter_map(|p| self.image_handle(p)).collect();
         let n = n;
-        div().pb(px(if i + 1 == self.list_ids.len() { 12. } else { 6. })).child(
+        div().w_full().pb(px(if i + 1 == self.list_ids.len() { 12. } else { 6. })).child(
                 div()
                     .id(("note", i))
+                    .w_full()
                     .relative()
                     .child({
                         let rects = self.row_rects.clone();
@@ -1540,8 +1541,9 @@ impl Calepin {
                     .flex()
                     .flex_col()
                     .gap(px(3.))
-                    .px(px(12.))
-                    .py(px(9.))
+                    // A little smaller beside the timeline.
+                    .px(px(12. - 3. * tl))
+                    .py(px(9. - 2. * tl))
                     .rounded(radius(10.))
                     .cursor_pointer()
                     .when(active, |d| d.bg(th().selected))
@@ -1559,7 +1561,7 @@ impl Calepin {
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .whitespace_nowrap()
-                                    .text_size(px(14.))
+                                    .text_size(px(14. - tl))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(th().text_strong)
                                     .child({
@@ -1567,12 +1569,17 @@ impl Calepin {
                                         if t.is_empty() { tr("Nouvelle note", "New note").to_string() } else { t }
                                     }),
                             )
-                            .child(div().text_size(px(12.)).text_color(th().text_pale).child(short_date(n.modified))),
+                            // On the timeline the day is above: the hour is enough.
+                            .child(div().text_size(px(12.)).text_color(th().text_pale).child(if tl > 0.5 {
+                                local(n.modified).format("%H:%M").to_string()
+                            } else {
+                                short_date(n.modified)
+                            })),
                     )
                     .when(!preview.is_empty(), |d| {
                         d.child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(px(13. - tl))
                                 .text_color(th().preview)
                                 .overflow_hidden()
                                 .text_ellipsis()
@@ -1591,7 +1598,7 @@ impl Calepin {
                                 .children(thumbs.into_iter().map(|h| {
                                     div()
                                         .flex_none()
-                                        .size(px(40.))
+                                        .size(px(40. - 8. * tl))
                                         .rounded(radius(6.))
                                         .overflow_hidden()
                                         .bg(th().surface)
@@ -1685,12 +1692,87 @@ impl Calepin {
             self.list_ids = std::rc::Rc::new(ids);
         }
         let ids = self.list_ids.clone();
-        let item = cx.processor(move |this: &mut Self, i: usize, _window, cx| -> AnyElement {
+        let item = cx.processor(move |this: &mut Self, i: usize, window: &mut Window, cx| -> AnyElement {
             let Some(n) = ids.get(i).and_then(|id| this.notes.iter().find(|n| &n.id == id)).cloned() else {
                 return div().into_any_element();
             };
             let last = i + 1 == ids.len();
-            div().when(last, |d| d.pb(px(UNDER_BAR))).child(this.note_row(i, &n, cx)).into_any_element()
+            let tl = this.timeline_t();
+            if this.timeline_at.elapsed().as_secs_f32() < TIMELINE_SLIDE {
+                window.request_animation_frame();
+            }
+            let row = this.note_row(i, &n, tl, cx).into_any_element();
+            if tl <= 0. {
+                return div().when(last, |d| d.pb(px(UNDER_BAR))).child(row).into_any_element();
+            }
+            // The timeline: a blue line down the left, a dot per note, the day
+            // above its first note. It slides in, the cards giving it room.
+            let day = local(n.modified).date_naive();
+            let first = i == 0
+                || ids
+                    .get(i - 1)
+                    .and_then(|id| this.notes.iter().find(|p| &p.id == id))
+                    .is_none_or(|p| local(p.modified).date_naive() != day);
+            let blue = th().accent;
+            let gutter = 24. * tl;
+            let line = |top: f32| {
+                div().absolute().top(px(top)).bottom_0().left(px(gutter / 2. - 1.)).w(px(2.)).bg(alpha(blue, 0.75 * tl))
+            };
+            div()
+                .w_full()
+                .when(last, |d| d.pb(px(UNDER_BAR)))
+                .flex()
+                .flex_col()
+                .when(first, |d| {
+                    d.child(
+                        div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .h(px(30.))
+                            .pt(px(if i == 0 { 0. } else { 4. }))
+                            // The line runs on through the day (from the first day's ring down).
+                            .child(line(if i == 0 { 15. } else { 0. }))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left(px(gutter / 2. - 6.))
+                                    .top(px(if i == 0 { 9. } else { 11. }))
+                                    .size(px(12.))
+                                    .rounded(round())
+                                    .border_2()
+                                    .border_color(alpha(blue, tl))
+                                    .bg(th().main),
+                            )
+                            .child(
+                                div()
+                                    .pl(px(gutter + 4.))
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(alpha(blue, tl))
+                                    .child(day_label(day)),
+                            ),
+                    )
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .relative()
+                        .flex()
+                        .child(line(0.))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(gutter / 2. - 4.))
+                                .top(px(13.))
+                                .size(px(8.))
+                                .rounded(round())
+                                .bg(alpha(blue, tl)),
+                        )
+                        .child(div().w(px(gutter)).flex_none())
+                        .child(div().flex_1().min_w(px(0.)).flex().flex_col().child(row)),
+                )
+                .into_any_element()
         });
         let rects = self.row_rects.clone();
         let mut list = div()
@@ -1760,6 +1842,23 @@ impl Calepin {
                 }),
             ));
         let body: AnyElement = if tab == ListTab::Due { self.render_due(cx) } else { list.into_any_element() };
+        // The clock: the list as a timeline (blue while on).
+        let on = self.timeline_on;
+        let clock = div()
+            .id("horloge")
+            .p(px(6.))
+            .rounded(radius(8.))
+            .cursor_pointer()
+            .when(on, |d| d.bg(alpha(th().accent, 0.18)))
+            .hover(|s| s.bg(th().hover))
+            .child(icon("clock", 17., if on { th().accent } else { th().icon }))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.timeline_on = !this.timeline_on;
+                // Mid-slide, it turns back from where it is.
+                let t = (this.timeline_at.elapsed().as_secs_f32() / TIMELINE_SLIDE).min(1.);
+                this.timeline_at = Instant::now() - std::time::Duration::from_secs_f32((1. - t) * TIMELINE_SLIDE);
+                cx.notify();
+            }));
         let compact = self.compact;
         div()
             .flex()
@@ -1780,7 +1879,14 @@ impl Calepin {
                     .child(tabs)
                     .when(tab == ListTab::Notes, |d| {
                         // Lined up with the notes' titles below.
-                        d.child(div().pl(px(12.)).text_size(px(17.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(header))
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().pl(px(12.)).text_size(px(17.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(header))
+                                .child(clock),
+                        )
                             .child(
                                 field()
                                     .flex()
@@ -2279,366 +2385,6 @@ impl Calepin {
             .into_any_element()
     }
 
-    // ---------------------------------------------------------- render: timeline
-
-    fn render_timeline(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        use chrono::Datelike;
-        use std::hash::{Hash, Hasher};
-        // Newest first, without copying the notes.
-        let mut order: Vec<usize> = (0..self.notes.len()).collect();
-        order.sort_by(|&a, &b| self.notes[b].modified.cmp(&self.notes[a].modified));
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        for &i in &order {
-            self.notes[i].id.hash(&mut h);
-            self.notes[i].modified.hash(&mut h);
-        }
-        let key = h.finish();
-        if key != self.timeline_key || self.timeline_rows.is_empty() != order.is_empty() {
-            // Month header, then each card (the first of its day carries the day).
-            let mut rows = Vec::new();
-            let mut last_month = None;
-            let mut last_day = None;
-            for &i in &order {
-                let n = &self.notes[i];
-                let d = local(n.modified).date_naive();
-                let m = (d.year(), d.month());
-                if last_month != Some(m) {
-                    rows.push(TimelineRow::Month(m.0, m.1));
-                    last_month = Some(m);
-                    last_day = None;
-                }
-                let first = last_day != Some(d);
-                last_day = Some(d);
-                rows.push(TimelineRow::Card { id: n.id.clone(), day: first.then_some(d) });
-            }
-            self.timeline_rows = std::rc::Rc::new(rows);
-            self.timeline_key = key;
-            self.timeline_list.reset(self.timeline_rows.len());
-        }
-        if order.is_empty() {
-            return div()
-                .size_full()
-                .p(px(36.))
-                .text_color(th().text_pale)
-                .child(tr("Rien encore. Écris ta première note!", "Nothing yet. Write your first note!"))
-                .into_any_element();
-        }
-
-        let compact = self.compact;
-        let pad = px(if compact { 14. } else { 36. });
-        let rows = self.timeline_rows.clone();
-        let item = cx.processor(move |this: &mut Self, ix: usize, _window, cx| -> AnyElement {
-            let Some(row) = rows.get(ix) else { return div().into_any_element() };
-            let body = match row {
-                TimelineRow::Month(y, m) => div()
-                    .pt(px(if ix == 0 { 0. } else { 26. }))
-                    .pb(px(14.))
-                    .text_size(px(22.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(th().text_strong)
-                    .child(month_label(*y, *m))
-                    .into_any_element(),
-                TimelineRow::Card { id, day } => {
-                    let Some(n) = this.notes.iter().find(|n| &n.id == id).cloned() else { return div().into_any_element() };
-                    let label = day.map(day_label);
-                    let card = this.timeline_card(ix, &n, cx).into_any_element();
-                    if compact {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .pb(px(10.))
-                            .when_some(label, |d, l| d.child(div().text_size(px(13.)).text_color(th().text_pale).child(l)))
-                            .child(card)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .flex()
-                            .gap(px(18.))
-                            .child(
-                                div()
-                                    .w(px(120.))
-                                    .flex_none()
-                                    .pt(px(if day.is_some() { 10. } else { 0. }))
-                                    .text_size(px(13.))
-                                    .text_color(th().text_pale)
-                                    .children(label),
-                            )
-                            // The day's line runs along its cards.
-                            .child(div().flex_1().min_w(px(0.)).border_l_2().border_color(th().rule).pl(px(18.)).pb(px(10.)).child(card))
-                            .into_any_element()
-                    }
-                }
-            };
-            let last = ix + 1 == rows.len();
-            // The last row leaves room so the cards scroll under the floating bar.
-            div().px(pad).when(ix == 0, |d| d.pt(px(if compact { 16. } else { 24. }))).when(last, |d| d.pb(px(UNDER_BAR))).child(body).into_any_element()
-        });
-        let cards = self.card_rects.clone();
-        let column = div()
-            .relative()
-            .flex_1()
-            .min_w(px(0.))
-            .h_full()
-            // Cards record where they land (for the bottom bar's frost); this clears first.
-            .child(gpui::canvas(move |_, _, _| cards.borrow_mut().clear(), |_, _, _, _| {}).absolute().size_0())
-            .child(gpui::list(self.timeline_list.clone(), item).size_full());
-
-        // The month scrubber on the right: click to jump.
-        let mut scrub = div().id("mois").flex().flex_col().w(px(130.)).flex_none().h_full().overflow_y_scroll().pt(px(24.)).pb(px(UNDER_BAR)).pr(px(12.)).gap(px(2.));
-        let mut last_year = None;
-        let rows = self.timeline_rows.clone();
-        for (row_ix, row) in rows.iter().enumerate() {
-            let TimelineRow::Month(y, m) = row else { continue };
-            let (y, m) = (*y, *m);
-            if last_year != Some(y) {
-                scrub = scrub.child(div().pt(px(8.)).pb(px(2.)).text_size(px(12.)).font_weight(FontWeight::BOLD).text_color(th().text_pale).child(y.to_string()));
-                last_year = Some(y);
-            }
-            let count = rows[row_ix + 1..].iter().take_while(|r| matches!(r, TimelineRow::Card { .. })).count();
-            const ABR: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
-            let name = if is_english() { MONTHS[m as usize - 1][..3].to_string() } else { ABR[m as usize - 1].to_string() };
-            scrub = scrub.child(
-                div()
-                    .id(("mois", row_ix))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .py(px(3.))
-                    .rounded(radius(6.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(th().hover))
-                    .child(div().flex_1().text_size(px(13.)).text_color(th().text).child(name))
-                    // A bar whose length shows how busy the month was.
-                    .child(div().h(px(4.)).w(px((count as f32 * 4.).min(48.))).rounded(round()).bg(th().accent))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.timeline_list.scroll_to(gpui::ListOffset { item_ix: row_ix, offset_in_item: px(0.) });
-                        cx.notify();
-                    })),
-            );
-        }
-        if compact {
-            if let (Some(f), true) = (self.timeline_drag, self.timeline_list.logical_scroll_top().item_ix == 0) {
-                let total = self.timeline_rows.len().max(2) - 1;
-                self.timeline_list.scroll_to(gpui::ListOffset { item_ix: (f * total as f32).round() as usize, offset_in_item: px(0.) });
-            }
-            return self.compact_timeline(column, cx);
-        }
-        div().flex().size_full().child(column).child(scrub).into_any_element()
-    }
-
-    /// Compact timeline: the list with a Google Photos-like scrubber along the
-    /// right edge (blue month lines, longer when the month was busy; a dot per
-    /// year). Press or drag on it: the list follows, a bubble names the month.
-    fn compact_timeline(&mut self, column: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
-        let rows = self.timeline_rows.clone();
-        let total = rows.len().max(2) as f32 - 1.;
-        let months: Vec<(usize, i32, u32, usize)> = rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| match r {
-                TimelineRow::Month(y, m) => {
-                    let n = rows[i + 1..].iter().take_while(|r| matches!(r, TimelineRow::Card { .. })).count();
-                    Some((i, *y, *m, n))
-                }
-                _ => None,
-            })
-            .collect();
-        let most = months.iter().map(|m| m.3).max().unwrap_or(1).max(1) as f32;
-        let dragging = self.timeline_drag;
-        let pos = dragging.unwrap_or(self.timeline_list.logical_scroll_top().item_ix as f32 / total).clamp(0., 1.);
-        let current = {
-            let target = (pos * total) as usize;
-            months.iter().rev().find(|m| m.0 <= target).or(months.first()).copied()
-        };
-        let active = dragging.is_some();
-        let bounds = self.timeline_scrub.clone();
-
-        let mut strip = div()
-            .id("glissiere")
-            .relative()
-            .flex_none()
-            .w(px(if active { 44. } else { 26. }))
-            .h_full()
-            .cursor(gpui::CursorStyle::ResizeUpDown)
-            .child(
-                gpui::canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.scrub_to(e.position.y, cx)));
-        let mut year = None;
-        let inner = |f: f32| gpui::relative(0.03 + f * 0.94);
-        for &(ix, y, _, n) in &months {
-            let f = ix as f32 / total;
-            let near = active && current.map(|c| c.0) == Some(ix);
-            let len = (4. + n as f32 / most * 14.).min(if active { 38. } else { 20. });
-            strip = strip.child(
-                div()
-                    .absolute()
-                    .top(inner(f))
-                    .right(px(3.))
-                    .w(px(len))
-                    .h(px(if near { 3. } else { 1.5 }))
-                    .rounded(round())
-                    .bg(if near { th().tag } else { alpha(th().accent, if active { 0.9 } else { 0.55 }) }),
-            );
-            if year != Some(y) {
-                year = Some(y);
-                strip = strip.child(div().absolute().top(inner(f)).right(px(1.)).size(px(4.)).rounded(round()).bg(th().text_pale));
-            }
-        }
-        // The thumb: where you are.
-        strip = strip.child(
-            div()
-                .absolute()
-                .top(inner(pos))
-                .mt(px(-14.))
-                .right(px(0.))
-                .w(px(6.))
-                .h(px(28.))
-                .rounded(radius(3.))
-                .bg(if active { th().text_strong } else { th().accent }),
-        );
-
-        div()
-            .id("ligne-compacte")
-            .relative()
-            .flex()
-            .size_full()
-            .child(column)
-            .child(strip)
-            .when_some(current.filter(|_| active), |d, (_, y, m, n)| {
-                let name = if is_english() { MONTHS[m as usize - 1].to_string() } else { { let m = MOIS[m as usize - 1]; let mut c = m.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() } };
-                let notes = if is_english() { format!("{y} · {n} notes") } else { format!("{y} · {n} note{}", if n > 1 { "s" } else { "" }) };
-                d.child(
-                    div()
-                        .absolute()
-                        .top(inner(pos))
-                        .mt(px(-22.))
-                        .right(px(56.))
-                        .flex()
-                        .flex_col()
-                        .items_end()
-                        .px(px(16.))
-                        .py(px(8.))
-                        .rounded(radius(18.))
-                        .bg(th().accent_fill)
-                        .shadow(shadow_lg())
-                        .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).text_color(th().on_accent).child(name))
-                        .child(div().text_size(px(12.)).text_color(alpha(th().on_accent, 0.85)).child(notes)),
-                )
-            })
-            // While dragging, follow the mouse anywhere over the timeline.
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                // The release (mouse up, here or outside) ends the drag.
-                if this.timeline_drag.is_some() {
-                    this.scrub_to(e.position.y, cx);
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.timeline_drag = None;
-                cx.notify();
-            }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                this.timeline_drag = None;
-                cx.notify();
-            }))
-            .into_any_element()
-    }
-
-    fn scrub_to(&mut self, y: Pixels, cx: &mut Context<Self>) {
-        let b = self.timeline_scrub.get();
-        let h = f32::from(b.size.height) * 0.94;
-        if h <= 0. {
-            return;
-        }
-        let f = ((f32::from(y - b.origin.y) - f32::from(b.size.height) * 0.03) / h).clamp(0., 1.);
-        self.timeline_drag = Some(f);
-        let total = self.timeline_rows.len().max(2) - 1;
-        self.timeline_list.scroll_to(gpui::ListOffset { item_ix: (f * total as f32).round() as usize, offset_in_item: px(0.) });
-        cx.notify();
-    }
-
-    fn timeline_card(&mut self, ix: usize, n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
-        let id = n.id.clone();
-        let body = calepin::mcp::redact(n);
-        let lines: Vec<String> = body
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with("![") && !l.starts_with('#') || l.starts_with("#") && !l.starts_with("# "))
-            .take(3)
-            .map(|l| l.chars().take(140).collect())
-            .collect();
-        let tags = analysis::hashtags(&n.body);
-        let tasks = analysis::tasks(&n.body);
-        let thumbs: Vec<Arc<gpui::Image>> =
-            self.images.get(&n.id).cloned().unwrap_or_default().iter().take(4).filter_map(|i| self.image_handle(i)).collect();
-        let words = analysis::word_count(&n.body);
-        let rects = self.card_rects.clone();
-        div()
-            .id(("carte", ix))
-            .relative()
-            .child(gpui::canvas(move |b, _, _| rects.borrow_mut().push(b), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
-            .flex()
-            .gap(px(14.))
-            .p(px(14.))
-            .rounded(radius(12.))
-            .bg(th().surface).shadow(frame(false))
-            .cursor_pointer()
-            .hover(|s| s.bg(th().selected))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(th().text_strong).child({
-                                let t = n.display_title();
-                                if t.is_empty() { tr("Nouvelle note", "New note").to_string() } else { t }
-                            }))
-                            .child(div().text_size(px(12.)).text_color(th().text_pale).child(local(n.modified).format("%H:%M").to_string())),
-                    )
-                    .children(lines.into_iter().map(|l| {
-                        div().text_size(px(13.)).text_color(th().preview).overflow_hidden().text_ellipsis().whitespace_nowrap().child(l)
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(8.))
-                            .pt(px(4.))
-                            .text_size(px(11.))
-                            .children(tags.into_iter().take(6).map(|t| div().text_color(th().tag).child(format!("#{t}"))))
-                            .when(!n.folder.is_empty(), |d| d.child(div().text_color(th().text_pale).child(n.folder.clone())))
-                            .when(!tasks.is_empty(), |d| {
-                                d.child(div().text_color(th().success).child(format!(
-                                    "✓ {}/{}",
-                                    tasks.iter().filter(|t| t.done).count(),
-                                    tasks.len()
-                                )))
-                            })
-                            .child(div().text_color(th().text_pale).child(trs(format!("{words} mots"), format!("{words} words")))),
-                    ),
-            )
-            .when(!thumbs.is_empty(), |d| {
-                d.child(div().flex().gap(px(6.)).children(thumbs.into_iter().map(|h| {
-                    div().w(px(84.)).h(px(64.)).rounded(radius(8.)).overflow_hidden().child(img(h).size_full().object_fit(gpui::ObjectFit::Cover))
-                })))
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.filter = Filter::All;
-                this.open(&id, window, cx)
-            }))
-    }
-
     // ---------------------------------------------------------- render: tasks
 
     fn render_tasks(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -3101,8 +2847,7 @@ impl Calepin {
         // the note rows or timeline cards, redrawn as soft blobs at the
         // positions they were laid out at in this very frame.
         let rows = (self.view == View::Notes && !(narrow && self.phone_note)).then(|| self.row_rects.clone());
-        let cards = (self.view == View::Timeline).then(|| self.card_rects.clone());
-        let (base, sel, strong, text, card, row_c) = (th().main, alpha(th().selected, 0.9), alpha(th().text_strong, 0.45), alpha(th().text, 0.25), th().surface, th().list);
+        let (base, sel, strong, text, row_c) = (th().main, alpha(th().selected, 0.9), alpha(th().text_strong, 0.45), alpha(th().text, 0.25), th().list);
         let frost = gpui::canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -3125,14 +2870,6 @@ impl Calepin {
                         blob(window, x, y, b.size.width, b.size.height, if *active { sel } else { row_c }, 16.);
                         blob(window, x + px(12.), y + px(10.), (b.size.width - px(24.)).min(px(150.)), px(14.), strong, 14.);
                         blob(window, x + px(12.), y + px(34.), b.size.width - px(24.), px(12.), text, 14.);
-                    }
-                }
-                if let Some(cards) = &cards {
-                    for b in cards.borrow().iter() {
-                        let (x, y) = (b.origin.x, b.origin.y);
-                        blob(window, x, y, b.size.width, b.size.height, card, 14.);
-                        blob(window, x + px(16.), y + px(16.), (b.size.width - px(32.)).min(px(180.)), px(14.), strong, 14.);
-                        blob(window, x + px(16.), y + px(40.), b.size.width - px(32.), px(12.), text, 14.);
                     }
                 }
             },
@@ -3275,13 +3012,6 @@ fn check_all_row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
 
 gpui::actions!(calepin, [NewNote, FocusSearch]);
 
-/// One row of the timeline's virtual list.
-enum TimelineRow {
-    Month(i32, u32),
-    /// A note's card; `day` is set on the first card of its day.
-    Card { id: String, day: Option<chrono::NaiveDate> },
-}
-
 /// The app icon on its white tile (assets/icon/calepin-mono-*.png), for the title bar.
 /// The XDG autostart entry (~/.config/autostart/calepin.desktop).
 fn autostart_path() -> Option<std::path::PathBuf> {
@@ -3399,7 +3129,6 @@ impl Render for Calepin {
         }
         let started = std::time::Instant::now();
         let main: AnyElement = match self.view {
-            View::Timeline => self.render_timeline(cx),
             View::Tasks => self.render_tasks(cx),
             View::Loops => self.render_loops(cx),
             View::Photos => self.render_photos(cx),
