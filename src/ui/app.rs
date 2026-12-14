@@ -1516,12 +1516,18 @@ impl Calepin {
     }
 
     /// One note of the list.
-    fn note_row(&self, i: usize, n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
+    fn note_row(&mut self, i: usize, n: &Note, cx: &mut Context<Self>) -> impl IntoElement {
             let active = self.selected.as_deref() == Some(n.id.as_str());
             let id = n.id.clone();
-            let preview: String = n.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect();
+            // The first line of real text (not the title again, not the tasks: counted apart).
+            let preview = analysis::preview_line(&n.title, &n.body);
             let preview = calepin::mcp::redact(&Note { body: preview, ..n.clone() });
             let tasks = analysis::tasks(&n.body);
+            let done = tasks.iter().filter(|t| t.done).count();
+            // Its pictures, as small thumbnails (four at most, then « +n »).
+            let pics: Vec<ImageInfo> = self.images.get(&n.id).cloned().unwrap_or_default().into_iter().filter(|p| !p.deleted).collect();
+            let more = pics.len().saturating_sub(4);
+            let thumbs: Vec<Arc<gpui::Image>> = pics.iter().take(4).filter_map(|p| self.image_handle(p)).collect();
         let n = n;
         div().pb(px(if i + 1 == self.list_ids.len() { 12. } else { 0. })).child(
                 div()
@@ -1563,34 +1569,95 @@ impl Calepin {
                             )
                             .child(div().text_size(px(12.)).text_color(th().text_pale).child(short_date(n.modified))),
                     )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(th().preview)
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .child(preview),
-                    )
-                    .when(!tasks.is_empty() || !n.folder.is_empty(), |d| {
+                    .when(!preview.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(th().preview)
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                .child(preview),
+                        )
+                    })
+                    // At a glance: the pictures, then the tasks' progress and the folder.
+                    .when(!thumbs.is_empty(), |d| {
                         d.child(
                             div()
                                 .flex()
+                                .items_center()
+                                .gap(px(5.))
+                                .pt(px(2.))
+                                .children(thumbs.into_iter().map(|h| {
+                                    div()
+                                        .flex_none()
+                                        .size(px(40.))
+                                        .rounded(radius(6.))
+                                        .overflow_hidden()
+                                        .bg(th().surface)
+                                        .child(img(h).size_full().object_fit(gpui::ObjectFit::Cover))
+                                }))
+                                .when(more > 0, |d| {
+                                    d.child(
+                                        div()
+                                            .flex_none()
+                                            .size(px(40.))
+                                            .rounded(radius(6.))
+                                            .bg(th().surface)
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(12.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(th().text_pale)
+                                            .child(format!("+{more}")),
+                                    )
+                                }),
+                        )
+                    })
+                    .when(!tasks.is_empty() || !n.folder.is_empty(), |d| {
+                        let all = !tasks.is_empty() && done == tasks.len();
+                        let tint = if all { th().success } else { th().accent };
+                        d.child(
+                            div()
+                                .flex()
+                                .items_center()
                                 .gap(px(10.))
+                                .pt(px(2.))
                                 .text_size(px(11.))
                                 .text_color(th().text_pale)
-                                .when(!n.folder.is_empty(), |d| {
-                                    d.child(div().flex().items_center().gap(px(4.)).child(icon("folder", 11., th().text_pale)).child(n.folder.clone()))
-                                })
                                 .when(!tasks.is_empty(), |d| {
+                                    let frac = done as f32 / tasks.len() as f32;
                                     d.child(
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(4.))
-                                            .child(icon("square-check", 11., th().text_pale))
-                                            .child(format!("{}/{}", tasks.iter().filter(|t| t.done).count(), tasks.len())),
+                                            .gap(px(6.))
+                                            .px(px(8.))
+                                            .py(px(2.))
+                                            .rounded(radius(99.))
+                                            .bg(alpha(tint, 0.14))
+                                            .child(icon("square-check", 12., tint))
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(tint)
+                                                    .child(format!("{} {}/{}", tr("Tâches", "Tasks"), done, tasks.len())),
+                                            )
+                                            // A small progress bar.
+                                            .child(
+                                                div()
+                                                    .w(px(36.))
+                                                    .h(px(4.))
+                                                    .rounded(radius(2.))
+                                                    .bg(alpha(tint, 0.25))
+                                                    .child(div().h_full().w(px(36. * frac)).rounded(radius(2.)).bg(tint)),
+                                            ),
                                     )
+                                })
+                                .when(!n.folder.is_empty(), |d| {
+                                    d.child(div().flex().items_center().gap(px(4.)).child(icon("folder", 11., th().text_pale)).child(n.folder.clone()))
                                 })
                         )
                     })

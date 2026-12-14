@@ -569,6 +569,35 @@ pub fn folder_for_tags(notes: &[(String, Vec<String>)], tags: &[String]) -> Opti
 }
 
 /// The title of a note: its explicit title, else its first non-empty line.
+/// The note list's preview: the first line of real text, not the title again,
+/// not a task (counted apart), not a picture, a rule or a lone hashtag line.
+pub fn preview_line(title: &str, body: &str) -> String {
+    let shown = display_title(title, body);
+    let norm = |t: &str| t.trim_start_matches(['#', '-', '*', ' ']).trim().trim_end_matches('…').to_lowercase();
+    let head = norm(&shown);
+    for l in body.lines() {
+        let t = l.trim();
+        if t.is_empty() || parse_checkbox(l).is_some() {
+            continue;
+        }
+        if t.starts_with("![") && t.contains("](calepin:") {
+            continue;
+        }
+        if t.chars().all(|c| matches!(c, '-' | '_' | '=' | '*' | '\u{2063}')) {
+            continue;
+        }
+        let n = norm(t);
+        if n.is_empty() || (!head.is_empty() && (n == head || n.starts_with(&head) && head.chars().count() >= 40)) {
+            continue;
+        }
+        if t.split_whitespace().all(|w| w.starts_with('#') && w.len() > 1) {
+            continue;
+        }
+        return t.trim_start_matches(['#', ' ']).chars().take(140).collect();
+    }
+    String::new()
+}
+
 pub fn display_title(title: &str, body: &str) -> String {
     if !title.trim().is_empty() {
         return title.trim().to_string();
@@ -579,6 +608,14 @@ pub fn display_title(title: &str, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_skips_title_tasks_and_pictures() {
+        assert_eq!(preview_line("", "# Jasette — VPS\nBut : que Jasette tienne\n- [ ] a"), "But : que Jasette tienne");
+        assert_eq!(preview_line("Achats", "Test\n- [x] Listerine\n- [ ] jus"), "Test");
+        assert_eq!(preview_line("Costco", "- [x] bouffe\n- [ ] lait"), "");
+        assert_eq!(preview_line("A", "![](calepin:abc123)\n\nVoir la photo #maison"), "Voir la photo #maison");
+    }
 
     #[test]
     fn finds_hashtags() {
