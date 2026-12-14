@@ -55,7 +55,7 @@ enum Essai {
         case "echeances": depot.onglet = .echeances
         case "taches": depot.vue = .taches
         case "boucles": depot.vue = .boucles
-        case "temps": depot.vue = .ligneDuTemps
+        case "temps": depot.horloge = true
         case "photos": depot.vue = .photos
         case "corbeille": depot.vue = .corbeille
         case "reglages": depot.vue = .reglages

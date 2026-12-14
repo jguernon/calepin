@@ -112,26 +112,26 @@ struct Repere: Equatable {
 /// Notes by month and day, as cards (the desktop's `render_timeline`, phone
 /// layout), with the month scrubber on the right edge.
 struct EcranLigneDuTemps: View {
-    @State private var depot = Depot.shared
+    let montrees: [Note]
     @State private var haut: String?
 
     var body: some View {
-        let (elements, reperes) = Self.construire(depot.notes)
+        let (elements, reperes) = Self.construire(montrees)
         ZStack(alignment: .trailing) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if elements.isEmpty {
-                        Text(t("Rien encore. Écris ta première note!")).foregroundStyle(P.textePale).padding(16)
+                        Text(t("Aucune note")).foregroundStyle(P.textePale).padding(16)
                     }
                     ForEach(elements) { e in
                         switch e {
                         case .mois(let a, let m):
-                            Text(moisLibelle(a, m).majuscule).font(P.police(22, weight: .bold)).foregroundStyle(P.texteFort)
-                                .padding(.top, 18).padding(.bottom, 10)
+                            Text(moisLibelle(a, m).majuscule).font(P.police(20, weight: .bold)).foregroundStyle(P.texteFort)
+                                .padding(.top, 14).padding(.bottom, 8).padding(.leading, 4)
                         case .jour(let j):
-                            Text(jourLibelle(j)).font(P.police(13)).foregroundStyle(P.textePale).padding(.top, 4).padding(.bottom, 6)
+                            Text(jourLibelle(j)).font(P.police(13, weight: .bold)).foregroundStyle(P.accent).padding(.top, 4).padding(.bottom, 6).padding(.leading, 4)
                         case .carte(let n):
-                            CarteTemps(n: n).padding(.bottom, 10)
+                            CarteTemps(n: n).padding(.bottom, 8)
                         }
                     }
                     Spacer().frame(height: 150)
@@ -145,7 +145,6 @@ struct EcranLigneDuTemps: View {
                 GlissiereMois(haut: $haut, elements: elements, reperes: reperes)
             }
         }
-        .background(P.fil)
     }
 
     static func construire(_ notes: [Note]) -> ([ElementTemps], [Repere]) {
@@ -188,17 +187,17 @@ struct CarteTemps: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(n.titreAffiche.isEmpty ? t("Nouvelle note") : n.titreAffiche)
-                        .font(P.police(16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
+                        .font(P.police(15, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
                     Spacer(minLength: 0)
                     Text(heure(n.modified)).font(P.police(12)).foregroundStyle(P.textePale)
                 }
                 ForEach(Array(lignes.enumerated()), id: \.offset) { _, l in
-                    Text(l).font(P.police(14)).foregroundStyle(P.apercu).lineLimit(1)
+                    Text(l).font(P.police(13)).foregroundStyle(P.apercu).lineLimit(1)
                 }
                 if !vignettes.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(Array(vignettes)) { i in
-                            Vignette(info: i, cote: 256).frame(width: 84, height: 64)
+                            Vignette(info: i, cote: 256).frame(width: 64, height: 48)
                                 .clipShape(Forme(r: 8))
                         }
                     }
@@ -213,7 +212,7 @@ struct CarteTemps: View {
                 .font(P.police(12))
                 .padding(.top, 4)
             }
-            .padding(14)
+            .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .carte(12)
         }

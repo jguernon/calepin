@@ -225,7 +225,7 @@ enum Icone {
     static let calendrier = "calendar.badge.clock"
     static let photos = "photo.on.rectangle"
     static let ajouterImage = "photo.badge.plus"
-    static let ligneDuTemps = "rectangle.stack"
+    static let horloge = "clock"
     static let reglages = "gearshape"
     static let copier = "doc.on.doc"
     static let oeil = "eye"

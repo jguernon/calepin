@@ -17,7 +17,15 @@ struct EcranListe: View {
                     }
                 }
                 if depot.onglet == .notes {
-                    Text(entete).font(P.police(18, weight: .bold)).foregroundStyle(P.texteFort).padding(.leading, 12)
+                    HStack {
+                        Text(entete).font(P.police(18, weight: .bold)).foregroundStyle(P.texteFort).lineLimit(1).padding(.leading, 12)
+                        Spacer()
+                        // The clock: the list as the timeline (blue while on).
+                        IconeBouton(icone: Icone.horloge, description: t("Ligne du temps"), teinte: depot.horloge ? P.accent : P.icone) {
+                            withAnimation(.easeOut(duration: 0.28)) { depot.horloge.toggle() }
+                        }
+                        .background(Circle().fill(depot.horloge ? P.accent.opacity(0.18) : .clear))
+                    }
                     ChampFiltre(texte: $depot.recherche)
                 }
             }
@@ -25,7 +33,12 @@ struct EcranListe: View {
             if depot.onglet == .echeances {
                 ListeEcheances(elements: elements)
             } else {
-                ListeNotes(notes: filtrees())
+                if depot.horloge {
+                    EcranLigneDuTemps(montrees: filtrees())
+                        .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity), removal: .opacity))
+                } else {
+                    ListeNotes(notes: filtrees()).transition(.opacity)
+                }
             }
         }
         .background(P.liste)

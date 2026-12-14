@@ -1,0 +1,2 @@
+• Timeline: a clock at the top of the notes list slides it in, with the months, the days and the scrubber on the right.
+• The separate « Timeline » view leaves the menu.

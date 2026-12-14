@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The screens of the drawer (the desktop's `View`).
-enum Vue: String { case ligneDuTemps, notes, taches, boucles, photos, corbeille, reglages }
+enum Vue: String { case notes, taches, boucles, photos, corbeille, reglages }
 
 /// The note list's filter (the desktop's `Filter`).
 enum Filtre: Equatable {
@@ -39,6 +39,8 @@ final class Depot {
 
     // ---- navigation
     var vue: Vue = .notes
+    /// The clock in the notes list: the list shown as the timeline (months, days, the month scrubber).
+    var horloge = false
     var filtre: Filtre = .toutes
     var onglet: Onglet = .notes
     var filtreTaches: FiltreTaches = .aFaire

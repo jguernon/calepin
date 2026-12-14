@@ -1,0 +1,2 @@
+• Ligne du temps : une horloge en haut de la liste des notes la fait glisser en place, avec les mois, les jours et la glissière à droite.
+• La vue « Ligne du temps » quitte le menu.

@@ -24,7 +24,6 @@ struct AppView: View {
                     } else {
                         switch depot.vue {
                         case .notes: EcranListe()
-                        case .ligneDuTemps: EcranLigneDuTemps()
                         case .taches: EcranTaches()
                         case .boucles: EcranBoucles()
                         case .photos: EcranPhotos()
@@ -69,7 +68,6 @@ struct AppView: View {
 
     private var titre: String {
         switch depot.vue {
-        case .ligneDuTemps: return t("Ligne du temps")
         case .taches: return t("Tâches")
         case .boucles: return t("Boucles ouvertes")
         case .photos: return t("Photos")
@@ -255,7 +253,6 @@ struct Tiroir: View {
         return VStack(alignment: .leading, spacing: 0) {
             Text("Calepin").font(P.police(21, weight: .bold)).foregroundStyle(P.texteFort)
                 .padding(.leading, 10).padding(.top, 16).padding(.bottom, 12)
-            ElementTiroir(icone: Icone.ligneDuTemps, libelle: t("Ligne du temps"), compte: nil, actif: v == .ligneDuTemps) { aller(.ligneDuTemps) }
             ElementTiroir(icone: Icone.carnet, libelle: t("Toutes les notes"), compte: depot.notes.count, actif: v == .notes && depot.filtre == .toutes) {
                 aller(.notes, .toutes)
             }
