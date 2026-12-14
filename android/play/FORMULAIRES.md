@@ -41,7 +41,7 @@ What the answers rest on, checked in the code and in the built AAB
 
 ## 1. Privacy policy
 
-URL: `https://jonathanguernon.net/calepin/confidentialite.html`
+URL: `https://jonathanguernon.net/calepin/privacy.html` (English only: Google rejected the bilingual French page as « not a valid privacy policy page », Dec 14, 2026)
 (English: `privacy.html`; Play takes one URL, so the French page should
 link to the English one).
 

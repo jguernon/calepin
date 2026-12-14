@@ -38,7 +38,7 @@ or screenshots.
 | Contact email (public, required) | guernon@gmail.com (same as Jasette) |
 | Phone | (leave empty) |
 | Website | https://jonathanguernon.net/calepin/ |
-| Privacy policy | https://jonathanguernon.net/calepin/confidentialite.html (Play takes one URL per app: make the French page link to `privacy.html` for English) |
+| Privacy policy | https://jonathanguernon.net/calepin/privacy.html (English; Google rejected the French page confidentialite.html on Dec 14, 2026, as it did for Jasette) |
 | Price | Free (a free app can never become paid) |
 | Countries | All, or at least Canada, the United States and France |
 
