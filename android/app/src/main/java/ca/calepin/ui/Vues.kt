@@ -199,8 +199,8 @@ fun EcranTaches() {
  *  with the month scrubber on the right edge: drag it to slide through the years. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EcranLigneDuTemps() {
-    val notes = Depot.notes.sortedByDescending { it.modified }
+fun EcranLigneDuTemps(montrees: List<Note>) {
+    val notes = montrees.sortedByDescending { it.modified }
     val mois = notes.groupBy { local(it.modified).let { d -> d.year to d.monthValue } }
     val etat = rememberLazyListState()
     // Where each month starts in the list, and how many items there are (for the scrubber).
@@ -214,19 +214,19 @@ fun EcranLigneDuTemps() {
         }
         r to i + 1
     }
-    Box(Modifier.fillMaxSize().background(P.fil)) {
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().ombreHaut(etat).padding(start = 14.dp, end = 30.dp), state = etat) {
-            if (notes.isEmpty()) item { Text(t("Rien encore. Écris ta première note!"), color = P.textePale, modifier = Modifier.padding(16.dp)) }
+            if (notes.isEmpty()) item { Text(t("Aucune note"), color = P.textePale, modifier = Modifier.padding(16.dp)) }
             for ((cle, ns) in mois) {
                 item(key = "m${cle.first}-${cle.second}") {
                     Text(
-                        moisLibelle(cle.first, cle.second).replaceFirstChar { it.uppercase() }, color = P.texteFort, fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 10.dp),
+                        moisLibelle(cle.first, cle.second).replaceFirstChar { it.uppercase() }, color = P.texteFort, fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp, start = 4.dp),
                     )
                 }
                 for ((jour, duJour) in ns.groupBy { local(it.modified).toLocalDate() }) {
                     item(key = "j$jour") {
-                        Text(jourLibelle(jour), color = P.textePale, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp, top = 4.dp))
+                        Text(jourLibelle(jour), color = P.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp, top = 4.dp, start = 4.dp))
                     }
                     items(duJour, key = { "c" + it.id }) { n -> CarteTemps(n) }
                 }
@@ -249,23 +249,23 @@ private fun CarteTemps(n: Note) {
     val taches = remember(n.body) { Analyse.taches(n.body) }
     val mots = remember(n.body) { Analyse.mots(n.body) }
     val vignettes = Depot.images[n.id].orEmpty().take(3)
-    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Column(
-            Modifier.weight(1f).carte(12.dp).clickable { Depot.ouvrir(n.id) }.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.weight(1f).carte(10.dp).clickable { Depot.ouvrir(n.id) }.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    n.titreAffiche.ifEmpty { t("Nouvelle note") }, color = P.texteFort, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    n.titreAffiche.ifEmpty { t("Nouvelle note") }, color = P.texteFort, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(heure(n.modified), color = P.textePale, fontSize = 12.sp)
             }
-            for (l in lignes) Text(l, color = P.apercu, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            for (l in lignes) Text(l, color = P.apercu, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (vignettes.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    for (i in vignettes) Vignette(i, Modifier.size(84.dp, 64.dp).clip(forme(8.dp)), cote = 256)
+                    for (i in vignettes) Vignette(i, Modifier.size(64.dp, 48.dp).clip(forme(6.dp)), cote = 256)
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {

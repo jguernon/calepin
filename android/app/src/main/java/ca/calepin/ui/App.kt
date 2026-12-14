@@ -1,7 +1,9 @@
 package ca.calepin.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -106,7 +108,6 @@ fun App() {
                         // The note stops above the bar (its text field scrolls on its own).
                         edition != null && note != null -> Box(Modifier.padding(bottom = marges.calculateBottomPadding())) { EcranNote(note, edition) }
                         Depot.vue == Vue.NOTES -> EcranListe()
-                        Depot.vue == Vue.LIGNE_DU_TEMPS -> EcranLigneDuTemps()
                         Depot.vue == Vue.TACHES -> EcranTaches()
                         Depot.vue == Vue.BOUCLES -> EcranBoucles()
                         Depot.vue == Vue.PHOTOS -> EcranPhotos()
@@ -125,7 +126,6 @@ fun App() {
 @Composable
 private fun BarrePrincipale() {
     val titre = when (Depot.vue) {
-        Vue.LIGNE_DU_TEMPS -> t("Ligne du temps")
         Vue.TACHES -> t("Tâches")
         Vue.BOUCLES -> t("Boucles ouvertes")
         Vue.PHOTOS -> t("Photos")
@@ -338,7 +338,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.ContenuTiroir() {
     Row(Modifier.padding(start = 10.dp, top = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Calepin", color = P.texteFort, fontSize = 21.sp, fontWeight = FontWeight.Bold)
     }
-    ElementTiroir(Icones.ligneDuTemps, t("Ligne du temps"), null, v == Vue.LIGNE_DU_TEMPS) { aller(Vue.LIGNE_DU_TEMPS) }
     ElementTiroir(Icones.carnet, t("Toutes les notes"), Depot.notes.size, v == Vue.NOTES && Depot.filtre == Filtre.Toutes) {
         aller(Vue.NOTES, Filtre.Toutes)
     }
@@ -408,11 +407,27 @@ private fun EcranListe() {
                     is Filtre.Tag -> "#${f.nom}"
                     is Filtre.Dossier -> f.chemin
                 }
-                Text(entete, color = P.texteFort, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        entete, color = P.texteFort, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp).weight(1f),
+                    )
+                    // The clock: the list as the timeline (blue while on).
+                    Box(Modifier.clip(formeRonde).background(if (Depot.horloge) P.accent.copy(alpha = 0.18f) else Color.Transparent)) {
+                        IconeBouton(Icones.horloge, t("Ligne du temps"), if (Depot.horloge) P.accent else P.icone) { Depot.horloge = !Depot.horloge }
+                    }
+                }
                 ChampFiltre(Depot.recherche) { Depot.recherche = it }
             }
         }
-        if (Depot.onglet == Onglet.ECHEANCES) ListeEcheances(elements) else ListeNotes()
+        if (Depot.onglet == Onglet.ECHEANCES) ListeEcheances(elements)
+        else AnimatedContent(
+            Depot.horloge, label = "horloge",
+            transitionSpec = {
+                (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { if (targetState) -it / 6 else it / 6 }) togetherWith
+                    fadeOut(tween(160))
+            },
+        ) { horloge -> if (horloge) EcranLigneDuTemps(filtrees()) else ListeNotes() }
     }
 }
 

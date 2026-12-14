@@ -9,7 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /** The screens of the drawer (the desktop's `View`). */
-enum class Vue { LIGNE_DU_TEMPS, NOTES, TACHES, BOUCLES, PHOTOS, CORBEILLE, REGLAGES }
+enum class Vue { NOTES, TACHES, BOUCLES, PHOTOS, CORBEILLE, REGLAGES }
 
 /** The note list's filter (the desktop's `Filter`). */
 sealed class Filtre {
@@ -52,6 +52,8 @@ object Depot {
 
     // ---- navigation
     var vue by mutableStateOf(Vue.NOTES)
+    /** The clock in the notes list: the list shown as the timeline (months, days, the month scrubber). */
+    var horloge by mutableStateOf(false)
     var filtre by mutableStateOf<Filtre>(Filtre.Toutes)
     var onglet by mutableStateOf(Onglet.NOTES)
     var filtreTaches by mutableStateOf(FiltreTaches.A_FAIRE)

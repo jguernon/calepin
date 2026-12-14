@@ -101,7 +101,7 @@ object Icones {
             "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21", cercle(9f, 9f, 2f),
         )
     }
-    val ligneDuTemps by lazy { icone("gallery-vertical-end", "M7 2h10", "M5 6h14", rect(3f, 10f, 18f, 12f, 2f)) }
+    val horloge by lazy { icone("clock", "M12 6v6l4 2", cercle(12f, 12f, 10f)) }
     val reglages by lazy {
         icone(
             "settings",
