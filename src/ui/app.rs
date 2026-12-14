@@ -1223,13 +1223,13 @@ impl Calepin {
                 inset: false,
             }])
         };
-        let mut layer = div().absolute().inset_0().bg(th().list);
+        let mut layer = div().absolute().inset_0().bg(th().main);
         if self.view == View::Notes && !self.phone_note {
             for (b, active) in self.row_rects.borrow().iter() {
                 let (x, y) = (b.origin.x - origin.x, b.origin.y - origin.y);
-                if *active {
-                    layer = layer.child(blob(x, y, b.size.width, b.size.height, super::theme::alpha(th().selected, 0.9), 16.));
-                }
+                // Each note is a card now.
+                let c = if *active { super::theme::alpha(th().selected, 0.9) } else { th().list };
+                layer = layer.child(blob(x, y, b.size.width, b.size.height, c, 16.));
                 layer = layer
                     .child(blob(x + px(12.), y + px(10.), (b.size.width - px(24.)).min(px(150.)), px(14.), super::theme::alpha(th().text_strong, 0.45), 14.))
                     .child(blob(x + px(12.), y + px(34.), b.size.width - px(24.), px(12.), super::theme::alpha(th().text, 0.25), 14.));
@@ -1529,7 +1529,7 @@ impl Calepin {
             let more = pics.len().saturating_sub(4);
             let thumbs: Vec<Arc<gpui::Image>> = pics.iter().take(4).filter_map(|p| self.image_handle(p)).collect();
         let n = n;
-        div().pb(px(if i + 1 == self.list_ids.len() { 12. } else { 0. })).child(
+        div().pb(px(if i + 1 == self.list_ids.len() { 12. } else { 6. })).child(
                 div()
                     .id(("note", i))
                     .relative()
@@ -1545,7 +1545,7 @@ impl Calepin {
                     .rounded(radius(10.))
                     .cursor_pointer()
                     .when(active, |d| d.bg(th().selected))
-                    .when(!active, |d| d.hover(|s| s.bg(th().hover)))
+                    .when(!active, |d| d.bg(th().list).hover(|s| s.bg(th().hover)))
                     .child(
                         div()
                             .flex()
@@ -1766,7 +1766,8 @@ impl Calepin {
             .flex_col()
             .map(|d| if compact { d.w_full() } else { d.w(px(330.)).flex_none() })
             .h_full()
-            .bg(th().list)
+            // The page's own color (black in dark): each note stands out as its own card.
+            .bg(th().main)
             .when(!compact, |d| d.shadow(super::theme::pane_rule()))
             .child(
                 div()
@@ -3101,7 +3102,7 @@ impl Calepin {
         // positions they were laid out at in this very frame.
         let rows = (self.view == View::Notes && !(narrow && self.phone_note)).then(|| self.row_rects.clone());
         let cards = (self.view == View::Timeline).then(|| self.card_rects.clone());
-        let (base, sel, strong, text, card) = (th().main, alpha(th().selected, 0.9), alpha(th().text_strong, 0.45), alpha(th().text, 0.25), th().surface);
+        let (base, sel, strong, text, card, row_c) = (th().main, alpha(th().selected, 0.9), alpha(th().text_strong, 0.45), alpha(th().text, 0.25), th().surface, th().list);
         let frost = gpui::canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -3121,9 +3122,7 @@ impl Calepin {
                 if let Some(rows) = &rows {
                     for (b, active) in rows.borrow().iter() {
                         let (x, y) = (b.origin.x, b.origin.y);
-                        if *active {
-                            blob(window, x, y, b.size.width, b.size.height, sel, 16.);
-                        }
+                        blob(window, x, y, b.size.width, b.size.height, if *active { sel } else { row_c }, 16.);
                         blob(window, x + px(12.), y + px(10.), (b.size.width - px(24.)).min(px(150.)), px(14.), strong, 14.);
                         blob(window, x + px(12.), y + px(34.), b.size.width - px(24.), px(12.), text, 14.);
                     }
