@@ -103,7 +103,7 @@ final class EcranTests: XCTestCase {
 
     /// The date scrubber ends above the bottom bar and the + button.
     func testTemps() {
-        lancer(["-essaiNouvelle", "Une note", "-essaiVue", "temps", "-essaiGlissiere", "1.0"])
+        lancer(["-essaiVue", "temps", "-essaiGlissiere", "1.0"])
         sleep(3)
         photo("temps")
     }
