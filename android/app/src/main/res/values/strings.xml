@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android itself shows: the widget picker and the icon's menu (the rest is in Langue.kt). -->
+<resources>
+    <string name="widget_note">Quick note</string>
+    <string name="widget_note_description">A +: write a note without opening Calepin</string>
+    <string name="widget_echeances">Due</string>
+    <string name="widget_echeances_description">Your tasks, the most urgent first</string>
+    <string name="widget_boucles">Open loops</string>
+    <string name="widget_boucles_description">What your notes promise, wait for or ask</string>
+    <string name="apercu_tache_1">Call the dentist</string>
+    <string name="apercu_date_1">📅 yesterday</string>
+    <string name="apercu_note_1">Home</string>
+    <string name="apercu_tache_2">Send the quote</string>
+    <string name="apercu_date_2">📅 tomorrow 5 PM</string>
+    <string name="apercu_note_2">Work</string>
+    <string name="apercu_boucle_1">Julie should get back to me about the cottage</string>
+    <string name="apercu_meta_1">Waiting · Julie</string>
+    <string name="apercu_boucle_2">I need to confirm the booking</string>
+    <string name="apercu_meta_2">Promised · Holidays</string>
+</resources>

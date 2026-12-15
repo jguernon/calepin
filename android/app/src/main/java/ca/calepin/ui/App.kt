@@ -481,22 +481,23 @@ fun elementsEcheances(notes: List<Note>, auj: LocalDate): List<ElementEcheance> 
         }
     }
 
+/** Its group: 0 overdue, 1 today, 2 tomorrow, 3 this week, 4 later, 5 no date, 6 done. */
+fun groupeEcheance(e: ElementEcheance, maintenant: LocalDateTime): Int {
+    if (e.faite) return 6
+    val auj = maintenant.toLocalDate()
+    val (d, _) = e.due?.let { Echeances.lire(it) } ?: return 5
+    return when {
+        Echeances.enRetard(e.due, maintenant) -> 0
+        d == auj -> 1
+        d == auj.plusDays(1) -> 2
+        !d.isAfter(auj.plusDays(7)) -> 3
+        else -> 4
+    }
+}
+
 @Composable
 private fun ListeEcheances(elements: List<ElementEcheance>) {
-    val auj = LocalDate.now()
     val maintenant = LocalDateTime.now()
-    val finSemaine = auj.plusDays(7)
-    fun groupe(e: ElementEcheance): Int {
-        if (e.faite) return 6
-        val (d, _) = e.due?.let { Echeances.lire(it) } ?: return 5
-        return when {
-            Echeances.enRetard(e.due, maintenant) -> 0
-            d == auj -> 1
-            d == auj.plusDays(1) -> 2
-            !d.isAfter(finSemaine) -> 3
-            else -> 4
-        }
-    }
     val titres = listOf(
         t("En retard") to P.danger,
         t("Aujourd'hui") to P.averti,
@@ -507,7 +508,7 @@ private fun ListeEcheances(elements: List<ElementEcheance>) {
         t("Fait") to P.succes,
     )
     val groupes = List(7) { mutableListOf<ElementEcheance>() }
-    elements.forEach { groupes[groupe(it)].add(it) }
+    elements.forEach { groupes[groupeEcheance(it, maintenant)].add(it) }
     val etat = rememberLazyListState()
     LazyColumn(Modifier.fillMaxSize().ombreHaut(etat).padding(horizontal = 14.dp), state = etat) {
         if (elements.isEmpty()) {

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long press on the app's icon: the quick note (it can be dragged to the home screen). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="note-rapide"
+        android:icon="@drawable/raccourci_note"
+        android:shortcutShortLabel="@string/widget_note">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="ca.calepin.NoteRapideActivity"
+            android:targetPackage="ca.calepin" />
+    </shortcut>
+</shortcuts>

@@ -25,6 +25,63 @@
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- The quick note, over the home screen (its widget, or a long press on the app's icon). -->
+        <activity
+            android:name=".NoteRapideActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Calepin.Rapide"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <!-- A tap in a list widget: settles the line, or opens its note. Never seen. -->
+        <activity
+            android:name=".WidgetActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <receiver
+            android:name=".WidgetNote"
+            android:exported="false"
+            android:label="@string/widget_note">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_note_info" />
+        </receiver>
+        <receiver
+            android:name=".WidgetEcheances"
+            android:exported="false"
+            android:label="@string/widget_echeances">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_echeances_info" />
+        </receiver>
+        <receiver
+            android:name=".WidgetBoucles"
+            android:exported="false"
+            android:label="@string/widget_boucles">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_boucles_info" />
+        </receiver>
+        <service
+            android:name=".WidgetListeService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
         <!-- The two launcher icons, as in Jasette: dark (default) or white,
              chosen in the settings (Icone.choisir enables one alias). -->
         <activity-alias
@@ -38,6 +95,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/raccourcis" />
         </activity-alias>
         <activity-alias
             android:name=".LanceurBlanc"
@@ -50,6 +110,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/raccourcis" />
         </activity-alias>
     </application>
 </manifest>

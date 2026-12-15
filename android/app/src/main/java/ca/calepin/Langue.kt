@@ -31,6 +31,7 @@ object Langue {
     fun choisir(valeur: String) {
         choix = valeur
         prefs?.edit()?.putString(CLE, valeur)?.apply()
+        Widgets.rafraichir()
     }
 
     /** Is the phone in French? (its locale, not the app's) */
@@ -50,6 +51,10 @@ object Langue {
 fun t(fr: String): String = if (!Langue.anglais) fr else ANGLAIS[fr] ?: fr
 
 private val ANGLAIS: Map<String, String> = mapOf(
+    "Note rapide" to "Quick note",
+    "Note enregistrée" to "Note saved",
+    "Rien à faire. Tes tâches s'affichent ici." to "Nothing to do. Your tasks show here.",
+    "Marquer fait" to "Mark done",
     "Adresses enregistrées" to "Addresses saved",
     "À faire" to "To do",
     "Ajouter" to "Add",

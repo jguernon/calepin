@@ -1,5 +1,6 @@
 package ca.calepin
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -16,7 +17,39 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         Depot.demarrer(this)
+        if (savedInstanceState == null) aller(intent)
         setContent { CalepinTheme { App() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        aller(intent)
+    }
+
+    /** From a widget: the note or the screen it asks for. */
+    private fun aller(i: Intent) {
+        val note = i.getStringExtra(NOTE)
+        val ecran = i.getStringExtra(ECRAN)
+        if (note == null && ecran == null) return
+        Depot.tiroir = false
+        if (note != null) {
+            Depot.ouvrir(note)
+            return
+        }
+        Depot.ouverte = null
+        if (ecran == BOUCLES) {
+            Depot.vue = Vue.BOUCLES
+        } else {
+            Depot.vue = Vue.NOTES
+            Depot.onglet = Onglet.ECHEANCES
+        }
+    }
+
+    companion object {
+        const val NOTE = "ca.calepin.NOTE"
+        const val ECRAN = "ca.calepin.ECRAN"
+        const val BOUCLES = "boucles"
+        const val ECHEANCES = "echeances"
     }
 
     override fun onResume() {

@@ -70,10 +70,13 @@ object Depot {
         private set
 
     private var demarre = false
+    /** Started: the notes are loaded (the widgets can run without the app). */
+    val pret get() = demarre && ::m.isInitialized
 
     fun demarrer(ctx: Context) {
         if (demarre) return
         demarre = true
+        Widgets.initialiser(ctx)
         Langue.charger(ctx)
         ca.calepin.ui.Apparence.charger(ctx)
         m = Magasin(ctx.applicationContext)
@@ -101,6 +104,7 @@ object Depot {
         }
         dossiers = f.entries.map { it.key to it.value }
         version++
+        Widgets.rafraichir()
     }
 
     fun annoncer(msg: String) {
@@ -141,6 +145,14 @@ object Depot {
         if (brouillon?.id == id) brouillon = null
         recharger()
         change()
+    }
+
+    /** A note from the quick note card. */
+    fun noteRapide(texte: String) {
+        m.enregistrer(Note.nouvelle("", texte.trim()))
+        recharger()
+        change()
+        Synchro.maintenant()
     }
 
     fun basculerTache(noteId: String, ligne: Int) {

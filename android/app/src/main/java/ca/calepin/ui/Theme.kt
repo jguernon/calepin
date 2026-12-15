@@ -206,6 +206,7 @@ object Apparence {
     fun choisir(t: Theme) {
         theme = t
         prefs?.edit()?.putString(CLE, t.id)?.apply()
+        ca.calepin.Widgets.rafraichir()
     }
 }
 

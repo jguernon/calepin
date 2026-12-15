@@ -231,7 +231,7 @@ private fun etatLong(): String {
 private const val LANCEUR_SOMBRE = "ca.calepin.LanceurSombre"
 private const val LANCEUR_BLANC = "ca.calepin.LanceurBlanc"
 
-private fun iconeBlanche(ctx: Context): Boolean =
+internal fun iconeBlanche(ctx: Context): Boolean =
     ctx.packageManager.getComponentEnabledSetting(android.content.ComponentName(ctx, LANCEUR_BLANC)) ==
         android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
 
@@ -244,6 +244,7 @@ private fun choisirIcone(ctx: Context, blanche: Boolean) {
     // Enable the new one first: there is always at least one launcher.
     pm.setComponentEnabledSetting(android.content.ComponentName(ctx, if (blanche) LANCEUR_BLANC else LANCEUR_SOMBRE), activer, garder)
     pm.setComponentEnabledSetting(android.content.ComponentName(ctx, if (blanche) LANCEUR_SOMBRE else LANCEUR_BLANC), desactiver, garder)
+    ca.calepin.Widgets.rafraichir()
 }
 
 @Composable

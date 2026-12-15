@@ -160,7 +160,7 @@ fun RowScope.Segment(icone: ImageVector, libelle: String, choisi: Boolean, badge
 
 /** The desktop's small button: accent (primary) or gray, rounded 8. */
 @Composable
-fun Bouton(libelle: String, primaire: Boolean = false, couleurTexte: Color = P.texteFort, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun Bouton(libelle: String, primaire: Boolean = false, couleurTexte: Color = if (!primaire) P.texteFort else if (P.ega) Color.Black else P.surAccent, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Text(
         libelle, color = couleurTexte, fontSize = 14.sp, maxLines = 1,
         modifier = modifier.clip(forme(8.dp)).background(if (primaire) P.accent else P.choisi)
