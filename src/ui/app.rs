@@ -1736,16 +1736,28 @@ impl Calepin {
         };
         let active = dragging.is_some();
         let bounds = self.timeline_scrub.clone();
+        let this = cx.weak_entity();
+        // It ends above the floating bar and, in the phone layout, the + button.
+        let under = px(if self.compact { UNDER_BAR + 8. + 56. + 12. } else { UNDER_BAR });
 
         let mut strip = div()
             .id("glissiere")
             .relative()
             .flex_none()
             .w(px(if active { 44. } else { 26. }))
-            .h_full()
+            .mb(under)
             .cursor(gpui::CursorStyle::ResizeUpDown)
             .child(
-                gpui::canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                gpui::canvas(move |b, _, _| bounds.set(b), move |_, _, window, _| {
+                    // While dragging, follow the mouse everywhere, the bar and the + included.
+                    if active {
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                            if phase == gpui::DispatchPhase::Capture {
+                                this.update(cx, |this, cx| if this.timeline_drag.is_some() { this.scrub_to(e.position.y, cx) }).ok();
+                            }
+                        });
+                    }
+                })
                     .absolute()
                     .inset_0(),
             )
@@ -1794,7 +1806,8 @@ impl Calepin {
             .when_some(current.filter(|_| active), |d, (_, y, m, n)| {
                 let name = if is_english() { MONTHS[m as usize - 1].to_string() } else { { let m = MOIS[m as usize - 1]; let mut c = m.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() } };
                 let notes = if is_english() { format!("{y} · {n} notes") } else { format!("{y} · {n} note{}", if n > 1 { "s" } else { "" }) };
-                d.child(
+                // Over the strip's own height, so the bubble stays beside the thumb.
+                d.child(div().absolute().top_0().left_0().right_0().bottom(under).child(
                     div()
                         .absolute()
                         .top(inner(pos))
@@ -1810,15 +1823,9 @@ impl Calepin {
                         .shadow(shadow_lg())
                         .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).text_color(th().on_accent).child(name))
                         .child(div().text_size(px(12.)).text_color(alpha(th().on_accent, 0.85)).child(notes)),
-                )
+                ))
             })
-            // While dragging, follow the mouse anywhere over the timeline.
-            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                // The release (mouse up, here or outside) ends the drag.
-                if this.timeline_drag.is_some() {
-                    this.scrub_to(e.position.y, cx);
-                }
-            }))
+            // The release (mouse up, here or outside) ends the drag.
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.timeline_drag = None;
                 cx.notify();
