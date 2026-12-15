@@ -362,7 +362,8 @@ pub fn sections(text: &str) -> Vec<Section> {
             let blank = l.trim().is_empty();
             // A heading or a "Title :" line starts a block even without a blank line.
             let opens = !blank && in_block && (heading(l).is_some() || (l.trim_end().ends_with(':') && title_line(l.trim_end().trim_end_matches(':'))));
-            if (!blank && !in_block) || opens {
+            // A total belongs to the amounts above it.
+            if ((!blank && !in_block) || opens) && !crate::totals::is_total(l) {
                 bounds.push(i);
             }
             in_block = !blank;
@@ -656,6 +657,13 @@ mod tests {
         }
         assert_eq!(task_to_bottom("- [ ] a\n  - [ ] x\n  - [ ] y\n- [ ] b", 1), "- [ ] a\n  - [ ] y\n  - [ ] x\n- [ ] b");
         assert_eq!(task_to_bottom("- [ ] a\n- [ ] b\n", 0), "- [ ] b\n- [ ] a\n");
+    }
+
+    #[test]
+    fn a_total_is_not_a_topic() {
+        let t = "Dépenses de décembre\nLoyer 900 $\nÉpicerie 120 $\n\nTotal = 1 020 $\n\n#maison";
+        assert_eq!(split_suggestion(t), None);
+        assert_eq!(sections(t).len(), 1);
     }
 
     #[test]

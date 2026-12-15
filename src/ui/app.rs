@@ -18,6 +18,7 @@ use calepin::analysis;
 use calepin::i18n::{is_english, tr, trs};
 use calepin::secrets::{self, Kind};
 use calepin::store::{ImageInfo, Note, Store};
+use calepin::totals;
 
 #[path = "ai.rs"]
 mod ai;
@@ -94,6 +95,8 @@ struct Insights {
     bullets: Vec<std::ops::Range<usize>>,
     split: Option<Vec<analysis::Section>>,
     creds: Vec<secrets::Credential>,
+    /// A list of amounts worth a total (its first line).
+    total: Option<usize>,
 }
 
 pub struct Calepin {
@@ -180,6 +183,10 @@ pub struct Calepin {
     phone_tasks: bool,
     /// The note's width changed: re-measure the room under its pictures.
     refit_pending: bool,
+    /// The note was edited: its totals are checked at the next frame.
+    totals_pending: bool,
+    /// The text before its totals were last updated: an undo back to it stands.
+    totals_before: String,
     ai_busy: HashSet<String>,
     ai_error: Option<String>,
     ai_seq: u64,
@@ -451,6 +458,8 @@ impl Calepin {
             phone_note: false,
             phone_tasks: false,
             refit_pending: false,
+            totals_pending: false,
+            totals_before: String::new(),
             ai_busy: HashSet::new(),
             ai_error: None,
             ai_seq: 0,
@@ -781,6 +790,8 @@ impl Calepin {
             let _ = this.update(cx, |this, cx| {
                 if this.save_seq == seq {
                     this.save_now(cx);
+                    this.totals_pending = true;
+                    cx.notify();
                 }
             });
         })
@@ -814,9 +825,10 @@ impl Calepin {
         let body = inline::to_body(&text);
         let marks = self.current().map(|n| n.secrets.clone()).unwrap_or_default();
         self.insights = Insights {
-            bullets: analysis::bullet_runs(&body),
+            bullets: analysis::bullet_runs(&body).into_iter().filter(|r| !r.clone().any(|l| totals::counted(&body, l))).collect(),
             split: analysis::split_suggestion(&body),
             creds: secrets::detect(&body),
+            total: totals::offer(&body),
         };
         let mut decos: Vec<TextDecoration> = analysis::tag_matches(&text)
             .into_iter()
@@ -825,8 +837,13 @@ impl Calepin {
             })
             .collect();
         // A picture's own line is covered by the picture: hide its text.
+        // A total stands out.
         let mut off = 0;
         for line in text.split_inclusive('\n') {
+            if totals::is_total(line) {
+                let r = off..off + line.trim_end_matches('\n').len();
+                decos.push(TextDecoration::new(r, HighlightStyle { color: Some(th().accent), font_weight: Some(FontWeight::BOLD), ..Default::default() }));
+            }
             if inline::picture_id(line).is_some() {
                 let r = off..off + line.trim_end_matches('\n').len();
                 decos.push(TextDecoration::new(r, HighlightStyle { color: Some(th().main), ..Default::default() }));
@@ -877,6 +894,61 @@ impl Calepin {
         self.loading = false;
         self.edited(cx);
         self.save_now(cx);
+    }
+
+    /// Brings the open note's totals up to date once typing pauses, changing
+    /// only what differs: the cursor stays where it was.
+    fn refresh_totals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, cur) = {
+            let e = self.editor.read(cx);
+            (e.value().to_string(), e.cursor())
+        };
+        if text == self.totals_before {
+            return;
+        }
+        let Some(body) = totals::refresh(&inline::to_body(&text), is_english()) else { return };
+        let new = self.to_editor(&body);
+        let mut start = text.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+        while !text.is_char_boundary(start) || !new.is_char_boundary(start) {
+            start -= 1;
+        }
+        let most = text.len().min(new.len()) - start;
+        let mut tail = text.bytes().rev().zip(new.bytes().rev()).take(most).take_while(|(a, b)| a == b).count();
+        while !text.is_char_boundary(text.len() - tail) || !new.is_char_boundary(new.len() - tail) {
+            tail -= 1;
+        }
+        let end = text.len() - tail;
+        let after = if cur <= start { cur } else if cur >= end { new.len() - (text.len() - cur) } else { start };
+        let piece = new[start..new.len() - tail].to_string();
+        self.totals_before = text;
+        self.editor.update(cx, |s, cx| {
+            s.set_selected_range(start..end, cx);
+            s.replace(piece, window, cx);
+            s.set_selected_range(after..after, cx);
+        });
+    }
+
+    /// « Oui »: the total goes under the amounts, the cursor on the empty
+    /// line between them.
+    fn add_total(&mut self, list: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((body, line)) = totals::add(&self.editor_body(cx), list, is_english()) else { return };
+        self.replace_body(body, window, cx);
+        let text = self.editor.read(cx).value().to_string();
+        // The line's place in the editor, which has spacer lines of its own.
+        let (mut off, mut left) = (0, line);
+        for l in text.split_inclusive('\n') {
+            if !inline::is_spacer(l.trim_end_matches('\n')) {
+                if left == 0 {
+                    break;
+                }
+                left -= 1;
+            }
+            off += l.len();
+        }
+        self.editor.update(cx, |s, cx| {
+            s.set_selected_range(off..off, cx);
+            s.focus(window, cx);
+        });
     }
 
     fn set_secret_answer(&mut self, value: &str, is_password: bool, cx: &mut Context<Self>) {
@@ -2171,8 +2243,32 @@ impl Calepin {
             );
         }
 
-        // Loose bullets → tasks.
-        if let Some(run) = self.insights.bullets.iter().find(|r| !self.dismissed_bullets.contains(&(note.id.clone(), r.start))).cloned() {
+        // Amounts on several lines → a total under them.
+        let total = self.insights.total.filter(|_| self.store.meta(&Store::no_total_key(&note.id)).is_none());
+        if let Some(list) = total {
+            let sum = totals::preview(&self.editor_body(cx), list, is_english());
+            let id = note.id.clone();
+            out.push(
+                self.banner(
+                    "b-total",
+                    "calculator",
+                    th().accent,
+                    trs(format!("Plusieurs montants détectés. Ajouter le total en bas : {sum}?"), format!("Several amounts found. Add the total below: {sum}?")),
+                )
+                .child(button("b-total-oui", tr("Ajouter le total", "Add the total"), true).on_click(cx.listener(move |this, _, window, cx| {
+                    this.add_total(list, window, cx)
+                })))
+                .child(button("b-total-non", tr("Non merci", "No thanks"), false).on_click(cx.listener(move |this, _, _, cx| {
+                    let _ = this.store.set_meta(&Store::no_total_key(&id), "1");
+                    cx.notify();
+                })))
+                .into_any_element(),
+            );
+        }
+
+        // Loose bullets → tasks (one question at a time).
+        if total.is_none()
+            && let Some(run) = self.insights.bullets.iter().find(|r| !self.dismissed_bullets.contains(&(note.id.clone(), r.start))).cloned() {
             let n = run.len();
             let (r1, key) = (run.clone(), (note.id.clone(), run.start));
             out.push(
@@ -2345,6 +2441,9 @@ impl Calepin {
                 .child(button("vide-nouvelle", tr("Nouvelle note", "New note"), true).on_click(cx.listener(|this, _, window, cx| this.new_note(window, cx))))
                 .into_any_element();
         };
+        if std::mem::take(&mut self.totals_pending) {
+            self.refresh_totals(window, cx);
+        }
         if std::mem::take(&mut self.refit_pending) {
             cx.defer_in(window, |this, window, cx| this.refit_pictures(window, cx));
         }
