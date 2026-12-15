@@ -365,6 +365,11 @@ impl Store {
         Ok(())
     }
 
+    /// Where a note's own text size is kept, on this device only.
+    pub fn text_size_key(id: &str) -> String {
+        format!("taille:{id}")
+    }
+
     /// Deletes for good: the text and images go, a tombstone stays for sync.
     pub fn purge_note(&self, id: &str) -> Result<()> {
         if let Some(mut n) = self.note(id)? {
@@ -374,6 +379,7 @@ impl Store {
             n.body.clear();
             n.secrets = Default::default();
             self.save_note(&mut n)?;
+            self.conn.execute("DELETE FROM meta WHERE key=?1", [Self::text_size_key(id)])?;
             for i in self.images_of_any(id)? {
                 self.delete_image(&i.id)?;
                 let _ = std::fs::remove_file(self.image_path(&i.id));

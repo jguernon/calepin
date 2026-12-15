@@ -29,6 +29,8 @@ mod photos;
 mod trash;
 #[path = "loops.rs"]
 mod loops;
+#[path = "zoom.rs"]
+mod zoom;
 
 use super::scribble::{Scribble, ScribbleEvent};
 use super::tags::{TagCompletion, TagList};
@@ -116,6 +118,12 @@ pub struct Calepin {
     relay_input: Entity<InputState>,
     join_input: Entity<InputState>,
     decorations: Option<TextDecorationCollection>,
+    /// Holds the focus when no field does, so the shortcuts always work.
+    idle_focus: gpui::FocusHandle,
+    /// Text size: the settings' one, the open note's, and a zoom under way.
+    text_default: f32,
+    text_size: f32,
+    text_zoom: f32,
     /// True while the app itself sets the editor's text (no autosave).
     loading: bool,
     dirty: bool,
@@ -395,6 +403,10 @@ impl Calepin {
             relay_input,
             join_input,
             decorations: None,
+            idle_focus: cx.focus_handle(),
+            text_default: zoom::NORMAL,
+            text_size: zoom::NORMAL,
+            text_zoom: 0.,
             loading: false,
             dirty: false,
             save_seq: 0,
@@ -697,6 +709,7 @@ impl Calepin {
     }
 
     fn set_editor(&mut self, title: &str, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_text_size();
         self.loading = true;
         self.title.update(cx, |s, cx| s.set_value(title.to_string(), window, cx));
         let text = self.to_editor(body);
@@ -2388,6 +2401,7 @@ impl Calepin {
                                 })),
                         )
                     })
+                    .when(!compact && !confirm, |d| d.child(self.text_size_buttons(cx)))
                     // Pin and trash sit by the date, far from the ✨.
                     .child(
                         div()
@@ -2471,8 +2485,8 @@ impl Calepin {
                                 Editor::new(&self.editor)
                                     .appearance(false)
                                     .font_family(super::theme::font())
-                                    .text_size(px(16.))
-                                    .line_height(px(inline::LINE))
+                                    .text_size(px(self.text_size))
+                                    .line_height(px(zoom::line(self.text_size)))
                                     .h_full(),
                             )
                             // Pictures, hidden passwords, copy buttons, cut lines.
@@ -2481,6 +2495,7 @@ impl Calepin {
                             .child({
                                 let frame = self.editor_frame.clone();
                                 let vue = cx.entity().downgrade();
+                                let zoomed = vue.clone();
                                 gpui::canvas(
                                     move |bounds, _, cx| {
                                         let old = frame.get();
@@ -2494,7 +2509,25 @@ impl Calepin {
                                             });
                                         }
                                     },
-                                    |_, _, _, _| {},
+                                    // Ctrl + wheel and two fingers zoom the text, caught
+                                    // before the editor scrolls with them.
+                                    move |bounds, _, window, _| {
+                                        let vue = zoomed.clone();
+                                        window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, window, cx| {
+                                            if phase == gpui::DispatchPhase::Capture && e.modifiers.secondary(cx) && bounds.contains(&e.position) {
+                                                let by = zoom::wheel_steps(&e.delta);
+                                                let _ = vue.update(cx, |this, cx| this.zoom_text(by, window, cx));
+                                                cx.stop_propagation();
+                                            }
+                                        });
+                                        let vue = zoomed.clone();
+                                        window.on_mouse_event(move |e: &gpui::PinchEvent, phase, window, cx| {
+                                            if phase == gpui::DispatchPhase::Capture && bounds.contains(&e.position) {
+                                                let _ = vue.update(cx, |this, cx| this.zoom_text(this.text_size * e.delta, window, cx));
+                                                cx.stop_propagation();
+                                            }
+                                        });
+                                    },
                                 )
                                 .absolute()
                                 .top_0()
@@ -2701,6 +2734,13 @@ impl Calepin {
                 .child(theme_btn("t-clair", tr("Clair", "Light"), Theme::Clair))
                 .child(theme_btn("t-ega", "EGA", Theme::Ega)),
         );
+
+        let taille = card(tr("Taille du texte", "Text size"))
+            .child(note(tr(
+                "La taille de départ des notes sur cet appareil. Chaque note peut ensuite avoir la sienne : Ctrl + molette, deux doigts sur le pavé tactile, Ctrl + et Ctrl -. Ctrl 0 revient à la taille de départ.",
+                "The starting size of notes on this device. Each note can then have its own: Ctrl + wheel, two fingers on the touchpad, Ctrl + and Ctrl -. Ctrl 0 goes back to the starting size.",
+            ).into()))
+            .child(self.text_size_setting(cx));
 
         let st = self.claude;
         let dot = |ok: bool, label: &'static str| {
@@ -2959,6 +2999,7 @@ impl Calepin {
                     .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(tr("Réglages", "Settings")))
                     .child(langue)
                     .child(themes)
+                    .child(taille)
                     .child(claude)
                     .child(api)
                     .child(sync)
@@ -3161,7 +3202,7 @@ fn check_all_row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
         .child(tr("Tout marquer fait", "Mark all done"))
 }
 
-gpui::actions!(calepin, [NewNote, FocusSearch]);
+gpui::actions!(calepin, [NewNote, FocusSearch, TextLarger, TextSmaller, TextReset]);
 
 /// One row of the timeline's virtual list.
 enum TimelineRow {
@@ -3280,6 +3321,9 @@ impl Render for Calepin {
                 eprintln!("render #{n} at {:?}", std::time::SystemTime::now());
             }
         }
+        if window.focused(cx).is_none() {
+            window.focus(&self.idle_focus, cx);
+        }
         let compact = window.viewport_size().width < px(700.);
         if compact != self.compact {
             self.compact = compact;
@@ -3312,6 +3356,9 @@ impl Render for Calepin {
             .id("calepin")
             .key_context("Calepin")
             .on_action(cx.listener(|this, _: &NewNote, window, cx| this.new_note(window, cx)))
+            .on_action(cx.listener(|this, _: &TextLarger, window, cx| this.zoom_key(Some(1.), window, cx)))
+            .on_action(cx.listener(|this, _: &TextSmaller, window, cx| this.zoom_key(Some(-1.), window, cx)))
+            .on_action(cx.listener(|this, _: &TextReset, window, cx| this.zoom_key(None, window, cx)))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.view = View::Notes;
                 this.search.update(cx, |s, cx| s.focus(window, cx));
@@ -3325,6 +3372,7 @@ impl Render for Calepin {
             .bg(th().bg)
             .text_color(th().text)
             .font_family(super::theme::font())
+            .child(div().absolute().size_0().track_focus(&self.idle_focus))
             .children(top_bar)
             .child(if compact {
                 // Phone: one column; the rail slides over it.

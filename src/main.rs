@@ -160,6 +160,15 @@ fn main() {
         cx.bind_keys([
             KeyBinding::new("ctrl-n", ui::app::NewNote, Some("Calepin")),
             KeyBinding::new("ctrl-f", ui::app::FocusSearch, Some("Calepin")),
+            KeyBinding::new("ctrl-=", ui::app::TextLarger, Some("Calepin")),
+            KeyBinding::new("ctrl-+", ui::app::TextLarger, Some("Calepin")),
+            KeyBinding::new("ctrl-shift-=", ui::app::TextLarger, Some("Calepin")),
+            KeyBinding::new("ctrl-shift-+", ui::app::TextLarger, Some("Calepin")),
+            KeyBinding::new("ctrl--", ui::app::TextSmaller, Some("Calepin")),
+            // The numeric keypad, as GPUI names its keys on Linux.
+            KeyBinding::new("ctrl-add", ui::app::TextLarger, Some("Calepin")),
+            KeyBinding::new("ctrl-subtract", ui::app::TextSmaller, Some("Calepin")),
+            KeyBinding::new("ctrl-0", ui::app::TextReset, Some("Calepin")),
         ]);
         // macOS: the app menu, ⌘Q/⌘N/⌘F, quit with the window.
         #[cfg(target_os = "macos")]

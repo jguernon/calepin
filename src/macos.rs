@@ -15,6 +15,12 @@ pub fn install_menus(cx: &mut App) {
         KeyBinding::new("cmd-alt-h", HideOthers, None),
         KeyBinding::new("cmd-n", crate::ui::app::NewNote, Some("Calepin")),
         KeyBinding::new("cmd-f", crate::ui::app::FocusSearch, Some("Calepin")),
+        KeyBinding::new("cmd-=", crate::ui::app::TextLarger, Some("Calepin")),
+        KeyBinding::new("cmd-+", crate::ui::app::TextLarger, Some("Calepin")),
+        KeyBinding::new("cmd-shift-=", crate::ui::app::TextLarger, Some("Calepin")),
+        KeyBinding::new("cmd-shift-+", crate::ui::app::TextLarger, Some("Calepin")),
+        KeyBinding::new("cmd--", crate::ui::app::TextSmaller, Some("Calepin")),
+        KeyBinding::new("cmd-0", crate::ui::app::TextReset, Some("Calepin")),
     ]);
     let en = calepin::i18n::is_english();
     cx.set_menus(vec![Menu::new("Calepin").items([

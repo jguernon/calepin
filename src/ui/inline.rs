@@ -93,8 +93,6 @@ impl gpui::Element for Follow {
         self.child.paint(window, cx);
     }
 }
-/// Editor line height (see render_editor).
-pub(super) const LINE: f32 = 25.;
 /// Widest a picture is shown in a note.
 const PICTURE_MAX_W: f32 = 520.;
 
@@ -144,7 +142,7 @@ impl Calepin {
         // The width it will have in this window (text indent and right margin off).
         let avail = self.editor_frame.get().map_or(PICTURE_MAX_W, |f| f.size.width.to_f64() as f32 - 60.);
         let (_, h) = shown_size(d, avail);
-        (((h + 10.) / LINE).ceil() as usize).saturating_sub(1)
+        (((h + 10.) / super::zoom::line(self.text_size)).ceil() as usize).saturating_sub(1)
     }
 
     /// Note body → editor text (room made under each picture).
@@ -171,7 +169,7 @@ impl Calepin {
         let (text, area, view, lh) = {
             let ed = self.editor.read(cx);
             let Some(area) = ed.text_bounds() else { return Vec::new() };
-            (ed.value().to_string(), area, ed.input_bounds(), ed.line_height().unwrap_or(px(LINE)))
+            (ed.value().to_string(), area, ed.input_bounds(), ed.line_height().unwrap_or(px(super::zoom::line(self.text_size))))
         };
         let editor = self.editor.clone();
         let bounds = move |cx: &App, r: std::ops::Range<usize>| editor.read(cx).range_to_bounds(&r);
@@ -275,6 +273,7 @@ impl Calepin {
         // past the editor's right edge (a long code in a narrow window): the
         // pill stops short with « … » and the button stays in view.
         const COPY_W: f32 = 84.;
+        const COPY_ICON_W: f32 = 34.;
         let right_edge = self.editor_frame.get().map(|f| f.right() - px(24.));
         let mut copy_lines = std::collections::HashSet::new();
         for (ci, c) in secrets::detect(&text).into_iter().enumerate() {
@@ -379,11 +378,20 @@ impl Calepin {
                 Kind::Email => tr("Courriel", "Email"),
                 Kind::Username => tr("Utilisateur", "Username"),
             };
+            // Large text in a narrow window: only the icon when the word has no
+            // room, and nothing when even that would cover the text. (A hidden
+            // password's pill is cut short instead, so its button always fits.)
+            let left = b.right() + px(12.);
+            let fits = |w: f32| c.kind == Kind::Password || right_edge.is_none_or(|e| left + px(w) <= e);
+            let word = fits(COPY_W);
+            if !word && !fits(COPY_ICON_W) {
+                continue;
+            }
             out.push(
                 div()
                     .id(("copier", ci))
                     .absolute()
-                    .left(right_edge.map_or(b.right() + px(12.), |r| (b.right() + px(12.)).min(r - px(COPY_W))) - origin.x)
+                    .left(right_edge.map_or(left, |r| left.min(r - px(if word { COPY_W } else { COPY_ICON_W }))) - origin.x)
                     // A pill, the same height as the hidden password's.
                     .top(b.top() - origin.y + px(1.))
                     .h(lh - px(2.))
@@ -396,7 +404,7 @@ impl Calepin {
                     .bg(th().surface).shadow(frame(false))
                     .hover(|s| s.bg(th().selected))
                     .child(icon("copy", 12., th().icon))
-                    .child(div().text_size(px(12.)).text_color(th().text).child(tr("Copier", "Copy")))
+                    .when(word, |d| d.child(div().text_size(px(12.)).text_color(th().text).child(tr("Copier", "Copy"))))
                     .on_click(cx.listener(move |this, _, _, cx| this.copy(&value, what, cx)))
                     .into_any_element(),
             );
