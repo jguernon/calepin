@@ -174,10 +174,29 @@ Source code: github.com/jguernon/calepin
 feature listed here did not make it into 0.1.0, remove its line; guideline
 2.3.1 rejects descriptions that promise absent features.)
 
-## What's New (version 0.1.0)
+## What's New (version 0.1.5)
 
-Not shown for a first version. From 0.1.1 on, one short paragraph per
-language, as in `android/play/metadata/android/*/changelogs/`.
+One short text per language, without naming another platform.
+
+FR:
+
+```
+• Trois widgets : note rapide (+), échéances et boucles ouvertes. Coche une tâche directement sur l'écran d'accueil.
+• Plusieurs montants dans une note? Calepin offre un total, tenu à jour.
+• Tâches : case à cocher, ou glisser (fait / au bas de la liste), dans le sens de ton choix.
+• Grosseur du texte : une de départ dans Réglages, et une par note avec deux doigts.
+• Réglages et glissière des dates : tout reste au-dessus de la barre du bas.
+```
+
+EN:
+
+```
+• Three widgets: quick note (+), due tasks and open loops. Check a task right on the home screen.
+• Several amounts in a note? Calepin offers a total and keeps it up to date.
+• Tasks: a checkbox, or slide them (done / bottom of the list), whichever way you like.
+• Text size: a starting one in Settings, and one per note with two fingers.
+• Settings and the date scrubber: everything stays above the bottom bar.
+```
 
 ## Screenshots
 
