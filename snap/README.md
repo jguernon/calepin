@@ -32,3 +32,10 @@ which core26 is. The work folder is on the same disk in a path without spaces
 
 `network-bind` is for devices on the same Wi-Fi, which find each other and sync
 directly. Import and export use the file chooser portal, so `home` isn't asked for.
+
+## The store page
+
+The category (Productivity) and the five screenshots were set by hand on
+<https://snapcraft.io/calepin/listing>. Since then the page no longer follows
+`snapcraft.yaml` by itself: after changing the title, summary or description, run
+`snapcraft upload-metadata .cache/snap/calepin_<version>_amd64.snap`.
