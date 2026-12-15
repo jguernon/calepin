@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.calepin.Analyse
@@ -107,7 +108,7 @@ fun App() {
                     when {
                         // The note stops above the bar (its text field scrolls on its own).
                         edition != null && note != null -> Box(Modifier.padding(bottom = marges.calculateBottomPadding())) { EcranNote(note, edition) }
-                        Depot.vue == Vue.NOTES -> EcranListe()
+                        Depot.vue == Vue.NOTES -> EcranListe(marges.calculateBottomPadding())
                         Depot.vue == Vue.TACHES -> EcranTaches()
                         Depot.vue == Vue.BOUCLES -> EcranBoucles()
                         Depot.vue == Vue.PHOTOS -> EcranPhotos()
@@ -391,7 +392,7 @@ private fun ElementTiroir(icone: ImageVector, libelle: String, compte: Int?, act
 
 /** The list column (the desktop's `render_list`): Notes | Échéances, header, search, rows. */
 @Composable
-private fun EcranListe() {
+private fun EcranListe(bas: Dp) {
     val auj = LocalDate.now()
     val elements = remember(Depot.notes) { elementsEcheances(Depot.notes, auj) }
     val urgents = elements.count { e -> !e.faite && e.due?.let { Echeances.lire(it) }?.first?.let { !it.isAfter(auj) } == true }
@@ -428,7 +429,7 @@ private fun EcranListe() {
                 (fadeIn(tween(260)) + slideInHorizontally(tween(260)) { if (targetState) -it / 6 else it / 6 }) togetherWith
                     fadeOut(tween(160))
             },
-        ) { horloge -> if (horloge) EcranLigneDuTemps(filtrees()) else ListeNotes() }
+        ) { horloge -> if (horloge) EcranLigneDuTemps(filtrees(), bas) else ListeNotes() }
     }
 }
 

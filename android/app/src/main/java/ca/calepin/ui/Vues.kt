@@ -69,6 +69,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -201,10 +202,11 @@ fun EcranTaches() {
 // ------------------------------------------------------------ timeline
 
 /** Notes by month and day, as cards (the desktop's `render_timeline`, phone layout),
- *  with the month scrubber on the right edge: drag it to slide through the years. */
+ *  with the month scrubber on the right edge: drag it to slide through the years.
+ *  [bas]: the bottom bar's height; the scrubber ends above it and the + button. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EcranLigneDuTemps(montrees: List<Note>) {
+fun EcranLigneDuTemps(montrees: List<Note>, bas: Dp) {
     val notes = montrees.sortedByDescending { it.modified }
     val mois = notes.groupBy { local(it.modified).let { d -> d.year to d.monthValue } }
     val etat = rememberLazyListState()
@@ -238,7 +240,7 @@ fun EcranLigneDuTemps(montrees: List<Note>) {
             }
             item { Spacer(Modifier.height(170.dp)) }
         }
-        if (reperes.first.size > 1) GlissiereMois(etat, reperes.first, reperes.second, Modifier.align(Alignment.CenterEnd))
+        if (reperes.first.size > 1) GlissiereMois(etat, reperes.first, reperes.second, Modifier.align(Alignment.TopEnd).padding(bottom = bas + 76.dp))
     }
 }
 
