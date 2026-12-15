@@ -85,6 +85,7 @@ import ca.calepin.Depot
 import ca.calepin.Langue
 import ca.calepin.Note
 import ca.calepin.Secrets
+import ca.calepin.Totaux
 import ca.calepin.t
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -138,6 +139,35 @@ class Edition(n: Note) {
         if (!sale) return
         sale = false
         Depot.enregistrer(id, titre, corps.text)
+    }
+
+    /** The text before its totals were last updated: going back to it stands. */
+    private var avantTotaux: String? = null
+    /** Goes up when the text must take the keyboard (a total was just added). */
+    var prendreClavier by mutableStateOf(0)
+
+    /** Brings the totals up to date once typing pauses: the cursor stays where it was. */
+    fun rafraichirTotaux() {
+        val avant = corps.text
+        if (avant == avantTotaux) return
+        val apres = Totaux.rafraichir(avant, Langue.anglais) ?: return
+        val debut = avant.commonPrefixWith(apres).length
+        val queue = avant.drop(debut).commonSuffixWith(apres.drop(debut)).length
+        fun place(c: Int) = if (c <= debut) c else if (c >= avant.length - queue) apres.length - (avant.length - c) else debut
+        avantTotaux = avant
+        corps = TextFieldValue(apres, TextRange(place(corps.selection.start), place(corps.selection.end)))
+        sale = true
+        enregistrer()
+    }
+
+    /** « Ajouter le total »: under the amounts, the cursor on the empty line between them. */
+    fun ajouterTotal(liste: Int) {
+        val (texte, ligne) = Totaux.ajouter(corps.text, liste, Langue.anglais) ?: return
+        val place = texte.split('\n').take(ligne).sumOf { it.length + 1 }
+        corps = TextFieldValue(texte, TextRange(place))
+        sale = true
+        enregistrer()
+        prendreClavier++
     }
 
     /** Replaces the whole text (task toggles, conversions) and saves right away. */
@@ -273,6 +303,7 @@ fun EcranNote(note: Note, edition: Edition) {
         if (edition.sale) {
             delay(500)
             edition.enregistrer()
+            edition.rafraichirTotaux()
         }
     }
     DisposableEffect(edition) { onDispose { edition.enregistrer() } }
@@ -421,8 +452,27 @@ private fun Bannieres(note: Note, edition: Edition) {
             }
         }
     }
+    val version = Depot.version
+    val liste = remember(texte, version) { Totaux.proposer(texte)?.takeIf { !Depot.sansTotal(note.id) } }
+    if (liste != null) {
+        val somme = Totaux.apercu(texte, liste, Langue.anglais)
+        Bandeau(P.accent) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (Langue.anglais) "Several amounts found. Add the total below: $somme?" else "Plusieurs montants détectés. Ajouter le total en bas : $somme?",
+                    color = P.texte, fontSize = 14.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Bouton(t("Ajouter le total"), primaire = true) { edition.ajouterTotal(liste) }
+                    Bouton(t("Non merci")) { Depot.refuserTotal(note.id) }
+                }
+            }
+        }
+        // One question at a time.
+        return
+    }
     var ecartees by remember(note.id) { mutableStateOf(setOf<Int>()) }
-    val suites = remember(texte) { Analyse.suitesDePuces(texte) }
+    val suites = remember(texte) { Analyse.suitesDePuces(texte).filter { s -> s.none { Totaux.compte(texte, it) } } }
     val suite = suites.firstOrNull { it.first !in ecartees }
     if (suite != null) {
         val n = suite.last - suite.first + 1
@@ -452,6 +502,7 @@ private object TransfoNote : VisualTransformation {
         var debut = 0
         for (l in Analyse.decoupeInclusive(text.text)) {
             if (Analyse.idImage(l) != null) b.addStyle(SpanStyle(color = P.textePale.copy(alpha = 0.6f), fontSize = 12.sp), debut, debut + l.trimEnd('\n').length)
+            if (Totaux.estTotal(l)) b.addStyle(SpanStyle(color = P.accent, fontWeight = FontWeight.Bold), debut, debut + l.trimEnd('\n').length)
             debut += l.length
         }
         return TransformedText(b.toAnnotatedString(), OffsetMapping.Identity)
@@ -467,6 +518,7 @@ private object TransfoNote : VisualTransformation {
 private fun Editeur(note: Note, edition: Edition) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(edition.id) { if (edition.nouvelle) runCatching { focus.requestFocus() } }
+    LaunchedEffect(edition.prendreClavier) { if (edition.prendreClavier > 0) runCatching { focus.requestFocus() } }
     var mise by remember { mutableStateOf<TextLayoutResult?>(null) }
     val texte = edition.corps.text
     Box(Modifier.fillMaxWidth()) {

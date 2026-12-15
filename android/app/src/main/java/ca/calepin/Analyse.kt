@@ -323,7 +323,8 @@ object Analyse {
             for ((i, l) in ls.withIndex()) {
                 val vide = l.isBlank()
                 val ouvre = !vide && dansBloc && (titreMd(l) != null || (l.trimEnd().endsWith(':') && ligneTitre(l.trimEnd().trimEnd(':'))))
-                if ((!vide && !dansBloc) || ouvre) bornes.add(i)
+                // A total belongs to the amounts above it.
+                if (((!vide && !dansBloc) || ouvre) && !Totaux.estTotal(l)) bornes.add(i)
                 dansBloc = !vide
             }
         }

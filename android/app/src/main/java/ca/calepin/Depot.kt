@@ -163,6 +163,14 @@ object Depot {
         change()
     }
 
+    /** « Non merci » to a total in a note, on this device only (the desktop's `no_total_key`). */
+    fun sansTotal(noteId: String) = m.meta("total_non:$noteId") != null
+
+    fun refuserTotal(noteId: String) {
+        m.ecrireMeta("total_non:$noteId", "1")
+        version++
+    }
+
     /** Sends a task to the bottom of its list. */
     fun tacheAuBas(noteId: String, ligne: Int) {
         val n = m.note(noteId) ?: return
