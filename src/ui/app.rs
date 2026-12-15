@@ -296,6 +296,7 @@ impl Calepin {
         let store = Store::open_default().expect("database");
         let lang = store.meta("lang").unwrap_or_else(|| "auto".into());
         calepin::i18n::set_language(&lang);
+        let text_default = zoom::default_size(&store);
         let theme = Theme::from_id(&store.meta("theme").unwrap_or_default());
         apply_theme(theme, cx);
 
@@ -404,8 +405,8 @@ impl Calepin {
             join_input,
             decorations: None,
             idle_focus: cx.focus_handle(),
-            text_default: zoom::NORMAL,
-            text_size: zoom::NORMAL,
+            text_default,
+            text_size: text_default,
             text_zoom: 0.,
             loading: false,
             dirty: false,
@@ -2212,20 +2213,20 @@ impl Calepin {
         let done = tasks.iter().filter(|t| t.done).count();
         let mut col = div().flex().flex_col().gap(px(2.)).child(
             div()
-                .text_size(px(12.))
+                .text_size(px(12. * self.task_scale()))
                 .text_color(th().text_pale)
                 .child(trs(format!("Tâches de la note · {done}/{}", tasks.len()), format!("Tasks in this note · {done}/{}", tasks.len()))),
         );
         let undone = tasks.iter().filter(|t| !t.done).count();
         for t in tasks {
-            col = col.child(task_row(("tache-note", t.line), &t, None).on_click({
+            col = col.child(task_row(("tache-note", t.line), &t, self.task_scale()).on_click({
                 let id = id.clone();
                 cx.listener(move |this, _, window, cx| this.toggle_task(&id, t.line, window, cx))
             }));
         }
         // At the end of the list: check them all.
         if undone >= 2 {
-            col = col.child(check_all_row("tout-cocher-note").on_click(cx.listener(move |this, _, window, cx| this.check_all_tasks(&id, window, cx))));
+            col = col.child(check_all_row("tout-cocher-note", self.task_scale()).on_click(cx.listener(move |this, _, window, cx| this.check_all_tasks(&id, window, cx))));
         }
         Some(col.into_any_element())
     }
@@ -2541,7 +2542,7 @@ impl Calepin {
                     div()
                         .id("taches-note")
                         .when(only_tasks, |d| d.flex_1().min_h(px(0.)))
-                        .when(!only_tasks, |d| d.max_h(px(180.)))
+                        .when(!only_tasks, |d| d.max_h(px(180. * self.task_scale().clamp(1., 1.5))))
                         .overflow_y_scroll()
                         .child(c),
                 )
@@ -2597,11 +2598,11 @@ impl Calepin {
                     .gap(px(6.))
                     .cursor_pointer()
                     .pb(px(2.))
-                    .text_size(px(15.))
+                    .text_size(px(15. * self.task_scale()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(th().text_strong)
                     .hover(|s| s.text_color(th().accent))
-                    .child(icon("notebook", 15., th().icon))
+                    .child(icon("notebook", 15. * self.task_scale(), th().icon))
                     .child(n.display_title())
                     .on_click(cx.listener(move |this, _, window, cx| this.open(&id, window, cx))),
             );
@@ -2609,7 +2610,7 @@ impl Calepin {
                 let id = n.id.clone();
                 let line = t.line;
                 group = group.child(
-                    task_row(SharedString::from(format!("t-{}-{}", n.id, t.line)), &t, None)
+                    task_row(SharedString::from(format!("t-{}-{}", n.id, t.line)), &t, self.task_scale())
                         .on_click(cx.listener(move |this, _, window, cx| this.toggle_task(&id, line, window, cx))),
                 );
             }
@@ -2617,7 +2618,7 @@ impl Calepin {
             if analysis::tasks(&n.body).iter().filter(|t| !t.done).count() >= 2 {
                 let id = n.id.clone();
                 group = group.child(
-                    check_all_row(SharedString::from(format!("tout-{}", n.id)))
+                    check_all_row(SharedString::from(format!("tout-{}", n.id)), self.task_scale())
                         .on_click(cx.listener(move |this, _, window, cx| this.check_all_tasks(&id, window, cx))),
                 );
             }
@@ -2737,8 +2738,8 @@ impl Calepin {
 
         let taille = card(tr("Taille du texte", "Text size"))
             .child(note(tr(
-                "La taille de départ des notes sur cet appareil. Chaque note peut ensuite avoir la sienne : Ctrl + molette, deux doigts sur le pavé tactile, Ctrl + et Ctrl -. Ctrl 0 revient à la taille de départ.",
-                "The starting size of notes on this device. Each note can then have its own: Ctrl + wheel, two fingers on the touchpad, Ctrl + and Ctrl -. Ctrl 0 goes back to the starting size.",
+                "La taille de départ des notes et celle des tâches, sur cet appareil. Chaque note peut ensuite avoir la sienne : Ctrl + molette, deux doigts sur le pavé tactile, Ctrl + et Ctrl -. Ctrl 0 revient à la taille de départ.",
+                "The starting size of notes, and the size of tasks, on this device. Each note can then have its own: Ctrl + wheel, two fingers on the touchpad, Ctrl + and Ctrl -. Ctrl 0 goes back to the starting size.",
             ).into()))
             .child(self.text_size_setting(cx));
 
@@ -3142,12 +3143,14 @@ fn section_title(t: &'static str) -> impl IntoElement {
     div().px(px(10.)).pt(px(10.)).pb(px(4.)).text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(th().text_pale).child(t.to_uppercase())
 }
 
-fn task_row(id: impl Into<gpui::ElementId>, t: &analysis::Task, _note: Option<&str>) -> gpui::Stateful<gpui::Div> {
+/// A task: its box, its text and its deadline, `k` times the usual size (the
+/// text size from the settings, not the open note's zoom).
+fn task_row(id: impl Into<gpui::ElementId>, t: &analysis::Task, k: f32) -> gpui::Stateful<gpui::Div> {
     let today = chrono::Local::now().date_naive();
     let chip = if t.done {
         None
     } else {
-        calepin::remember::due_in_text(&t.text, today).and_then(|d| ai::due_chip(&d, today, chrono::Local::now().naive_local()))
+        calepin::remember::due_in_text(&t.text, today).and_then(|d| ai::due_chip(&d, today, chrono::Local::now().naive_local(), k))
     };
     div()
         .id(id.into())
@@ -3159,13 +3162,13 @@ fn task_row(id: impl Into<gpui::ElementId>, t: &analysis::Task, _note: Option<&s
         .rounded(radius(8.))
         .cursor_pointer()
         .hover(|s| s.bg(th().hover))
-        .child(div().flex_none().pt(px(1.)).child(icon(if t.done { "square-check" } else { "square" }, 17., if t.done { th().success } else { th().icon })))
+        .child(div().flex_none().pt(px(k)).child(icon(if t.done { "square-check" } else { "square" }, 17. * k, if t.done { th().success } else { th().icon })))
         .child(
             // Long tasks wrap, aligned under their first line.
             div()
                 .flex_1()
                 .min_w(px(0.))
-                .text_size(px(14.))
+                .text_size(px(14. * k))
                 .text_color(if t.done { th().text_pale } else { th().text_strong })
                 .when(t.done, |d| d.line_through())
                 .child(t.text.clone()),
@@ -3185,7 +3188,7 @@ fn edited_label(ms: i64) -> String {
 }
 
 /// « Tout marquer fait » at the end of a task list, lined up with the tasks.
-fn check_all_row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+fn check_all_row(id: impl Into<gpui::ElementId>, k: f32) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id.into())
         .flex()
@@ -3195,10 +3198,10 @@ fn check_all_row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
         .py(px(5.))
         .rounded(radius(8.))
         .cursor_pointer()
-        .text_size(px(13.))
+        .text_size(px(13. * k))
         .text_color(th().text_pale)
         .hover(|s| s.bg(th().hover).text_color(th().success))
-        .child(icon("check-check", 17., th().text_pale))
+        .child(icon("check-check", 17. * k, th().text_pale))
         .child(tr("Tout marquer fait", "Mark all done"))
 }
 

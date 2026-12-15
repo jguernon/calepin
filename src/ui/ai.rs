@@ -312,7 +312,7 @@ impl Calepin {
                 .child(div().text_size(px(12.)).text_color(th().text_pale).child(help))
         };
         for (i, p) in points.iter().enumerate() {
-            let chip = (!p.due.is_empty()).then(|| due_chip(&p.due, today, now)).flatten();
+            let chip = (!p.due.is_empty()).then(|| due_chip(&p.due, today, now, 1.)).flatten();
             let (k1, k2) = (remember::point_key(&id, &p.text), remember::point_key(&id, &p.text));
             boxed = boxed.child(
                 div()
@@ -479,7 +479,8 @@ impl Calepin {
     }
 
     fn due_row(&mut self, ix: usize, it: &DueItem, today: chrono::NaiveDate, now: chrono::NaiveDateTime, cx: &mut Context<Self>) -> impl IntoElement {
-        let chip = it.due.as_deref().and_then(|d| due_chip(d, today, now));
+        let k = self.task_scale();
+        let chip = it.due.as_deref().and_then(|d| due_chip(d, today, now, k));
         let from_claude = matches!(it.origin, Origin::Point { .. });
         let (note_id, origin, done) = (it.note_id.clone(), it.origin.clone(), it.done);
         let open_id = it.note_id.clone();
@@ -496,8 +497,8 @@ impl Calepin {
             .child(
                 div()
                     .id(("echeance-case", ix))
-                    .pt(px(1.))
-                    .child(icon(if done { "square-check" } else { "square" }, 17., if done { th().success } else { th().icon }))
+                    .pt(px(k))
+                    .child(icon(if done { "square-check" } else { "square" }, 17. * k, if done { th().success } else { th().icon }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         match &origin {
@@ -518,13 +519,13 @@ impl Calepin {
                             .flex()
                             .items_start()
                             .gap(px(6.))
-                            .when(from_claude, |d| d.child(div().pt(px(3.)).child(sparkles(12., th().accent))))
+                            .when(from_claude, |d| d.child(div().pt(px(3. * k)).child(sparkles(12. * k, th().accent))))
                             .child(
                                 // Long tasks wrap, aligned under their first line.
                                 div()
                                     .flex_1()
                                     .min_w(px(0.))
-                                    .text_size(px(14.))
+                                    .text_size(px(14. * k))
                                     .text_color(if done { th().text_pale } else { th().text_strong })
                                     .when(done, |d| d.line_through())
                                     .child(it.text.clone()),
@@ -537,7 +538,7 @@ impl Calepin {
                             .items_center()
                             .gap(px(8.))
                             .children(chip)
-                            .child(div().text_size(px(11.)).text_color(th().text_pale).child(it.note_title.clone())),
+                            .child(div().text_size(px(11. * k)).text_color(th().text_pale).child(it.note_title.clone())),
                     ),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -548,8 +549,8 @@ impl Calepin {
     }
 }
 
-/// Jasette's deadline chip: accent, a softer red once past.
-pub(super) fn due_chip(due: &str, today: chrono::NaiveDate, now: chrono::NaiveDateTime) -> Option<AnyElement> {
+/// Jasette's deadline chip: accent, a softer red once past; `k` times the usual size.
+pub(super) fn due_chip(due: &str, today: chrono::NaiveDate, now: chrono::NaiveDateTime, k: f32) -> Option<AnyElement> {
     let text = remember::due_label(due, today, is_english())?;
     let color = if remember::is_overdue(due, now) { hsla(0., 0.93, 0.71, 1.) } else { th().accent };
     Some(
@@ -563,7 +564,7 @@ pub(super) fn due_chip(due: &str, today: chrono::NaiveDate, now: chrono::NaiveDa
                     .bg(alpha(color, 0.12))
                     .border_1()
                     .border_color(alpha(color, 0.35))
-                    .text_size(px(12.))
+                    .text_size(px(12. * k))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color)
                     .child(text),

@@ -45,6 +45,12 @@ impl Calepin {
         self.text_zoom = 0.;
     }
 
+    /// How much larger than usual the tasks are drawn (boxes, text, deadlines):
+    /// the settings' size only, never the open note's zoom.
+    pub(super) fn task_scale(&self) -> f32 {
+        self.text_default / NORMAL
+    }
+
     fn set_text_size(&mut self, size: f32, window: &mut Window, cx: &mut Context<Self>) {
         let size = size.round().clamp(MIN, MAX);
         let Some(id) = self.selected.clone() else { return };
@@ -159,6 +165,12 @@ impl Calepin {
                     .line_height(px(line(size)))
                     .text_color(th().text)
                     .child(tr("Acheter du pain, appeler Julie demain.", "Buy bread, call Julie tomorrow.")),
+            )
+            // And a task, as it will be drawn.
+            .children(
+                calepin::analysis::tasks(tr("- [ ] Appeler Julie", "- [ ] Call Julie"))
+                    .first()
+                    .map(|t| super::task_row("taille-exemple", t, self.task_scale())),
             )
             .into_any_element()
     }
