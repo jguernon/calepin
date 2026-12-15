@@ -536,7 +536,7 @@ private fun ListeEcheances(elements: List<ElementEcheance>) {
 }
 
 @Composable
-private fun RangeeEcheance(e: ElementEcheance) = TacheGlissante(e.faite, { Depot.basculerTache(e.noteId, e.ligne) }, auBas = null) {
+private fun RangeeEcheance(e: ElementEcheance) = ALaTailleDeDepart { TacheGlissante(e.faite, { Depot.basculerTache(e.noteId, e.ligne) }, auBas = null) {
     Row(
         Modifier.fillMaxWidth().clip(forme(8.dp)).clickable { Depot.ouvrir(e.noteId) }.padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Top,
@@ -557,4 +557,4 @@ private fun RangeeEcheance(e: ElementEcheance) = TacheGlissante(e.faite, { Depot
             }
         }
     }
-}
+} }

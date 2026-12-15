@@ -144,6 +144,7 @@ class Magasin(contexte: Context, val dossier: File = File(contexte.filesDir, "ca
     fun purger(id: String) {
         val n = note(id) ?: return
         enregistrer(n.copy(deleted = true, purged = true, title = "", body = "", secretsYes = emptyList(), secretsNo = emptyList()))
+        db.delete("meta", "key IN (?,?)", arrayOf("taille:$id", "total_non:$id"))
         for (i in imagesDe(id, toutes = true)) {
             supprimerImage(i.id)
             cheminImage(i.id).delete()

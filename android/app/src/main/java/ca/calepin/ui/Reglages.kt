@@ -147,6 +147,10 @@ fun EcranReglages() {
             ChoixRangee(Icones.theme, "EGA", "", Apparence.theme == Theme.EGA) { Apparence.choisir(Theme.EGA) }
         }
 
+        // ---- text size
+        TitreGroupe(t("Taille du texte"))
+        Groupe { ChoixTaille() }
+
         // ---- tasks: a box, or sliding the row
         TitreGroupe(t("Tâches"))
         Groupe { ChoixGesteTaches() }

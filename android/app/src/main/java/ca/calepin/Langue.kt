@@ -51,6 +51,9 @@ object Langue {
 fun t(fr: String): String = if (!Langue.anglais) fr else ANGLAIS[fr] ?: fr
 
 private val ANGLAIS: Map<String, String> = mapOf(
+    "Taille du texte" to "Text size",
+    "Normale" to "Normal",
+    "Dans une note, écarte ou rapproche deux doigts : elle garde sa propre taille." to "In a note, spread or pinch two fingers: it keeps its own size.",
     "Ajouter le total" to "Add the total",
     "Case à cocher" to "Checkbox",
     "Toucher la tâche pour la cocher" to "Tap the task to check it",

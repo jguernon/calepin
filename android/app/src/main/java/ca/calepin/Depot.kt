@@ -80,6 +80,7 @@ object Depot {
         Langue.charger(ctx)
         ca.calepin.ui.Apparence.charger(ctx)
         ca.calepin.ui.GesteTaches.charger(ctx)
+        ca.calepin.ui.TailleTexte.charger(ctx)
         m = Magasin(ctx.applicationContext)
         if (m.meta("bienvenue") == null) {
             if (m.notes().isEmpty()) m.enregistrer(Note.nouvelle("Calepin", if (Langue.anglais) BIENVENUE_EN else BIENVENUE_FR))

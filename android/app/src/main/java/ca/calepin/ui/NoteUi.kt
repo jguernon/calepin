@@ -97,6 +97,8 @@ import kotlin.math.sin
 /** The open note's text being edited (saved 500 ms after the last keystroke, as the desktop). */
 class Edition(n: Note) {
     val id = n.id
+    /** The text's size in this note (two fingers change it). */
+    var taille by mutableStateOf(TailleTexte.de(n.id))
     var titre by mutableStateOf(n.title)
     var corps by mutableStateOf(TextFieldValue(n.body))
     var sale by mutableStateOf(false)
@@ -293,9 +295,6 @@ private fun DialogueDossier(note: Note, fermer: () -> Unit) {
 
 // ------------------------------------------------------------ the note's page
 
-/** Editor line height (the desktop's `inline::LINE`). */
-private val LIGNE = 25.sp
-
 @Composable
 fun EcranNote(note: Note, edition: Edition) {
     // Autosave, 500 ms after the last change.
@@ -320,8 +319,23 @@ fun EcranNote(note: Note, edition: Edition) {
     val taches = remember(texte) { Analyse.taches(texte) }
     val enTaches = edition.vueTaches && taches.isNotEmpty()
     val defile = rememberScrollState()
+    val auDepart = remember(edition) { intArrayOf(edition.taille) }
     Column(
-        Modifier.fillMaxSize().background(P.fil).ombreHaut(defile).verticalScroll(defile)
+        Modifier.fillMaxSize().background(P.fil)
+            .pincement(
+                edition, debut = { auDepart[0] = edition.taille },
+                zoom = { z ->
+                    if (!edition.vueTaches) {
+                        val n = (auDepart[0] * z).roundToInt().coerceIn(TailleTexte.MIN, TailleTexte.MAX)
+                        if (n != edition.taille) {
+                            edition.taille = n
+                            Depot.annoncer("${t("Taille du texte")} : $n")
+                        }
+                    }
+                },
+                fin = { TailleTexte.garder(edition.id, edition.taille) },
+            )
+            .ombreHaut(defile).verticalScroll(defile)
             .padding(start = 18.dp, end = 18.dp, top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -380,7 +394,7 @@ fun EcranNote(note: Note, edition: Edition) {
 
 /** A task row (the desktop's `task_row`): checkbox (or a row that slides), text that wraps under its first line, due chip. */
 @Composable
-fun RangeeTache(tache: Analyse.Tache, auBas: () -> Unit, onClick: () -> Unit) = TacheGlissante(tache.faite, onClick, auBas) {
+fun RangeeTache(tache: Analyse.Tache, auBas: () -> Unit, onClick: () -> Unit) = ALaTailleDeDepart { TacheGlissante(tache.faite, onClick, auBas) {
     val due = remember(tache.texte) { if (tache.faite) null else ca.calepin.Echeances.dansTexte(tache.texte, java.time.LocalDate.now()) }
     Row(
         Modifier.fillMaxWidth().clip(forme(8.dp)).clickable(enabled = !GesteTaches.glisser, onClick = onClick).padding(horizontal = 8.dp, vertical = 7.dp),
@@ -396,7 +410,7 @@ fun RangeeTache(tache: Analyse.Tache, auBas: () -> Unit, onClick: () -> Unit) = 
             if (due != null) PuceEcheance(due)
         }
     }
-}
+} }
 
 /** The smart banners (the desktop's `render_banners`): password question, bullets → tasks. */
 @Composable
@@ -523,7 +537,7 @@ private fun Editeur(note: Note, edition: Edition) {
     val texte = edition.corps.text
     Box(Modifier.fillMaxWidth()) {
         if (texte.isEmpty()) {
-            Text(t("Écris… #hashtag pour classer, - pour une liste"), color = P.textePale, fontSize = 16.sp, lineHeight = LIGNE)
+            Text(t("Écris… #hashtag pour classer, - pour une liste"), color = P.textePale, fontSize = edition.taille.sp, lineHeight = TailleTexte.ligne(edition.taille))
         }
         BasicTextField(
             edition.corps,
@@ -540,7 +554,7 @@ private fun Editeur(note: Note, edition: Edition) {
                 }
                 edition.corps = v
             },
-            textStyle = TextStyle(color = P.texte, fontSize = 16.sp, lineHeight = LIGNE),
+            textStyle = TextStyle(color = P.texte, fontSize = edition.taille.sp, lineHeight = TailleTexte.ligne(edition.taille)),
             cursorBrush = SolidColor(P.accent),
             visualTransformation = TransfoNote,
             onTextLayout = { mise = it },
