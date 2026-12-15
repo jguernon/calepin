@@ -3,6 +3,7 @@
 
 pub mod analysis;
 pub mod claude_link;
+pub mod flatpak;
 pub mod i18n;
 pub mod import;
 pub mod mcp;

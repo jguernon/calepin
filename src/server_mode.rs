@@ -14,9 +14,9 @@ use crate::store::Store;
 const UNIT: &str = "calepin-serveur.service";
 const META_MODE: &str = "sync_mode";
 
-/// Can this computer be the server? (systemd: Linux, and not from the snap)
+/// Can this computer be the server? (systemd: Linux, and not from the snap or the Flatpak)
 pub fn supported() -> bool {
-    cfg!(target_os = "linux") && !crate::snap::inside()
+    cfg!(target_os = "linux") && !crate::snap::inside() && !crate::flatpak::inside()
 }
 
 /// Is this computer the server? (chosen in the settings)

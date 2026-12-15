@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Jonathan Guernon -->
+<component type="desktop-application">
+  <id>net.jonathanguernon.Calepin</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+
+  <name>Calepin</name>
+  <summary>Notes and tasks that stay with you</summary>
+  <summary xml:lang="fr">Des notes et des tâches qui restent chez toi</summary>
+
+  <developer id="net.jonathanguernon">
+    <name>Jonathan Guernon</name>
+  </developer>
+
+  <description>
+    <p>
+      Calepin is a notebook for notes and tasks. No account, no ads, no tracking: your notes
+      live on your computer and, if you want, sync between your own devices, end-to-end encrypted.
+    </p>
+    <p xml:lang="fr">
+      Calepin est un carnet de notes et de tâches. Sans compte, sans pub, sans pistage : tes notes
+      vivent sur ton ordinateur et, si tu veux, se synchronisent entre tes appareils, chiffrées de bout en bout.
+    </p>
+    <ul>
+      <li>Hashtags that complete themselves, and folders with subfolders</li>
+      <li xml:lang="fr">Des hashtags qui se complètent tout seuls, et des dossiers avec sous-dossiers</li>
+      <li>Tasks with a score bar: check them, or slide them</li>
+      <li xml:lang="fr">Des tâches avec une barre de score : coche-les ou glisse-les</li>
+      <li>Due dates in plain language: write "tomorrow 5pm" and it's on your due list</li>
+      <li xml:lang="fr">Des échéances en langage courant : écris « demain 17h » et c'est dans ta liste</li>
+      <li>Totals for the amounts in a note, kept up to date</li>
+      <li xml:lang="fr">Le total des montants d'une note, toujours à jour</li>
+      <li>Screenshots to paste and scribble on, passwords hidden behind a blur</li>
+      <li xml:lang="fr">Des captures à coller et à gribouiller, des mots de passe cachés derrière un flou</li>
+      <li>Import from Standard Notes, Google Keep, Evernote, Obsidian, Joplin and more</li>
+      <li xml:lang="fr">Importation depuis Standard Notes, Google Keep, Evernote, Obsidian, Joplin et d'autres</li>
+      <li>An MCP server, so Claude can search and edit your notes if you connect it</li>
+      <li xml:lang="fr">Un serveur MCP, pour que Claude cherche et modifie tes notes si tu le branches</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">net.jonathanguernon.Calepin.desktop</launchable>
+  <provides>
+    <binary>calepin</binary>
+  </provides>
+
+  <url type="homepage">https://jonathanguernon.net/calepin/</url>
+  <url type="bugtracker">https://github.com/jguernon/calepin/issues</url>
+  <url type="vcs-browser">https://github.com/jguernon/calepin</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>Notes, folders and due tasks</caption>
+      <caption xml:lang="fr">Les notes, les dossiers et les échéances</caption>
+      <image type="source" width="1320" height="840">https://jonathanguernon.net/calepin/img/accueil-en.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>The timeline</caption>
+      <caption xml:lang="fr">La ligne du temps</caption>
+      <image type="source" width="1320" height="650">https://jonathanguernon.net/calepin/img/ligne-du-temps-en.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>Passwords hidden behind a blur</caption>
+      <caption xml:lang="fr">Les mots de passe cachés derrière un flou</caption>
+      <image type="source" width="1040" height="800">https://jonathanguernon.net/calepin/img/mots-de-passe-en.webp</image>
+    </screenshot>
+  </screenshots>
+
+  <categories>
+    <category>Office</category>
+  </categories>
+  <keywords>
+    <keyword>notes</keyword>
+    <keyword>tasks</keyword>
+    <keyword>todo</keyword>
+    <keyword xml:lang="fr">tâches</keyword>
+  </keywords>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#f7c9b8</color>
+    <color type="primary" scheme_preference="dark">#5a3226</color>
+  </branding>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.6" date="2026-12-15">
+      <description>
+        <p>Calepin as a Flatpak. The timeline's slider reaches the last note and follows the mouse.</p>
+        <p xml:lang="fr">Calepin en Flatpak. La glissière de la ligne du temps va jusqu'à la dernière note et suit la souris.</p>
+      </description>
+    </release>
+  </releases>
+</component>

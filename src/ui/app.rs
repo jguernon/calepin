@@ -641,12 +641,34 @@ impl Calepin {
     /// The very first launch: connect the MCP server to Claude.
     fn first_run_link(&mut self) {
         // CALEPIN_NO_LINK: test runs must not register a build-folder path.
-        if self.store.meta("claude_linked").is_none() && std::env::var_os("CALEPIN_NO_LINK").is_none() && !calepin::snap::inside() {
+        if self.store.meta("claude_linked").is_none() && std::env::var_os("CALEPIN_NO_LINK").is_none() && sandbox_mcp().is_none() {
             let msgs = calepin::claude_link::link_all();
             eprintln!("calepin : {}", msgs.join(" ; "));
             let _ = self.store.set_meta("claude_linked", "1");
             self.claude = calepin::claude_link::status();
         }
+    }
+
+    /// « Ouvrir au démarrage » from the Flatpak: the desktop's portal does it, and may ask first.
+    fn portal_autostart(&mut self, on: bool, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        cx.spawn(async move |this, cx| {
+            let answer = cx.background_executor().spawn(async move { calepin::flatpak::request_autostart(on) }).await;
+            let _ = this.update(cx, |this, cx| {
+                let done = match answer {
+                    Ok(true) => set_autostart(on),
+                    Ok(false) => Err(tr("Refusé par le bureau", "Refused by the desktop").into()),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = done {
+                    this.toast(e);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        #[cfg(not(target_os = "linux"))]
+        let _ = (on, cx);
     }
 
     fn welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2898,10 +2920,11 @@ impl Calepin {
                 .child(div().size(px(8.)).rounded(round()).bg(if ok { th().success } else { th().text_pale }))
                 .child(label)
         };
-        // In the snap, Claude's config files are out of reach: the command to type.
-        let snap = calepin::snap::inside();
-        let mcp_cmd = if snap {
-            format!("claude mcp add --scope user calepin -- {}", calepin::snap::MCP_COMMAND)
+        // In the snap or the Flatpak, Claude's config files are out of reach: the command to type.
+        let sandbox = sandbox_mcp();
+        let packaged = sandbox.is_some();
+        let mcp_cmd = if let Some(cmd) = sandbox {
+            format!("claude mcp add --scope user calepin -- {cmd}")
         } else {
             format!("{} mcp", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default())
         };
@@ -2910,17 +2933,17 @@ impl Calepin {
                 "Calepin inclut son propre serveur MCP : Claude peut chercher, lire, créer et modifier tes notes et tes tâches.",
                 "Calepin ships its own MCP server: Claude can search, read, create and edit your notes and tasks.",
             ).into()))
-            .when(snap, |d| d.child(note(trs(
-                format!("Pour Claude Code, tape cette commande une fois dans un terminal. Pour Claude Desktop, ajoute un serveur MCP avec la commande {}.", calepin::snap::MCP_COMMAND),
-                format!("For Claude Code, type this command once in a terminal. For Claude Desktop, add an MCP server with the command {}.", calepin::snap::MCP_COMMAND),
+            .when_some(sandbox, |d, cmd| d.child(note(trs(
+                format!("Pour Claude Code, tape cette commande une fois dans un terminal. Pour Claude Desktop, ajoute un serveur MCP avec la commande {cmd}."),
+                format!("For Claude Code, type this command once in a terminal. For Claude Desktop, add an MCP server with the command {cmd}."),
             ))))
-            .when(!snap, |d| d.child(div().flex().flex_wrap().gap(px(16.)).child(dot(st.desktop, "Claude Desktop")).child(dot(st.code, "Claude Code"))))
+            .when(!packaged, |d| d.child(div().flex().flex_wrap().gap(px(16.)).child(dot(st.desktop, "Claude Desktop")).child(dot(st.code, "Claude Code"))))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
-                    .when(!snap, |d| d.child(button("brancher", tr("Brancher à Claude", "Connect to Claude"), true).on_click(cx.listener(|this, _, _, cx| {
+                    .when(!packaged, |d| d.child(button("brancher", tr("Brancher à Claude", "Connect to Claude"), true).on_click(cx.listener(|this, _, _, cx| {
                         let msgs = calepin::claude_link::link_all();
                         this.claude = calepin::claude_link::status();
                         this.toast(msgs.join(" · "));
@@ -2946,7 +2969,9 @@ impl Calepin {
                     .child(icon(if on { "square-check" } else { "square" }, 17., if on { th().accent } else { th().icon }))
                     .child(div().text_size(px(13.)).text_color(th().text).child(tr("Ouvrir au démarrage", "Open at login")))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Err(e) = set_autostart(!on) {
+                        if calepin::flatpak::inside() {
+                            this.portal_autostart(!on, cx);
+                        } else if let Err(e) = set_autostart(!on) {
                             this.toast(e);
                         }
                         cx.notify();
@@ -3137,9 +3162,13 @@ impl Calepin {
         let about = card(tr("À propos", "About"))
             .child(div().text_size(px(13.)).text_color(th().text).child(format!("Calepin {}", env!("CARGO_PKG_VERSION"))))
             .child(note(format!("{} Jonathan Guernon", tr("Par", "By"))))
-            .when(snap, |d| d.child(note(tr(
+            .when(calepin::snap::inside(), |d| d.child(note(tr(
                 "Installé par le Snap Store, qui fait les mises à jour. Le mode serveur demande le .deb ou le .tar.gz.",
                 "Installed from the Snap Store, which handles updates. Server mode needs the .deb or the .tar.gz.",
+            ).into())))
+            .when(calepin::flatpak::inside(), |d| d.child(note(tr(
+                "Installé par Flatpak, qui fait les mises à jour (GNOME Logiciels, Discover ou flatpak update). Le mode serveur demande le .deb ou le .tar.gz.",
+                "Installed with Flatpak, which handles updates (GNOME Software, Discover or flatpak update). Server mode needs the .deb or the .tar.gz.",
             ).into())));
 
         div()
@@ -3164,7 +3193,7 @@ impl Calepin {
                     .child(sync)
                     .child(import)
                     .child(data)
-                    .when(!snap, |d| d.child(icon_card))
+                    .when(!packaged, |d| d.child(icon_card))
                     .child(about),
             )
             .into_any_element()
@@ -3392,7 +3421,19 @@ fn autostart_path() -> Option<std::path::PathBuf> {
     Some(config.join("autostart/calepin.desktop"))
 }
 
-/// Opens Calepin at login (or stops).
+/// The MCP server's command inside a sandbox (snap, Flatpak); None for a normal install.
+fn sandbox_mcp() -> Option<&'static str> {
+    if calepin::snap::inside() {
+        Some(calepin::snap::MCP_COMMAND)
+    } else if calepin::flatpak::inside() {
+        Some(calepin::flatpak::MCP_COMMAND)
+    } else {
+        None
+    }
+}
+
+/// Opens Calepin at login (or stops). In the Flatpak this file only remembers the
+/// choice: the portal starts the app (`portal_autostart`).
 fn set_autostart(on: bool) -> Result<(), String> {
     let path = autostart_path().ok_or("config folder not found")?;
     if !on {

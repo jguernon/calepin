@@ -194,8 +194,17 @@ fn main() {
                 } else {
                     gpui::WindowBackgroundAppearance::Opaque
                 },
-                // In the snap: the name snapd gives the desktop file.
-                app_id: Some(if calepin::snap::inside() { "calepin_calepin" } else { "calepin" }.into()),
+                // In the snap: the name snapd gives the desktop file. In the Flatpak: the app's id.
+                app_id: Some(
+                    if calepin::snap::inside() {
+                        "calepin_calepin"
+                    } else if calepin::flatpak::inside() {
+                        calepin::flatpak::APP_ID
+                    } else {
+                        "calepin"
+                    }
+                    .into(),
+                ),
                 ..gpui_component::TitleBar::window_options()
             },
             |window, cx| {

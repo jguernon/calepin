@@ -1,0 +1,72 @@
+# Calepin as a Flatpak, published in Calepin's own repository (see README.md).
+app-id: net.jonathanguernon.Calepin
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: calepin
+
+finish-args:
+  # Sync with one's own devices (same Wi-Fi or Calepin server), optional Claude API key.
+  - --share=network
+  # GPUI: Wayland, X11 as a fallback (X11 needs IPC), Vulkan rendering.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/man
+  - /share/doc
+  - '*.a'
+  - '*.la'
+
+modules:
+  # xclip and its library: pasting a screenshot on X11 (src/ui/clipboard.rs).
+  - name: libXmu
+    sources:
+      - type: archive
+        url: https://www.x.org/releases/individual/lib/libXmu-1.2.1.tar.xz
+        sha256: fcb27793248a39e5fcc5b9c4aec40cc0734b3ca76aac3d7d1c264e7f7e14e8b2
+  - name: xclip
+    sources:
+      - type: git
+        url: https://github.com/astrand/xclip.git
+        commit: 2c3b811002b35d3be7f39cc1145dd06bdb32e31c
+      - type: script
+        dest-filename: autogen.sh
+        commands:
+          - autoreconf -fi
+
+  - name: calepin
+    buildsystem: simple
+    build-options:
+      env:
+        CARGO_HOME: /run/build/calepin/cargo
+        CARGO_NET_OFFLINE: 'true'
+        CARGO_TARGET_DIR: /run/build/calepin/target
+    build-commands:
+      - cargo --offline build --release --locked --bin calepin
+      - install -Dm755 target/release/calepin /app/bin/calepin
+      # Desktop file and icons under the app id.
+      - install -Dm644 paquets/calepin.desktop /app/share/applications/net.jonathanguernon.Calepin.desktop
+      - desktop-file-edit --set-icon=net.jonathanguernon.Calepin --set-key=StartupWMClass --set-value=net.jonathanguernon.Calepin
+        /app/share/applications/net.jonathanguernon.Calepin.desktop
+      - install -Dm644 assets/icon/calepin.svg /app/share/icons/hicolor/scalable/apps/net.jonathanguernon.Calepin.svg
+      - |
+        for t in 16 32 48 64 128 256 512; do
+          install -Dm644 "assets/icon/calepin-$t.png" "/app/share/icons/hicolor/${t}x${t}/apps/net.jonathanguernon.Calepin.png"
+        done
+      - install -Dm644 flatpak/net.jonathanguernon.Calepin.metainfo.xml /app/share/metainfo/net.jonathanguernon.Calepin.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/net.jonathanguernon.Calepin/LICENSE
+    sources:
+      - type: git
+        url: https://github.com/jguernon/calepin.git
+        commit: COMMIT
+      - cargo-sources.json
