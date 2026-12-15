@@ -641,7 +641,7 @@ impl Calepin {
     /// The very first launch: connect the MCP server to Claude.
     fn first_run_link(&mut self) {
         // CALEPIN_NO_LINK: test runs must not register a build-folder path.
-        if self.store.meta("claude_linked").is_none() && std::env::var_os("CALEPIN_NO_LINK").is_none() {
+        if self.store.meta("claude_linked").is_none() && std::env::var_os("CALEPIN_NO_LINK").is_none() && !calepin::snap::inside() {
             let msgs = calepin::claude_link::link_all();
             eprintln!("calepin : {}", msgs.join(" ; "));
             let _ = self.store.set_meta("claude_linked", "1");
@@ -2898,30 +2898,40 @@ impl Calepin {
                 .child(div().size(px(8.)).rounded(round()).bg(if ok { th().success } else { th().text_pale }))
                 .child(label)
         };
-        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+        // In the snap, Claude's config files are out of reach: the command to type.
+        let snap = calepin::snap::inside();
+        let mcp_cmd = if snap {
+            format!("claude mcp add --scope user calepin -- {}", calepin::snap::MCP_COMMAND)
+        } else {
+            format!("{} mcp", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default())
+        };
         let claude = card(tr("Connecteur MCP pour Claude", "MCP connector for Claude"))
             .child(note(tr(
                 "Calepin inclut son propre serveur MCP : Claude peut chercher, lire, créer et modifier tes notes et tes tâches.",
                 "Calepin ships its own MCP server: Claude can search, read, create and edit your notes and tasks.",
             ).into()))
-            .child(div().flex().flex_wrap().gap(px(16.)).child(dot(st.desktop, "Claude Desktop")).child(dot(st.code, "Claude Code")))
+            .when(snap, |d| d.child(note(trs(
+                format!("Pour Claude Code, tape cette commande une fois dans un terminal. Pour Claude Desktop, ajoute un serveur MCP avec la commande {}.", calepin::snap::MCP_COMMAND),
+                format!("For Claude Code, type this command once in a terminal. For Claude Desktop, add an MCP server with the command {}.", calepin::snap::MCP_COMMAND),
+            ))))
+            .when(!snap, |d| d.child(div().flex().flex_wrap().gap(px(16.)).child(dot(st.desktop, "Claude Desktop")).child(dot(st.code, "Claude Code"))))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
-                    .child(button("brancher", tr("Brancher à Claude", "Connect to Claude"), true).on_click(cx.listener(|this, _, _, cx| {
+                    .when(!snap, |d| d.child(button("brancher", tr("Brancher à Claude", "Connect to Claude"), true).on_click(cx.listener(|this, _, _, cx| {
                         let msgs = calepin::claude_link::link_all();
                         this.claude = calepin::claude_link::status();
                         this.toast(msgs.join(" · "));
                         cx.notify();
-                    })))
+                    }))))
                     .child(button("copier-cmd", tr("Copier la commande", "Copy command"), false).on_click({
-                        let cmd = format!("{exe} mcp");
+                        let cmd = mcp_cmd.clone();
                         cx.listener(move |this, _, _, cx| this.copy(&cmd, tr("Commande", "Command"), cx))
                     })),
             )
-            .child(note(format!("{exe} mcp")))
+            .child(note(mcp_cmd))
             .when(cfg!(target_os = "linux"), |d| d.child({
                 // Open at login: Calepin is there for Claude (and syncing) all day.
                 let on = autostart_path().is_some_and(|p| p.exists());
@@ -2959,7 +2969,7 @@ impl Calepin {
                 "Your notes stay with you, end-to-end encrypted. A code links your devices; an always-on computer can be the server to sync from anywhere.",
             ).into()))
             // Client or server: Linux only (the server is a systemd service).
-            .when(calepin::server_mode::SUPPORTED, |d| d.child(
+            .when(calepin::server_mode::supported(), |d| d.child(
                 div()
                     .flex()
                     .flex_wrap()
@@ -3126,7 +3136,11 @@ impl Calepin {
 
         let about = card(tr("À propos", "About"))
             .child(div().text_size(px(13.)).text_color(th().text).child(format!("Calepin {}", env!("CARGO_PKG_VERSION"))))
-            .child(note(format!("{} Jonathan Guernon", tr("Par", "By"))));
+            .child(note(format!("{} Jonathan Guernon", tr("Par", "By"))))
+            .when(snap, |d| d.child(note(tr(
+                "Installé par le Snap Store, qui fait les mises à jour. Le mode serveur demande le .deb ou le .tar.gz.",
+                "Installed from the Snap Store, which handles updates. Server mode needs the .deb or the .tar.gz.",
+            ).into())));
 
         div()
             .id("reglages")
@@ -3150,7 +3164,7 @@ impl Calepin {
                     .child(sync)
                     .child(import)
                     .child(data)
-                    .child(icon_card)
+                    .when(!snap, |d| d.child(icon_card))
                     .child(about),
             )
             .into_any_element()
@@ -3387,11 +3401,12 @@ fn set_autostart(on: bool) -> Result<(), String> {
             _ => Ok(()),
         };
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // In the snap, snapd reads this file (`autostart:` in snapcraft.yaml) and starts the app.
+    let exe = if calepin::snap::inside() { "calepin".into() } else { std::env::current_exe().map_err(|e| e.to_string())?.display().to_string() };
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=Calepin\nExec=\"{}\"\nIcon=calepin\nStartupWMClass=calepin\nX-GNOME-Autostart-enabled=true\n",
-        exe.display()
+        exe
     );
     std::fs::write(&path, entry).map_err(|e| e.to_string())
 }

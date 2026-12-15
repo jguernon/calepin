@@ -10,6 +10,7 @@ pub mod remember;
 pub mod scribble;
 pub mod secrets;
 pub mod server_mode;
+pub mod snap;
 pub mod store;
 pub mod sync;
 pub mod totals;

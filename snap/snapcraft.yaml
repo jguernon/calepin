@@ -1,0 +1,188 @@
+# Calepin as a strictly confined snap (Snap Store name: calepin).
+#
+# Same recipe as Jasette's. Nothing is compiled here: snap/publier-snap.sh takes
+# the release binary of paquets/empaqueter.sh (built on Ubuntu 26.04, which core26
+# is) and packs it from a work folder. The GNOME stack is the `gnome` extension
+# (core26) written out by hand, minus its gnome-core26-sdk build snap (nothing is
+# compiled, and installing it needs root). See snap/README.md.
+name: calepin
+title: Calepin
+summary: Notes and tasks that stay with you
+description: |
+  Calepin is a notebook for notes and tasks. No account, no ads, no tracking: your
+  notes live on your computer and, if you want, sync between your own devices,
+  end-to-end encrypted.
+
+  - Hashtags that complete themselves, and folders with subfolders
+  - Tasks with a score bar: check them, or slide them
+  - Due dates in plain language: write "tomorrow 5pm" and it's on your due list
+  - Several amounts in a note? Calepin offers a total and keeps it up to date
+  - Paste a screenshot and scribble on it
+  - Passwords hidden behind a blur, once you confirm them
+  - A timeline of all your notes
+  - Import from Standard Notes, Google Keep, Evernote, Obsidian, Joplin and more
+  - Dark, light and retro EGA themes, in English or French
+
+  Sync: devices on the same Wi-Fi find each other with a code. To sync from
+  anywhere, an always-on computer can be the Calepin server (installed from the
+  .deb or .tar.gz on the website, not from this snap).
+
+  Claude can search and edit your notes through the MCP server that comes with
+  Calepin:
+
+      claude mcp add --scope user calepin -- /snap/bin/calepin.mcp
+
+  Calepin also exists for Android, iPhone, Windows and macOS.
+license: AGPL-3.0-or-later
+website: https://jonathanguernon.net/calepin/
+source-code: https://github.com/jguernon/calepin
+issues: https://github.com/jguernon/calepin/issues
+contact: https://github.com/jguernon/calepin/issues
+icon: snap/gui/calepin.svg
+
+base: core26
+grade: stable
+confinement: strict
+adopt-info: calepin
+platforms:
+  amd64:
+assumes:
+  - snapd2.43
+
+apps:
+  calepin:
+    command: usr/lib/calepin/calepin
+    desktop: usr/share/applications/calepin.desktop
+    # « Ouvrir au démarrage »: Calepin writes
+    # $SNAP_USER_DATA/.config/autostart/calepin.desktop, snapd starts it at login.
+    autostart: calepin.desktop
+    command-chain:
+      - snap/command-chain/gpu-2604-wrapper
+      - snap/command-chain/desktop-launch
+    # libxcb comes from mesa-2604: calepin.mcp needs it to start, too.
+    environment: &libs
+      LD_LIBRARY_PATH: $SNAP/usr/lib/x86_64-linux-gnu:$SNAP/gnome-platform/usr/lib/x86_64-linux-gnu:$SNAP/gpu-2604/mesa-2604/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+    plugs:
+      # Sync with one's own devices (and the optional Claude API key).
+      - network
+      # Devices on the same Wi-Fi find each other and sync directly.
+      - network-bind
+      # GPUI window: Wayland, or X11; Vulkan (Mesa from gpu-2604).
+      - wayland
+      - x11
+      - opengl
+      # File chooser (import, export) through the portals, fonts, themes.
+      - desktop
+      - desktop-legacy
+  # The MCP server on stdio, started by Claude: no window, no network.
+  mcp:
+    command: usr/lib/calepin/calepin mcp
+    environment: *libs
+
+plugs:
+  gnome-core26:
+    interface: content
+    target: $SNAP/gnome-platform
+    default-provider: gnome-core26
+  gpu-2604:
+    interface: content
+    target: $SNAP/gpu-2604
+    default-provider: mesa-2604
+  desktop:
+    mount-host-font-cache: false
+  gtk-3-themes:
+    interface: content
+    target: $SNAP/data-dir/themes
+    default-provider: gtk-common-themes
+  icon-themes:
+    interface: content
+    target: $SNAP/data-dir/icons
+    default-provider: gtk-common-themes
+  sound-themes:
+    interface: content
+    target: $SNAP/data-dir/sounds
+    default-provider: gtk-common-themes
+
+environment:
+  SNAP_DESKTOP_RUNTIME: $SNAP/gnome-platform
+  GTK_USE_PORTAL: '1'
+
+hooks:
+  configure:
+    command-chain:
+      - snap/command-chain/hooks-configure-fonts
+    plugs:
+      - desktop
+
+parts:
+  calepin:
+    plugin: dump
+    source: racine
+    override-build: |
+      craftctl default
+      craftctl set version="$(cat "$CRAFT_PART_SRC/version")"
+    stage-packages:
+      # GPUI on X11 (not in gnome-core26 nor mesa-2604).
+      - libxkbcommon-x11-0
+      # Pasting a screenshot on X11.
+      - xclip
+    prime:
+      - usr/lib/calepin
+      - usr/share/applications/calepin.desktop
+      - usr/bin/xclip
+      - usr/lib/x86_64-linux-gnu
+      - -usr/lib/x86_64-linux-gnu/dri
+      - -usr/lib/x86_64-linux-gnu/gconv
+
+  # The launchers of the gnome extension (desktop-launch, hooks-configure-fonts),
+  # installed like its Makefile does (the make plugin breaks on a project path
+  # with spaces).
+  desktop-launch:
+    source: /snap/snapcraft/current/share/snapcraft/extensions/desktop/command-chain
+    plugin: nil
+    override-build: |
+      for f in hooks-configure-fonts desktop-launch run; do
+        install -D -m755 "$f" "$CRAFT_PART_INSTALL/snap/command-chain/$f"
+      done
+
+  # The gpu-2604 launcher (Mesa from the mesa-2604 content snap).
+  gpu-wrapper:
+    source: /snap/snapcraft/current/share/snapcraft/extensions/gpu/command-chain
+    plugin: nil
+    override-build: |
+      install -D -m755 gpu-wrapper "$CRAFT_PART_INSTALL/snap/command-chain/gpu-2604-wrapper"
+      sed -i 's/%GPU_INTERFACE%/gpu-2604/g' "$CRAFT_PART_INSTALL/snap/command-chain/gpu-2604-wrapper"
+
+  # Drops the libraries mesa-2604 already provides.
+  gpu-cleanup:
+    after: [calepin]
+    source: https://github.com/canonical/gpu-snap.git
+    plugin: nil
+    override-prime: |
+      craftctl default
+      ${CRAFT_PART_SRC}/bin/gpu-2604-cleanup mesa-2604
+
+  # Drops the libraries gnome-core26 and gtk-common-themes already provide
+  # (what the extension's cleanup does, against the runtime snap), then any
+  # staged library whose SONAME the runtime or mesa-2604 already has (same
+  # library, another build: the runtime's copy is found first anyway).
+  gnome-cleanup:
+    after: [calepin, gpu-cleanup]
+    plugin: nil
+    override-prime: |
+      set -eu
+      for snap in gnome-core26 gtk-common-themes; do
+        [ -d "/snap/$snap/current" ] || { echo "/snap/$snap absent" >&2; exit 1; }
+        (cd "/snap/$snap/current" && find . -type f,l \( -name "*.so.*" -o -name "*.so" \) -print0) |
+          while IFS= read -r -d '' f; do rm -f "$CRAFT_PRIME/$f"; done
+      done
+      fournis="/snap/gnome-core26/current/usr/lib/x86_64-linux-gnu /snap/mesa-2604/current/mesa-2604/usr/lib/x86_64-linux-gnu"
+      find "$CRAFT_PRIME/usr/lib/x86_64-linux-gnu" -maxdepth 1 -type f -name 'lib*.so*' -print0 |
+        while IFS= read -r -d '' f; do
+          so="$(objdump -p "$f" 2>/dev/null | sed -n 's/^ *SONAME *//p')"
+          [ -n "$so" ] || continue
+          for d in $fournis; do
+            if [ -e "$d/$so" ]; then rm -f "$f" "$(dirname "$f")/$so"; break; fi
+          done
+        done
+      find "$CRAFT_PRIME/usr/lib" -xtype l -delete

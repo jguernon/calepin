@@ -2,7 +2,7 @@
 //! systemd user service, always on, even with nobody logged in (linger).
 //! The other devices (« Client ») sync through it from anywhere, by its
 //! Tailscale name. A phone is always a client, and so are Windows and macOS
-//! for now (the service is a systemd one: Linux only, see SUPPORTED).
+//! for now (the service is a systemd one: Linux only, see [`supported`]).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,12 +14,14 @@ use crate::store::Store;
 const UNIT: &str = "calepin-serveur.service";
 const META_MODE: &str = "sync_mode";
 
-/// Can this computer be the server? (systemd: Linux)
-pub const SUPPORTED: bool = cfg!(target_os = "linux");
+/// Can this computer be the server? (systemd: Linux, and not from the snap)
+pub fn supported() -> bool {
+    cfg!(target_os = "linux") && !crate::snap::inside()
+}
 
 /// Is this computer the server? (chosen in the settings)
 pub fn is_server(store: &Store) -> bool {
-    SUPPORTED && store.meta(META_MODE).as_deref() == Some("serveur")
+    supported() && store.meta(META_MODE).as_deref() == Some("serveur")
 }
 
 fn unit_path() -> Option<PathBuf> {
@@ -51,8 +53,8 @@ fn server_binary() -> Result<PathBuf> {
 
 /// Makes this computer the server: installs and starts the service.
 pub fn become_server(store: &Store) -> Result<()> {
-    if !SUPPORTED {
-        bail!("le mode serveur demande Linux / server mode needs Linux");
+    if !supported() {
+        bail!("le mode serveur demande Linux, avec le .deb ou le .tar.gz / server mode needs Linux, from the .deb or .tar.gz");
     }
     let bin = server_binary()?;
     let unit = unit_path().context("config")?;

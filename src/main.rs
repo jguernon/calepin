@@ -194,7 +194,8 @@ fn main() {
                 } else {
                     gpui::WindowBackgroundAppearance::Opaque
                 },
-                app_id: Some("calepin".into()),
+                // In the snap: the name snapd gives the desktop file.
+                app_id: Some(if calepin::snap::inside() { "calepin_calepin" } else { "calepin" }.into()),
                 ..gpui_component::TitleBar::window_options()
             },
             |window, cx| {

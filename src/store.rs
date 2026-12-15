@@ -116,6 +116,9 @@ pub fn default_dir() -> PathBuf {
     {
         return PathBuf::from(d);
     }
+    if let Some(d) = crate::snap::data_dir() {
+        return d;
+    }
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("calepin")
 }
 
