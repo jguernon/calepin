@@ -478,13 +478,20 @@ impl Calepin {
             .into_any_element()
     }
 
-    fn due_row(&mut self, ix: usize, it: &DueItem, today: chrono::NaiveDate, now: chrono::NaiveDateTime, cx: &mut Context<Self>) -> impl IntoElement {
+    fn due_row(&mut self, ix: usize, it: &DueItem, today: chrono::NaiveDate, now: chrono::NaiveDateTime, cx: &mut Context<Self>) -> AnyElement {
         let k = self.task_scale();
         let chip = it.due.as_deref().and_then(|d| due_chip(d, today, now, k));
         let from_claude = matches!(it.origin, Origin::Point { .. });
         let (note_id, origin, done) = (it.note_id.clone(), it.origin.clone(), it.done);
         let open_id = it.note_id.clone();
-        div()
+        let sliding = super::swipe::on();
+        let check = move |this: &mut Self, window: &mut gpui::Window, cx: &mut Context<Self>| match &origin {
+            Origin::Task { line } => this.toggle_task(&note_id, *line, window, cx),
+            Origin::Point { key, .. } => this.mark_point(key, if done { None } else { Some("fait") }, cx),
+        };
+        let check = std::rc::Rc::new(check);
+        let slide = check.clone();
+        let row = div()
             .id(("echeance", ix))
             .flex()
             .items_start()
@@ -502,14 +509,13 @@ impl Calepin {
                     .pt(px(k))
                     .flex()
                     .items_center()
-                    .child(icon(if done { "square-check" } else { "square" }, 17. * k, if done { th().success } else { th().icon }))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        match &origin {
-                            Origin::Task { line } => this.toggle_task(&note_id, *line, window, cx),
-                            Origin::Point { key, .. } => this.mark_point(key, if done { None } else { Some("fait") }, cx),
-                        }
-                    })),
+                    .child(super::swipe::task_mark(done, k))
+                    .when(!sliding, |d| {
+                        d.on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            check(this, window, cx);
+                        }))
+                    }),
             )
             .child(
                 div()
@@ -550,7 +556,12 @@ impl Calepin {
                 this.list_tab = ListTab::Due;
                 this.open(&open_id, window, cx);
                 this.view = View::Notes;
-            }))
+            }));
+        if !sliding {
+            return row.into_any_element();
+        }
+        // Sorted by date here: no bottom to send a task to.
+        self.slide_row(format!("echeance-{ix}"), done, false, row, std::rc::Rc::new(move |this, _, window, cx| slide(this, window, cx)), cx)
     }
 }
 

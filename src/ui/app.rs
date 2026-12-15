@@ -31,6 +31,8 @@ mod trash;
 mod loops;
 #[path = "zoom.rs"]
 mod zoom;
+#[path = "swipe.rs"]
+mod swipe;
 
 use super::scribble::{Scribble, ScribbleEvent};
 use super::tags::{TagCompletion, TagList};
@@ -122,6 +124,9 @@ pub struct Calepin {
     idle_focus: gpui::FocusHandle,
     /// Text size: the settings' one, the open note's, and a zoom under way.
     text_default: f32,
+    /// The task row being slid, and the settings' tasks to try it on (src/ui/swipe.rs).
+    slide: Option<swipe::Slide>,
+    slide_sample: String,
     text_size: f32,
     text_zoom: f32,
     /// True while the app itself sets the editor's text (no autosave).
@@ -297,6 +302,7 @@ impl Calepin {
         let lang = store.meta("lang").unwrap_or_else(|| "auto".into());
         calepin::i18n::set_language(&lang);
         let text_default = zoom::default_size(&store);
+        swipe::load(&store);
         let theme = Theme::from_id(&store.meta("theme").unwrap_or_default());
         apply_theme(theme, cx);
 
@@ -406,6 +412,8 @@ impl Calepin {
             decorations: None,
             idle_focus: cx.focus_handle(),
             text_default,
+            slide: None,
+            slide_sample: swipe::sample(),
             text_size: text_default,
             text_zoom: 0.,
             loading: false,
@@ -962,6 +970,28 @@ impl Calepin {
         cx.notify();
     }
 
+    /// Sends a task to the bottom of its list.
+    fn task_to_bottom(&mut self, note_id: &str, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.as_deref() == Some(note_id) {
+            let body = self.editor_body(cx);
+            let moved = analysis::task_to_bottom(&body, line);
+            if moved == body {
+                return;
+            }
+            self.replace_body(moved, window, cx);
+        } else if let Some(mut n) = self.store.note(note_id).ok().flatten() {
+            let moved = analysis::task_to_bottom(&n.body, line);
+            if moved == n.body {
+                return;
+            }
+            n.body = moved;
+            let _ = self.store.save_note(&mut n);
+            self.kick_sync();
+        }
+        self.reload(cx);
+        cx.notify();
+    }
+
     /// Marks every task of a note as done.
     fn check_all_tasks(&mut self, note_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let all_done = |body: &str| {
@@ -1103,6 +1133,7 @@ impl Calepin {
         self.lang = lang.into();
         let _ = self.store.set_meta("lang", lang);
         calepin::i18n::set_language(lang);
+        self.slide_sample = swipe::sample();
         cx.notify();
     }
 
@@ -2219,10 +2250,8 @@ impl Calepin {
         );
         let undone = tasks.iter().filter(|t| !t.done).count();
         for t in tasks {
-            col = col.child(task_row(("tache-note", t.line), &t, self.task_scale()).on_click({
-                let id = id.clone();
-                cx.listener(move |this, _, window, cx| this.toggle_task(&id, t.line, window, cx))
-            }));
+            let row = task_row(("tache-note", t.line), &t, self.task_scale());
+            col = col.child(self.task_item(format!("note-{}", t.line), t.done, row, Self::slide_task(&id, t.line), cx));
         }
         // At the end of the list: check them all.
         if undone >= 2 {
@@ -2607,12 +2636,9 @@ impl Calepin {
                     .on_click(cx.listener(move |this, _, window, cx| this.open(&id, window, cx))),
             );
             for t in tasks {
-                let id = n.id.clone();
-                let line = t.line;
-                group = group.child(
-                    task_row(SharedString::from(format!("t-{}-{}", n.id, t.line)), &t, self.task_scale())
-                        .on_click(cx.listener(move |this, _, window, cx| this.toggle_task(&id, line, window, cx))),
-                );
+                let key = SharedString::from(format!("t-{}-{}", n.id, t.line));
+                let row = task_row(key.clone(), &t, self.task_scale());
+                group = group.child(self.task_item(key, t.done, row, Self::slide_task(&n.id, t.line), cx));
             }
             // At the end of the list: check them all.
             if analysis::tasks(&n.body).iter().filter(|t| !t.done).count() >= 2 {
@@ -2742,6 +2768,17 @@ impl Calepin {
                 "The starting size of notes, and the size of tasks, on this device. Each note can then have its own: Ctrl + wheel, two fingers on the touchpad, Ctrl + and Ctrl -. Ctrl 0 goes back to the starting size.",
             ).into()))
             .child(self.text_size_setting(cx));
+
+        let taches = card(tr("Tâches", "Tasks"))
+            .child(note(if swipe::on() {
+                tr(
+                    "Glisse une tâche d'un côté : elle est faite. De l'autre : elle va au bas de sa liste. Essaie ici :",
+                    "Slide a task one way: it is done. The other way: it goes to the bottom of its list. Try it here:",
+                )
+            } else {
+                tr("Un clic sur la case coche la tâche. Ou bien glisse-la d'un côté ou de l'autre.", "A click on the box checks the task. Or slide it one way or the other.")
+            }.into()))
+            .child(self.task_style_setting(cx));
 
         let st = self.claude;
         let dot = |ok: bool, label: &'static str| {
@@ -3001,6 +3038,7 @@ impl Calepin {
                     .child(langue)
                     .child(themes)
                     .child(taille)
+                    .child(taches)
                     .child(claude)
                     .child(api)
                     .child(sync)
@@ -3162,7 +3200,7 @@ fn task_row(id: impl Into<gpui::ElementId>, t: &analysis::Task, k: f32) -> gpui:
         .rounded(radius(8.))
         .cursor_pointer()
         .hover(|s| s.bg(th().hover))
-        .child(first_line(k).child(icon(if t.done { "square-check" } else { "square" }, 17. * k, if t.done { th().success } else { th().icon })))
+        .child(first_line(k).child(swipe::task_mark(t.done, k)))
         .child(
             // Long tasks wrap, aligned under their first line.
             div()

@@ -148,6 +148,35 @@ pub fn set_task(text: &str, line: usize, done: Option<bool>) -> String {
     out
 }
 
+/// Sends the task on `line`, with what is indented under it, below the last
+/// task of its list: same section, same level. Unchanged when it is already there.
+pub fn task_to_bottom(text: &str, line: usize) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let Some(own) = lines.get(line).filter(|l| parse_checkbox(l).is_some()).map(|l| indent(l)) else {
+        return text.to_string();
+    };
+    let block_end = |from: usize| {
+        (from + 1..lines.len()).find(|&j| lines[j].trim().is_empty() || indent(lines[j]) <= own).unwrap_or(lines.len())
+    };
+    let end = block_end(line);
+    let (mut j, mut target) = (end, None);
+    while j < lines.len() {
+        let l = lines[j];
+        if heading(l).is_some() || l.trim() == "---" || (!l.trim().is_empty() && indent(l) < own) {
+            break;
+        }
+        if indent(l) == own && parse_checkbox(l).is_some() {
+            j = block_end(j);
+            target = Some(j);
+        } else {
+            j += 1;
+        }
+    }
+    let Some(target) = target else { return text.to_string() };
+    [&lines[..line], &lines[end..target], &lines[line..end], &lines[target..]].concat().join("\n")
+}
+
 /// Loose bullet markers people type, "whatever the way": the marker and the
 /// item text, or None. Checkboxes are not loose bullets.
 fn loose_bullet(line: &str) -> Option<&str> {
@@ -615,6 +644,18 @@ mod tests {
         assert_eq!(preview_line("Achats", "Test\n- [x] Listerine\n- [ ] jus"), "Test");
         assert_eq!(preview_line("Costco", "- [x] bouffe\n- [ ] lait"), "");
         assert_eq!(preview_line("A", "![](calepin:abc123)\n\nVoir la photo #maison"), "Voir la photo #maison");
+    }
+
+    #[test]
+    fn task_goes_to_the_bottom_of_its_list() {
+        let t = "Liste\n- [ ] a\n  - [ ] a1\n  détail\n- [ ] b\n\n- [x] c\nfin\n# Autre\n- [ ] d";
+        assert_eq!(task_to_bottom(t, 1), "Liste\n- [ ] b\n\n- [x] c\n- [ ] a\n  - [ ] a1\n  détail\nfin\n# Autre\n- [ ] d");
+        // Already last of its section, a subtask alone, not a task: nothing moves.
+        for line in [6, 2, 0, 9, 99] {
+            assert_eq!(task_to_bottom(t, line), t);
+        }
+        assert_eq!(task_to_bottom("- [ ] a\n  - [ ] x\n  - [ ] y\n- [ ] b", 1), "- [ ] a\n  - [ ] y\n  - [ ] x\n- [ ] b");
+        assert_eq!(task_to_bottom("- [ ] a\n- [ ] b\n", 0), "- [ ] b\n- [ ] a\n");
     }
 
     #[test]
