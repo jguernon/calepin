@@ -1,0 +1,5 @@
+• Three widgets: quick note (+), due tasks and open loops.
+• Several amounts in a note? Calepin offers a total and keeps it up to date.
+• Tasks: a checkbox, or slide them (done / bottom of the list), whichever way you like.
+• Text size: a starting one in Settings, and one per note with two fingers.
+• Settings and the date scrubber: everything stays above the bottom bar.

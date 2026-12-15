@@ -69,6 +69,7 @@ final class Depot {
             m.ecrireMeta("bienvenue", "1")
         }
         recharger()
+        appliquerWidgets()
         Synchroniseur.shared.demarrer(m) { [weak self] in self?.recharger() }
     }
 
@@ -86,6 +87,7 @@ final class Depot {
         }
         dossiers = f.sorted { $0.key.utf16.lexicographicallyPrecedes($1.key.utf16) }.map { ($0.key, $0.value) }
         version += 1
+        Widgets.rafraichir()
     }
 
     func annoncer(_ msg: String) {
@@ -158,6 +160,64 @@ final class Depot {
         m.enregistrer(n)
         recharger()
         change()
+    }
+
+    /// Sends a task to the bottom of its list.
+    func tacheAuBas(_ noteId: String, _ ligne: Int) {
+        guard var n = m.note(noteId) else { return }
+        let corps = Analyse.tacheAuBas(n.body, ligne)
+        if corps == n.body { return }
+        n.body = corps
+        m.enregistrer(n)
+        recharger()
+        change()
+    }
+
+    /// « Non merci » to a total in a note, on this device only (the desktop's `no_total_key`).
+    func sansTotal(_ noteId: String) -> Bool { m.meta("total_non:\(noteId)") != nil }
+
+    func refuserTotal(_ noteId: String) {
+        m.ecrireMeta("total_non:\(noteId)", "1")
+        version += 1
+    }
+
+    /// A note from the quick note card.
+    func noteRapide(_ texte: String) {
+        m.enregistrer(Note.nouvelle("", texte.rogne))
+        recharger()
+        change()
+        annoncer(t("Note enregistrée"))
+    }
+
+    /// What was settled from the widgets while the app was away. The note may have
+    /// changed since: the line must still say the same thing.
+    func appliquerWidgets() {
+        for g in Partage.prendreGestes() {
+            guard let n = m.note(g.note) else { continue }
+            let corps = Secrets.masquer(n.body, n.secretsYes)
+            let lignes = g.boucle ? Analyse.boucles(corps).filter { $0.texte == g.texte }.map(\.ligne)
+                : Analyse.taches(corps).filter { !$0.faite && $0.texte == g.texte }.map(\.ligne)
+            guard let la = lignes.min(by: { abs($0 - g.ligne) < abs($1 - g.ligne) }) else { continue }
+            if g.boucle { fermerBoucle(g.note, la) } else { basculerTache(g.note, la) }
+        }
+    }
+
+    /// The quick note card is shown.
+    var noteRapideOuverte = false
+
+    /// A link from a widget or the icon's menu: `calepin://note-rapide`, `echeances`, `boucles`, `note/<id>`.
+    func suivre(_ lien: URL) {
+        guard lien.scheme == "calepin" else { return }
+        tiroir = false
+        switch lien.host() {
+        case "note-rapide": noteRapideOuverte = true
+        case "echeances": ouverte = nil; vue = .notes; onglet = .echeances
+        case "boucles": vue = .boucles
+        case "note":
+            let id = lien.lastPathComponent
+            if m.note(id)?.deleted == false { ouvrir(id) }
+        default: break
+        }
     }
 
     /// Closes an open loop: « ✓ » at the end of its line.

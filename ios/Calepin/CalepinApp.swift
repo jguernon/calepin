@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct CalepinApp: App {
     @Environment(\.scenePhase) private var phase
+    @UIApplicationDelegateAdaptor(Delegue.self) private var delegue
 
     init() {
         Depot.shared.demarrer()
@@ -13,12 +14,40 @@ struct CalepinApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Racine()
+            Racine().onOpenURL { Depot.shared.suivre($0) }
         }
         .onChange(of: phase) { _, p in
-            // Back in front: pull from the server now.
-            if p == .active { Synchroniseur.shared.maintenant() }
+            switch p {
+            case .active:
+                // Back in front: what the widgets settled, then pull from the server now.
+                Depot.shared.appliquerWidgets()
+                Synchroniseur.shared.maintenant()
+            case .background: Widgets.ecrire()
+            default: break
+            }
         }
+    }
+}
+
+/// The icon's menu (« Note rapide »): SwiftUI only hands it to a scene delegate.
+final class Delegue: NSObject, UIApplicationDelegate {
+    func application(_ app: UIApplication, configurationForConnecting s: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if let r = options.shortcutItem { Self.suivre(r) }
+        let c = UISceneConfiguration(name: nil, sessionRole: s.role)
+        c.delegateClass = DelegueScene.self
+        return c
+    }
+
+    @MainActor
+    static func suivre(_ r: UIApplicationShortcutItem) {
+        if let u = URL(string: "calepin://\(r.type)") { Depot.shared.suivre(u) }
+    }
+}
+
+final class DelegueScene: NSObject, UIWindowSceneDelegate {
+    func windowScene(_ s: UIWindowScene, performActionFor r: UIApplicationShortcutItem, completionHandler fait: @escaping (Bool) -> Void) {
+        Delegue.suivre(r)
+        fait(true)
     }
 }
 
@@ -32,6 +61,9 @@ struct Racine: View {
             .id(apparence.theme)
             .preferredColorScheme(P.schema)
             .tint(P.accent)
+            // The widgets wear the app's theme and language.
+            .onChange(of: apparence.theme) { _, _ in Widgets.rafraichir() }
+            .onChange(of: Langue.shared.choix) { _, _ in Widgets.rafraichir() }
     }
 }
 
@@ -62,6 +94,13 @@ enum Essai {
         default: break
         }
         if let titre = d.string(forKey: "essaiNote"), let n = depot.notes.first(where: { $0.title == titre }) {
+            depot.ouvrir(n.id)
+        }
+        // -essaiNouvelle "<text>": a note made now with that text (¶: a new line), opened (the screen tests).
+        if let texte = d.string(forKey: "essaiNouvelle") {
+            let n = Note.nouvelle("Essai", texte.replacingOccurrences(of: "¶", with: "\n"))
+            depot.m.enregistrer(n)
+            depot.recharger()
             depot.ouvrir(n.id)
         }
         if d.bool(forKey: "essaiTiroir") { depot.tiroir = true }

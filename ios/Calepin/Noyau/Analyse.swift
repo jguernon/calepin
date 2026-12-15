@@ -183,6 +183,32 @@ enum Analyse {
         return s.replacingCharacters(in: r, with: vers)
     }
 
+    /// Sends the task on `ligne`, with what is indented under it, below the last
+    /// task of its list: same section, same level (the desktop's `task_to_bottom`).
+    /// Unchanged when already there.
+    static func tacheAuBas(_ texte: String, _ ligne: Int) -> String {
+        let l = texte.components(separatedBy: "\n")
+        func retrait(_ s: String) -> Int { s.longueur - s.rogneDebut.longueur }
+        func estTache(_ s: String) -> Bool { caseACocher(s) != nil }
+        guard l.indices.contains(ligne), estTache(l[ligne]) else { return texte }
+        let sien = retrait(l[ligne])
+        func finBloc(_ de: Int) -> Int { ((de + 1)..<max(l.count, de + 1)).first { l[$0].estBlanc || retrait(l[$0]) <= sien } ?? l.count }
+        let fin = finBloc(ligne)
+        var j = fin, cible = -1
+        while j < l.count {
+            let s = l[j]
+            if titreMd(s) != nil || s.rogne == "---" || (!s.estBlanc && retrait(s) < sien) { break }
+            if retrait(s) == sien && estTache(s) {
+                j = finBloc(j)
+                cible = j
+            } else {
+                j += 1
+            }
+        }
+        if cible < 0 { return texte }
+        return (l[..<ligne] + l[fin..<cible] + l[ligne..<fin] + l[cible...]).joined(separator: "\n")
+    }
+
     /// Like Rust's `split_inclusive('\n')`.
     static func decoupeInclusive(_ texte: String) -> [String] {
         let t = U16(texte)
@@ -368,7 +394,8 @@ enum Analyse {
                 let vide = l.estBlanc
                 let lf = l.rogneFin
                 let ouvre = !vide && dansBloc && (titreMd(l) != nil || (lf.hasSuffix(":") && ligneTitre(lf.rognerFin(":"))))
-                if (!vide && !dansBloc) || ouvre { bornes.append(i) }
+                // A total belongs to the amounts above it.
+                if (!vide && !dansBloc) || ouvre, !Totaux.estTotal(l) { bornes.append(i) }
                 dansBloc = !vide
             }
         }

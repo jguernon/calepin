@@ -1,0 +1,5 @@
+• Trois widgets : note rapide (+), échéances et boucles ouvertes.
+• Plusieurs montants dans une note? Calepin offre un total, tenu à jour.
+• Tâches : case à cocher, ou glisser (fait / au bas de la liste), dans le sens de ton choix.
+• Grosseur du texte : une de départ dans Réglages, et une par note avec deux doigts.
+• Réglages et glissière des dates : tout reste au-dessus de la barre du bas.

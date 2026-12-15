@@ -46,6 +46,7 @@ struct AppView: View {
         }
         .background(P.fond.ignoresSafeArea())
         .confirmation($vider)
+        .sheet(isPresented: $depot.noteRapideOuverte) { NoteRapide() }
         .onChange(of: depot.ouverte, initial: true) { _, id in suivreOuverte(id) }
         .onChange(of: depot.vue) { _, _ in suivreOuverte(depot.ouverte) }
         .onChange(of: depot.version) { _, _ in

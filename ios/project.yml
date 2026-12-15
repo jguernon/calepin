@@ -20,8 +20,11 @@ targets:
       - path: Calepin
         excludes:
           - Info.plist
+    dependencies:
+      - target: CalepinWidgets
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: Calepin.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: ca.calepin
         PRODUCT_NAME: Calepin
         INFOPLIST_FILE: Calepin/Info.plist
@@ -37,8 +40,53 @@ targets:
         ENABLE_PREVIEWS: NO
         # No identity: ad hoc signing on the simulator, unsigned .ipa
         # (AltStore / SideStore re-sign it themselves). construire-ios.sh appareil
-        # and appstore sign with the team (automatic signing). No entitlements.
+        # and appstore sign with the team (automatic signing). One entitlement: the
+        # App Group shared with the widgets.
         CODE_SIGN_IDENTITY: "-"
+  # The home screen widgets, with the few files of the app they need.
+  CalepinWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: CalepinWidgets
+        excludes:
+          - Info.plist
+      - path: Calepin/Noyau/Partage.swift
+      - path: Calepin/Noyau/Echeances.swift
+      - path: Calepin/Noyau/Texte.swift
+      - path: Calepin/Noyau/Langue.swift
+      - path: Calepin/Ecrans/Theme.swift
+      - path: Calepin/Ressources/polices
+      - path: Calepin/Assets.xcassets
+      - path: Calepin/PrivacyInfo.xcprivacy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ca.calepin.widgets
+        PRODUCT_NAME: CalepinWidgets
+        INFOPLIST_FILE: CalepinWidgets/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Calepin.entitlements
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_IDENTITY: "-"
+  # Fingers on the real screens (swipe, pinch, total, quick note): construire-ios.sh ecran.
+  CalepinUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: CalepinUITests
+    dependencies:
+      - target: Calepin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ca.calepin.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_IDENTITY: "-"
+        TEST_TARGET_NAME: Calepin
   CalepinTests:
     type: bundle.unit-test
     platform: iOS
@@ -65,3 +113,12 @@ schemes:
       config: Debug
       targets:
         - CalepinTests
+  CalepinEcran:
+    build:
+      targets:
+        Calepin: [test]
+        CalepinUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - CalepinUITests

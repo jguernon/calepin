@@ -2,9 +2,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Editor line height (the desktop's `inline::LINE`).
-private let LIGNE: CGFloat = 25
-
 /// The note's text (Android's `Editeur` + `Superpositions`): hashtags
 /// colored, picture lines pale, confirmed passwords covered by a frosted
 /// pill (a tap copies, touch and hold shows it), and a « Copier » pill at the
@@ -14,6 +11,7 @@ struct EditeurNote: UIViewRepresentable {
     let edition: Edition
     let secretsOui: [String]
     let secretsNon: [String]
+    let taille: Int
     var revelerCodes = false
 
     func makeCoordinator() -> Coordinateur { Coordinateur(edition) }
@@ -21,11 +19,13 @@ struct EditeurNote: UIViewRepresentable {
     func makeUIView(context: Context) -> ConteneurEditeur {
         let v = ConteneurEditeur()
         v.texte.delegate = context.coordinator
+        v.taille = taille
         v.texte.text = edition.corps
         v.styler()
         v.sujets = edition.sujets()
         v.couper = { [weak c = context.coordinator] sec in c?.edition.couper(sec) }
         context.coordinator.vue = v
+        v.pincer = { [weak c = context.coordinator] g in c?.pincer(g) }
         context.coordinator.remplacements = edition.remplacements
         if edition.nouvelle {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { v.texte.becomeFirstResponder() }
@@ -36,15 +36,25 @@ struct EditeurNote: UIViewRepresentable {
     func updateUIView(_ v: ConteneurEditeur, context: Context) {
         let c = context.coordinator
         c.edition = edition
+        if v.taille != taille {
+            v.taille = taille
+            v.styler()
+            v.invalidateIntrinsicContentSize()
+        }
         // Replaced from outside (task toggle, conversion, picture, sync): the new text, caret kept.
         if c.remplacements != edition.remplacements || (v.texte.text != edition.corps && !v.texte.isFirstResponder) {
             c.remplacements = edition.remplacements
             if v.texte.text != edition.corps {
                 let sel = v.texte.selectedRange
                 v.texte.text = edition.corps
-                v.texte.selectedRange = NSRange(location: min(sel.location, (edition.corps as NSString).length), length: 0)
+                v.texte.selectedRange = NSRange(location: min(edition.curseur ?? sel.location, (edition.corps as NSString).length), length: 0)
                 v.styler()
                 v.invalidateIntrinsicContentSize()
+            }
+            edition.curseur = nil
+            if edition.prendreClavier {
+                edition.prendreClavier = false
+                DispatchQueue.main.async { v.texte.becomeFirstResponder() }
             }
         }
         v.couper = { [weak c] sec in c?.edition.couper(sec) }
@@ -79,6 +89,7 @@ struct EditeurNote: UIViewRepresentable {
             guard let v = vue else { return }
             if tv.markedTextRange == nil { v.styler() }
             edition.corps = tv.text
+            noterSelection(tv)
             edition.modifie()
             v.sujets = edition.sujets()
             v.invalidateIntrinsicContentSize()
@@ -100,7 +111,31 @@ struct EditeurNote: UIViewRepresentable {
             return false
         }
 
-        func textViewDidChangeSelection(_ tv: UITextView) { suivreCurseur(tv) }
+        func textViewDidChangeSelection(_ tv: UITextView) {
+            noterSelection(tv)
+            suivreCurseur(tv)
+        }
+
+        private func noterSelection(_ tv: UITextView) {
+            edition.selection = tv.selectedRange.location
+            edition.compose = tv.markedTextRange != nil
+        }
+
+        /// Two fingers: the text's size in this note, whole sizes only.
+        private var tailleAvant = TailleTexte.normale
+        func pincer(_ g: UIPinchGestureRecognizer) {
+            switch g.state {
+            case .began: tailleAvant = edition.taille
+            case .changed:
+                let n = TailleTexte.borner(Int((CGFloat(tailleAvant) * g.scale).rounded()))
+                if n != edition.taille {
+                    edition.taille = n
+                    Depot.shared.annoncer("\(t("Taille du texte")) : \(n)")
+                }
+            case .ended, .cancelled: TailleTexte.shared.garder(edition.id, edition.taille, Depot.shared.m)
+            default: break
+            }
+        }
 
         func textViewDidEndEditing(_ tv: UITextView) { edition.enregistrer() }
 
@@ -119,7 +154,7 @@ struct EditeurNote: UIViewRepresentable {
 }
 
 /// The text view and, above it, the layer of pills (they take touches, the rest goes through).
-final class ConteneurEditeur: UIView {
+final class ConteneurEditeur: UIView, UIGestureRecognizerDelegate {
     // TextKit 1: exact positions for every line (TextKit 2 estimates the ones
     // below a wrapped line, and the cut lines and pills landed a line too high).
     let texte = UITextView(usingTextLayoutManager: false)
@@ -133,6 +168,33 @@ final class ConteneurEditeur: UIView {
     var sujets: [Analyse.Section]?
     var couper: (Analyse.Section) -> Void = { _ in }
     private var coupes: [LigneCoupe] = []
+    /// The text's size, and the height of its lines.
+    var taille = TailleTexte.normale
+    private var LIGNE: CGFloat { TailleTexte.ligne(taille) }
+    var pincer: (UIPinchGestureRecognizer) -> Void = { _ in }
+    private var pince: UIPinchGestureRecognizer?
+
+    /// Two fingers anywhere on the note's page: the gesture lives on its scroll view.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let p = pince { p.view?.removeGestureRecognizer(p); pince = nil }
+        guard window != nil else { return }
+        var s: UIView? = superview
+        while let x = s, !(x is UIScrollView) { s = x.superview }
+        guard let defile = s as? UIScrollView else { return }
+        let p = UIPinchGestureRecognizer(target: self, action: #selector(aPince(_:)))
+        p.delegate = self
+        defile.addGestureRecognizer(p)
+        pince = p
+    }
+
+    @objc private func aPince(_ g: UIPinchGestureRecognizer) {
+        // The page holds still while the fingers change the size.
+        if let d = g.view as? UIScrollView { d.panGestureRecognizer.isEnabled = !(g.state == .began || g.state == .changed) }
+        pincer(g)
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith autre: UIGestureRecognizer) -> Bool { true }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -140,19 +202,19 @@ final class ConteneurEditeur: UIView {
         texte.backgroundColor = .clear
         texte.textContainerInset = .zero
         texte.textContainer.lineFragmentPadding = 0
-        texte.font = P.U.police(16)
+        texte.font = P.U.police(CGFloat(taille))
         texte.textColor = P.U.texte
         texte.tintColor = P.U.accent
         texte.keyboardAppearance = .dark
         texte.keyboardDismissMode = .interactive
         texte.dataDetectorTypes = []
-        texte.typingAttributes = ConteneurEditeur.base
+        texte.typingAttributes = base
         addSubview(texte)
         addSubview(calque)
         let indication = UILabel()
         indication.tag = 77
         indication.text = t("Écris… #hashtag pour classer, - pour une liste")
-        indication.font = P.U.police(16)
+        indication.font = P.U.police(CGFloat(taille))
         indication.textColor = P.U.textePale
         indication.numberOfLines = 0
         insertSubview(indication, belowSubview: texte)
@@ -160,17 +222,13 @@ final class ConteneurEditeur: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    static let paragraphe: NSParagraphStyle = {
+    private var base: [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle()
         p.minimumLineHeight = LIGNE
         p.maximumLineHeight = LIGNE
-        return p
-    }()
-
-    static let base: [NSAttributedString.Key: Any] = [
-        .font: P.U.police(16), .foregroundColor: P.U.texte, .paragraphStyle: paragraphe,
-        .baselineOffset: (LIGNE - P.U.police(16).lineHeight) / 4,
-    ]
+        let police = P.U.police(CGFloat(taille))
+        return [.font: police, .foregroundColor: P.U.texte, .paragraphStyle: p, .baselineOffset: (LIGNE - police.lineHeight) / 4]
+    }
 
     /// Hashtags in the tag color, picture lines pale (the desktop's text decorations).
     func styler() {
@@ -178,10 +236,10 @@ final class ConteneurEditeur: UIView {
         let tout = NSRange(location: 0, length: s.length)
         let sel = texte.selectedRange
         s.beginEditing()
-        s.setAttributes(ConteneurEditeur.base, range: tout)
+        s.setAttributes(base, range: tout)
         let corps = texte.text ?? ""
         for tg in Analyse.tags(corps) where tg.fin <= s.length {
-            s.addAttributes([.foregroundColor: P.U.tag, .font: P.U.police(16, weight: .medium)],
+            s.addAttributes([.foregroundColor: P.U.tag, .font: P.U.police(CGFloat(taille), weight: .medium)],
                             range: NSRange(location: tg.debut, length: tg.fin - tg.debut))
         }
         var debut = 0
@@ -192,11 +250,16 @@ final class ConteneurEditeur: UIView {
                 s.addAttributes([.foregroundColor: P.U.textePale.withAlphaComponent(0.6), .font: P.U.police(12)],
                                 range: NSRange(location: debut, length: lg))
             }
+            if Totaux.estTotal(l) {
+                s.addAttributes([.foregroundColor: P.U.accent, .font: P.U.police(CGFloat(taille), weight: .bold)],
+                                range: NSRange(location: debut, length: l.hasSuffix("\n") ? n - 1 : n))
+            }
             debut += n
         }
         s.endEditing()
         texte.selectedRange = sel
-        texte.typingAttributes = ConteneurEditeur.base
+        texte.typingAttributes = base
+        (viewWithTag(77) as? UILabel)?.font = P.U.police(CGFloat(taille))
         viewWithTag(77)?.isHidden = !corps.isEmpty
         setNeedsLayout()
     }

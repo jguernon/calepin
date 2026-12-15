@@ -260,22 +260,27 @@ struct RangeeEcheance: View {
     let e: ElementEcheance
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        TacheGlissante(faite: e.faite, basculer: { Depot.shared.basculerTache(e.noteId, e.ligne) }, auBas: nil,
+                       toucher: { Depot.shared.ouvrir(e.noteId) }) { rangee }
+    }
+
+    private var rangee: some View {
+        let k = TailleTexte.shared.echelle
+        return HStack(alignment: .top, spacing: 8) {
             Button { Depot.shared.basculerTache(e.noteId, e.ligne) } label: {
-                Image(systemName: e.faite ? Icone.caseCochee : Icone.caseVide).font(P.police(18))
-                    .foregroundStyle(e.faite ? P.succes : P.icone).frame(width: 28, height: 28)
+                MarqueTache(faite: e.faite, taille: 18 * k).frame(width: 28 * k, height: 28 * k)
             }
             .buttonStyle(.plain)
             VStack(alignment: .leading, spacing: 4) {
-                Text(e.texte).font(P.police(15)).foregroundStyle(e.faite ? P.textePale : P.texteFort)
+                Text(e.texte).font(P.police(15 * k)).foregroundStyle(e.faite ? P.textePale : P.texteFort)
                     .strikethrough(e.faite)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 8) {
-                    if let d = e.due { PuceEcheance(due: d) }
-                    Text(e.titreNote).font(P.police(12)).foregroundStyle(P.textePale).lineLimit(1)
+                    if let d = e.due { PuceEcheance(due: d, taille: 13 * k) }
+                    Text(e.titreNote).font(P.police(12 * k)).foregroundStyle(P.textePale).lineLimit(1)
                 }
             }
-            .padding(.top, 4)
+            .padding(.top, 4 * k)
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
         .contentShape(Rectangle())

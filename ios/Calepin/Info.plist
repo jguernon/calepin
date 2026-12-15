@@ -41,6 +41,29 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Calepin se synchronise avec ton propre serveur Calepin quand tu tapes son adresse sur ton réseau.</string>
+	<!-- The widgets' and the icon menu's links: calepin://note-rapide, echeances, boucles, note/<id>. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>ca.calepin</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>calepin</string>
+			</array>
+		</dict>
+	</array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>note-rapide</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>RACCOURCI_NOTE</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>square.and.pencil</string>
+		</dict>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

@@ -17,6 +17,16 @@ final class Edition {
     let nouvelle: Bool
     /// Goes up when the text is replaced from outside the editor (toggle, conversion, sync).
     private(set) var remplacements = 0
+    /// Where the cursor goes with the next replacement (UTF-16), and whether the text takes the keyboard.
+    @ObservationIgnored var curseur: Int?
+    @ObservationIgnored var prendreClavier = false
+    /// Where the cursor is, and whether a word is being composed (no replacement then).
+    @ObservationIgnored var selection = 0
+    @ObservationIgnored var compose = false
+    /// The text's size in this note (two fingers change it).
+    var taille: Int
+    /// The text before its totals were last updated: going back to it stands.
+    @ObservationIgnored private var avantTotaux: String?
     @ObservationIgnored private var minuterie: Task<Void, Never>?
     /// Topics set aside with « Plus tard » (the desktop's split_key): they come back once the topics change.
     var sujetsEcartes: Set<String> = []
@@ -27,6 +37,7 @@ final class Edition {
         id = n.id
         titre = n.title
         corps = n.body
+        taille = TailleTexte.shared.de(n.id, Depot.shared.m)
         nouvelle = n.title.isEmpty && Depot.shared.m.note(n.id) == nil
         #if DEBUG
         vueTaches = Essai.tachesNote
@@ -46,8 +57,32 @@ final class Edition {
         minuterie?.cancel()
         minuterie = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 500_000_000)
-            if !Task.isCancelled { self?.enregistrer() }
+            if !Task.isCancelled {
+                self?.enregistrer()
+                self?.rafraichirTotaux()
+            }
         }
+    }
+
+    /// Brings the totals up to date once typing pauses: the cursor stays where it was.
+    func rafraichirTotaux() {
+        guard !compose, corps != avantTotaux, let apres = Totaux.rafraichir(corps, Langue.anglais) else { return }
+        let a = Array(corps.utf16), b = Array(apres.utf16)
+        var debut = 0
+        while debut < min(a.count, b.count), a[debut] == b[debut] { debut += 1 }
+        var queue = 0
+        while queue < min(a.count, b.count) - debut, a[a.count - 1 - queue] == b[b.count - 1 - queue] { queue += 1 }
+        curseur = selection <= debut ? selection : selection >= a.count - queue ? b.count - (a.count - selection) : debut
+        avantTotaux = corps
+        remplacer(apres)
+    }
+
+    /// « Ajouter le total »: under the amounts, the cursor on the empty line between them.
+    func ajouterTotal(_ liste: Int) {
+        guard let (texte, ligne) = Totaux.ajouter(corps, liste, Langue.anglais) else { return }
+        curseur = texte.components(separatedBy: "\n").prefix(ligne).reduce(0) { $0 + $1.longueur + 1 }
+        prendreClavier = true
+        remplacer(texte)
     }
 
     func cleSujets(_ s: [Analyse.Section]) -> String { s.map(\.titre).joined(separator: "\u{1f}") }
@@ -264,11 +299,13 @@ struct EcranNote: View {
                 if enTaches {
                     VStack(spacing: 2) {
                         ForEach(taches, id: \.self) { tache in
-                            RangeeTache(tache: tache) { edition.remplacer(Analyse.basculer(edition.corps, tache.ligne)) }
+                            RangeeTache(tache: tache, auBas: { edition.remplacer(Analyse.tacheAuBas(edition.corps, tache.ligne)) }) {
+                                edition.remplacer(Analyse.basculer(edition.corps, tache.ligne))
+                            }
                         }
                     }
                 } else {
-                    EditeurNote(edition: edition, secretsOui: note.secretsYes, secretsNon: note.secretsNo, revelerCodes: edition.revelerCodes)
+                    EditeurNote(edition: edition, secretsOui: note.secretsYes, secretsNon: note.secretsNo, taille: edition.taille, revelerCodes: edition.revelerCodes)
                     let images = depot.images[note.id] ?? []
                     ForEach(images) { i in
                         Vignette(info: i, ajuster: true)
@@ -288,21 +325,27 @@ struct EcranNote: View {
     }
 }
 
-/// A task row (the desktop's `task_row`): checkbox, text that wraps under its first line, due chip.
+/// A task row (the desktop's `task_row`): checkbox (or a row that slides), text that wraps under
+/// its first line, due chip, all at the settings' text size.
 struct RangeeTache: View {
     let tache: Analyse.Tache
+    let auBas: () -> Void
     let action: () -> Void
 
     var body: some View {
+        TacheGlissante(faite: tache.faite, basculer: action, auBas: auBas) { rangee }
+    }
+
+    private var rangee: some View {
+        let k = TailleTexte.shared.echelle
         let due = tache.faite ? nil : Echeances.dansTexte(tache.texte, Jour.aujourdhui)
-        Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: tache.faite ? Icone.caseCochee : Icone.caseVide).font(P.police(18))
-                    .foregroundStyle(tache.faite ? P.succes : P.icone).padding(.top, 1)
+        return Button(action: action) {
+            HStack(alignment: .top, spacing: 10 * k) {
+                MarqueTache(faite: tache.faite, taille: 18 * k).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(tache.texte).font(P.police(15)).foregroundStyle(tache.faite ? P.textePale : P.texteFort)
+                    Text(tache.texte).font(P.police(15 * k)).foregroundStyle(tache.faite ? P.textePale : P.texteFort)
                         .strikethrough(tache.faite).lineSpacing(3).multilineTextAlignment(.leading)
-                    if let due { PuceEcheance(due: due) }
+                    if let due { PuceEcheance(due: due, taille: 13 * k) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -318,6 +361,7 @@ struct Bannieres: View {
     let note: Note
     let edition: Edition
     @State private var ecartees: Set<Int> = []
+    @State private var depot = Depot.shared
 
     var body: some View {
         let texte = edition.corps
@@ -360,7 +404,23 @@ struct Bannieres: View {
                 }
             }
         }
-        if let suite = Analyse.suitesDePuces(texte).first(where: { !ecartees.contains($0.lowerBound) }) {
+        // Amounts on several lines: a total under them? (One question at a time.)
+        let _ = depot.version
+        let liste = depot.sansTotal(note.id) ? nil : Totaux.proposer(texte)
+        let comptees = Totaux.comptees(texte)
+        if let liste {
+            let somme = Totaux.apercu(texte, liste, Langue.anglais)
+            Bandeau(couleur: P.accent) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(fe("Plusieurs montants détectés. Ajouter le total en bas : \(somme)?", "Several amounts found. Add the total below: \(somme)?"))
+                        .font(P.police(14)).foregroundStyle(P.texte)
+                    HStack(spacing: 8) {
+                        Bouton(libelle: t("Ajouter le total"), primaire: true) { edition.ajouterTotal(liste) }
+                        Bouton(libelle: t("Non merci")) { depot.refuserTotal(note.id) }
+                    }
+                }
+            }
+        } else if let suite = Analyse.suitesDePuces(texte).first(where: { !ecartees.contains($0.lowerBound) && comptees.isDisjoint(with: $0) }) {
             Bandeau(couleur: P.succes) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(fe("\(suite.count) points détectés. En faire des tâches?", "\(suite.count) bullet points found. Make them tasks?"))

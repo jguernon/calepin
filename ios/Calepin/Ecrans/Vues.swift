@@ -71,7 +71,7 @@ struct EcranTaches: View {
                                 .padding(4)
                             }
                             .buttonStyle(.plain)
-                            ForEach(l, id: \.self) { tache in RangeeTache(tache: tache) { depot.basculerTache(n.id, tache.ligne) } }
+                            ForEach(l, id: \.self) { tache in RangeeTache(tache: tache, auBas: { depot.tacheAuBas(n.id, tache.ligne) }) { depot.basculerTache(n.id, tache.ligne) } }
                         }
                     }
                     Spacer().frame(height: 150)
@@ -142,7 +142,8 @@ struct EcranLigneDuTemps: View {
             .scrollPosition(id: $haut, anchor: .top)
             .scrollIndicators(.hidden)
             if reperes.count > 1 {
-                GlissiereMois(haut: $haut, elements: elements, reperes: reperes)
+                // It ends above the bottom bar and the + button.
+                GlissiereMois(haut: $haut, elements: elements, reperes: reperes).padding(.bottom, BarreScore.hauteur + 76)
             }
         }
     }
@@ -460,7 +461,7 @@ struct EcranCorbeille: View {
                             .padding(14)
                             .carte(12)
                         }
-                        Spacer().frame(height: 40)
+                        Spacer().frame(height: BarreScore.hauteur + 40)
                     }
                     .padding(.horizontal, 14)
                 }

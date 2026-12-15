@@ -197,6 +197,7 @@ final class Magasin: @unchecked Sendable {
         guard var n = note(id) else { return }
         n.deleted = true; n.purged = true; n.title = ""; n.body = ""; n.secretsYes = []; n.secretsNo = []
         enregistrer(n)
+        try? executer("DELETE FROM meta WHERE key IN (?,?)", [.t("taille:\(id)"), .t("total_non:\(id)")])
         for i in imagesDe(id, toutes: true) {
             supprimerImage(i.id)
             try? FileManager.default.removeItem(at: cheminImage(i.id))

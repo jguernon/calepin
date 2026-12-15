@@ -16,7 +16,13 @@ Overview page and downloads: https://jonathanguernon.net/calepin/
 
 - **Hashtags**: type `#` and your tags complete; the rail lists them.
 - **Tasks**: write a list any way you like and it offers to turn it into
-  checkboxes; every task of every note in one view, with a score bar.
+  checkboxes; every task of every note in one view, with a score bar. Check
+  them with a box, or slide them: done one way, bottom of the list the other.
+- **Totals**: several amounts in a note (`900 $`, `+50`, `12,50 CAD`…)? It offers
+  a total below them and keeps it up to date.
+- **Text size**: one to start from in Settings, and one per note (Ctrl + wheel,
+  or two fingers on a phone).
+- **Widgets** (phones): a quick note, due tasks, open loops.
 - **Due dates**: « demain 17h », « vendredi », « le 3 décembre » in a task go
   to the Due tab.
 - **Passwords**: a password in a note? It asks, then hides it behind a

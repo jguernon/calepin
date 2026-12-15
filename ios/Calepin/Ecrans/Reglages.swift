@@ -35,7 +35,7 @@ struct ChoixRangee: View {
     }
 }
 
-private struct Filet: View {
+struct Filet: View {
     var body: some View { Rectangle().fill(P.traitFin).frame(height: 1).padding(.leading, 54) }
 }
 
@@ -102,6 +102,14 @@ struct EcranReglages: View {
                     ChoixRangee(icone: Icone.theme, titre: "EGA", detail: "", actif: apparence.theme == .ega) { apparence.choisir(.ega) }
                 }
 
+                // ---- text size
+                TitreGroupe(texte: t("Taille du texte"))
+                Groupe { ChoixTaille() }
+
+                // ---- tasks: a box, or sliding the row
+                TitreGroupe(texte: t("Tâches"))
+                Groupe { ChoixGesteTaches() }
+
                 // ---- sync
                 TitreGroupe(texte: t("Synchro entre appareils"))
                 Groupe { synchro }
@@ -133,7 +141,8 @@ struct EcranReglages: View {
                 Groupe {
                     ChoixRangee(icone: Icone.info, titre: "Calepin \(version)", detail: t("Par Jonathan Guernon"), actif: false) {}
                 }
-                Spacer().frame(height: 40)
+                // The page goes on behind the bottom bar: room to read its end above it.
+                Spacer().frame(height: BarreScore.hauteur + 40)
             }
             .padding(.horizontal, 16)
         }
@@ -233,7 +242,7 @@ struct ChoixIcone: View {
                     Button {
                         guard UIApplication.shared.supportsAlternateIcons else { return }
                         UIApplication.shared.setAlternateIconName(valeur ? "AppIconBlanche" : nil) { erreur in
-                            if erreur == nil { blanche = valeur }
+                            if erreur == nil { blanche = valeur; Widgets.rafraichir() }
                         }
                     } label: {
                         VStack(spacing: 6) {

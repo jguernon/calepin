@@ -11,6 +11,17 @@ dark look of Jasette (Android's `ui/Theme.kt`, palette `P`).
 - **Editor**: big title, text with hashtags colored; a bullet list typed any
   way offers to become `- [ ]` tasks; a note with tasks gets a Note | Tâches
   switch; pictures (photo picker, no permission) shown under the text.
+- **Totals** (`Totaux.swift`, the port of `src/totals.rs`): several amounts offer
+  a total below them, kept up to date while typing.
+- **Text size** (`Taille.swift`): the settings' (tasks follow it), and a note's
+  own with two fingers, kept on the device.
+- **Tasks**: a box, or a row that slides (`Glisser.swift`): done one way, bottom
+  of the list the other.
+- **Widgets** (`CalepinWidgets/`): quick note (+, also on the lock screen), due
+  tasks, open loops. The app writes what they show into the App Group
+  `group.ca.calepin` (`Noyau/Partage.swift`), passwords hidden; a box ticked
+  there is applied to the note when the app comes back. An unsigned .ipa has no
+  App Group until it is signed again: the lists stay empty, the + works.
 - **Passwords** (`Secrets.swift`): a password-looking value asks « Est-ce un
   mot de passe? », then hides behind a frosted pill (tap: copy, local only and
   expiring after 2 minutes; touch and hold: show). « Copier » pills at the end
@@ -57,7 +68,7 @@ payloads are sealed).
 
 ```
 ios/
-├── project.yml            XcodeGen spec (Calepin + CalepinTests)
+├── project.yml            XcodeGen spec (Calepin, CalepinWidgets + tests)
 ├── construire-ios.sh      run on the Mac by paquets/empaqueter-ios.sh
 ├── Calepin/
 │   ├── CalepinApp.swift   entry point; Debug-only launch arguments (Essai)
@@ -80,6 +91,7 @@ From the PC (the Mac: `ssh macminitc`, Xcode 26, folder `~/Developer/calepin-ios
 paquets/empaqueter-ios.sh              # .cache/paquets/calepin-<version>-ios.ipa (unsigned)
 paquets/empaqueter-ios.sh simulateur   # Calepin.app (Debug) for the simulator
 paquets/empaqueter-ios.sh tests        # unit tests on a throwaway simulator
+paquets/empaqueter-ios.sh ecran        # fingers on the real screens (CalepinUITests), screenshots in sortie/ecran/
 paquets/empaqueter-ios.sh appareil     # signed (development), installed on the plugged iPhone
 paquets/empaqueter-ios.sh appstore     # Release archive → App Store Connect (see AppStore/GUIDE.md)
 ```

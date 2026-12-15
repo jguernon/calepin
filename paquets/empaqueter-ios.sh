@@ -7,6 +7,7 @@
 #   paquets/empaqueter-ios.sh               the .ipa
 #   paquets/empaqueter-ios.sh simulateur    only Calepin.app for the simulator (testing)
 #   paquets/empaqueter-ios.sh tests         the unit tests on a throwaway simulator
+#   paquets/empaqueter-ios.sh ecran         the screen tests (fingers on a simulator), see construire-ios.sh
 #   paquets/empaqueter-ios.sh appareil      Calepin.app SIGNED for development, installed
 #                                           on the iPhone plugged into the Mac
 #   paquets/empaqueter-ios.sh appstore      Release archive signed for distribution, exported
@@ -57,7 +58,7 @@ echo "== attente d'une autre compilation sur le Mac, s'il y en a une"
 
 q() { printf '%q' "$1"; }
 ENV="CALEPIN_VERSION=$(q "$VERSION") CALEPIN_BUILD=$(q "$BUILD") CALEPIN_IPA=$(q "$IPA")"
-for v in CALEPIN_EQUIPE CALEPIN_APPAREIL CALEPIN_INSTALLER CALEPIN_ENVOYER; do
+for v in CALEPIN_EQUIPE CALEPIN_APPAREIL CALEPIN_INSTALLER CALEPIN_ENVOYER CALEPIN_ESSAIS CALEPIN_RUNTIME; do
 	[[ -n "${!v:-}" ]] && ENV+=" $v=$(q "${!v}")"
 done
 echo "== construction ($MODE)"

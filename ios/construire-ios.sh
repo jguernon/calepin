@@ -4,6 +4,8 @@
 #   construire-ios.sh simulateur   Calepin.app (Debug) for the iOS simulator
 #   construire-ios.sh tests        the unit tests, on a simulator made for the run
 #                                  and deleted afterwards
+#   construire-ios.sh ecran        the screen tests (swipe, pinch, total, widgets), on a
+#                                  simulator made for the run; screenshots in sortie/ecran/
 #   construire-ios.sh appareil     Calepin.app (Debug) SIGNED for development (team
 #                                  424VAJ2F8A, automatic signing), installed on the
 #                                  iPhone plugged into the Mac
@@ -85,6 +87,27 @@ tests)
 	R=$?
 	set -e
 	grep -E "Test Case .*(passed|failed)|error:|BLOB_SWIFT=|Executed [0-9]+ test|\*\* TEST" "$JOURNAL" | tail -60
+	exit $R
+	;;
+ecran)
+	# The screen tests (CalepinUITests) on a simulator of our own; their
+	# screenshots go to sortie/ecran/. CALEPIN_ESSAIS: one test's name.
+	RUNTIME="${CALEPIN_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-26-2}"
+	TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
+	[[ "$RUNTIME" == *iOS-18* ]] && TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro
+	SIM="$(xcrun simctl create "calepin-ecran-$$" "$TYPE" "$RUNTIME")"
+	trap 'xcrun simctl shutdown "$SIM" >/dev/null 2>&1 || true; xcrun simctl delete "$SIM" >/dev/null 2>&1 || true' EXIT
+	rm -rf "$SORTIE/ecran" "$SORTIE/ecran.xcresult"
+	SEUL=()
+	for e in ${CALEPIN_ESSAIS:-}; do SEUL+=("-only-testing:CalepinUITests/EcranTests/$e"); done
+	COMMUN[3]=CalepinEcran
+	set +e
+	xcodebuild "${COMMUN[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$SIM" ${SEUL[@]+"${SEUL[@]}"} \
+		-resultBundlePath "$SORTIE/ecran.xcresult" test >"$SORTIE/ecran.log" 2>&1
+	R=$?
+	set -e
+	xcrun xcresulttool export attachments --path "$SORTIE/ecran.xcresult" --output-path "$SORTIE/ecran" >/dev/null 2>&1 || true
+	grep -E "Test Case .*(passed|failed)|error:|Executed [0-9]+ test|\*\* TEST" "$SORTIE/ecran.log" | tail -60
 	exit $R
 	;;
 appareil)
