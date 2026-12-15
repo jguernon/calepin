@@ -547,6 +547,9 @@ mod tests {
     fn offers_when_it_is_a_list_of_amounts() {
         assert_eq!(offer("Budget\nLoyer 900 $\nÉpicerie 120 $"), Some(0));
         assert_eq!(offer("Loyer 900\nÉpicerie 120"), Some(0));
+        let dated = "200$ le 17 Déc\n1000$ le 22 Déc\nreste ";
+        assert_eq!(offer(dated), Some(0));
+        assert_eq!(preview(dated, 0, false), "1\u{a0}200\u{a0}$");
         assert_eq!(offer("# Avant\nx\n# Dépenses\n12,50\n7,25"), Some(3));
         assert_eq!(offer("Loyer 900 $"), None);
         assert_eq!(offer("Points :\n1. Lancement de la version 2\n2. Budget 2027\n3. Vacances\nla salle 4 est prise\nOn est 12"), None);
