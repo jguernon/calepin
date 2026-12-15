@@ -3162,18 +3162,29 @@ fn task_row(id: impl Into<gpui::ElementId>, t: &analysis::Task, k: f32) -> gpui:
         .rounded(radius(8.))
         .cursor_pointer()
         .hover(|s| s.bg(th().hover))
-        .child(div().flex_none().pt(px(k)).child(icon(if t.done { "square-check" } else { "square" }, 17. * k, if t.done { th().success } else { th().icon })))
+        .child(first_line(k).child(icon(if t.done { "square-check" } else { "square" }, 17. * k, if t.done { th().success } else { th().icon })))
         .child(
             // Long tasks wrap, aligned under their first line.
             div()
                 .flex_1()
                 .min_w(px(0.))
                 .text_size(px(14. * k))
+                .line_height(px(TASK_LINE * k))
                 .text_color(if t.done { th().text_pale } else { th().text_strong })
                 .when(t.done, |d| d.line_through())
                 .child(t.text.clone()),
         )
-        .children(chip.map(|c| div().flex_none().child(c)))
+        .children(chip.map(|c| first_line(k).child(c)))
+}
+
+/// The line height of a task's text, at the usual size.
+const TASK_LINE: f32 = 22.;
+
+/// What sits beside a task's text (its box, its deadline): centered on the
+/// first line, whatever the size and however many lines the text takes.
+fn first_line(k: f32) -> gpui::Div {
+    // Letters sit a little under the middle of their line: half a pixel more.
+    div().flex_none().h(px(TASK_LINE * k)).pt(px(k)).flex().items_center()
 }
 
 /// « modifiée 11 déc. 12:48 »: short, with the year only when it isn't this one.

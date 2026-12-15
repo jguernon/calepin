@@ -497,7 +497,11 @@ impl Calepin {
             .child(
                 div()
                     .id(("echeance-case", ix))
+                    .flex_none()
+                    .h(px(super::TASK_LINE * k))
                     .pt(px(k))
+                    .flex()
+                    .items_center()
                     .child(icon(if done { "square-check" } else { "square" }, 17. * k, if done { th().success } else { th().icon }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -519,13 +523,14 @@ impl Calepin {
                             .flex()
                             .items_start()
                             .gap(px(6.))
-                            .when(from_claude, |d| d.child(div().pt(px(3. * k)).child(sparkles(12. * k, th().accent))))
+                            .when(from_claude, |d| d.child(super::first_line(k).child(sparkles(12. * k, th().accent))))
                             .child(
                                 // Long tasks wrap, aligned under their first line.
                                 div()
                                     .flex_1()
                                     .min_w(px(0.))
                                     .text_size(px(14. * k))
+                                    .line_height(px(super::TASK_LINE * k))
                                     .text_color(if done { th().text_pale } else { th().text_strong })
                                     .when(done, |d| d.line_through())
                                     .child(it.text.clone()),
