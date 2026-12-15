@@ -129,6 +129,30 @@ object Analyse {
         return sb.toString()
     }
 
+    /** Sends the task on [ligne], with what is indented under it, below the last task of its
+     *  list: same section, same level (the desktop's `task_to_bottom`). Unchanged when already there. */
+    fun tacheAuBas(texte: String, ligne: Int): String {
+        val l = texte.split('\n')
+        fun retrait(s: String) = s.length - s.trimStart().length
+        fun tache(s: String) = caseACocher(s.removeSuffix("\r")) != null
+        if (ligne !in l.indices || !tache(l[ligne])) return texte
+        val sien = retrait(l[ligne])
+        fun finBloc(de: Int) = (de + 1..l.lastIndex).firstOrNull { l[it].isBlank() || retrait(l[it]) <= sien } ?: l.size
+        val fin = finBloc(ligne)
+        var j = fin
+        var cible = -1
+        while (j < l.size) {
+            val s = l[j]
+            if (titreMd(s) != null || s.trim() == "---" || (s.isNotBlank() && retrait(s) < sien)) break
+            if (retrait(s) == sien && tache(s)) {
+                j = finBloc(j)
+                cible = j
+            } else j++
+        }
+        if (cible < 0) return texte
+        return (l.subList(0, ligne) + l.subList(fin, cible) + l.subList(ligne, fin) + l.subList(cible, l.size)).joinToString("\n")
+    }
+
     /** Like Rust's `split_inclusive('\n')`. */
     fun decoupeInclusive(texte: String): List<String> {
         val out = ArrayList<String>()

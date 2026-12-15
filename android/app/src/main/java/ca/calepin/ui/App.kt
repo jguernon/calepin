@@ -535,16 +535,13 @@ private fun ListeEcheances(elements: List<ElementEcheance>) {
 }
 
 @Composable
-private fun RangeeEcheance(e: ElementEcheance) {
+private fun RangeeEcheance(e: ElementEcheance) = TacheGlissante(e.faite, { Depot.basculerTache(e.noteId, e.ligne) }, auBas = null) {
     Row(
         Modifier.fillMaxWidth().clip(forme(8.dp)).clickable { Depot.ouvrir(e.noteId) }.padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box(Modifier.size(28.dp).clip(forme(6.dp)).clickable { Depot.basculerTache(e.noteId, e.ligne) }, contentAlignment = Alignment.Center) {
-            Icon(
-                if (e.faite) Icones.caseCochee else Icones.caseVide, null,
-                tint = if (e.faite) P.succes else P.icone, modifier = Modifier.size(19.dp),
-            )
+        Box(Modifier.size(28.dp).clip(forme(6.dp)).clickable(enabled = !GesteTaches.glisser) { Depot.basculerTache(e.noteId, e.ligne) }, contentAlignment = Alignment.Center) {
+            MarqueTache(e.faite)
         }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f).padding(top = 3.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

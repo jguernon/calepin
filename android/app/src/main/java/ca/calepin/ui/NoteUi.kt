@@ -327,7 +327,11 @@ fun EcranNote(note: Note, edition: Edition) {
         if (enTaches) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 for (tache in taches) {
-                    RangeeTache(tache) { edition.remplacer(Analyse.basculer(edition.corps.text, tache.ligne)) }
+                    key(tache.texte, tache.ligne) {
+                        RangeeTache(tache, auBas = { edition.remplacer(Analyse.tacheAuBas(edition.corps.text, tache.ligne)) }) {
+                            edition.remplacer(Analyse.basculer(edition.corps.text, tache.ligne))
+                        }
+                    }
                 }
             }
         } else {
@@ -343,18 +347,15 @@ fun EcranNote(note: Note, edition: Edition) {
     }
 }
 
-/** A task row (the desktop's `task_row`): checkbox, text that wraps under its first line, due chip. */
+/** A task row (the desktop's `task_row`): checkbox (or a row that slides), text that wraps under its first line, due chip. */
 @Composable
-fun RangeeTache(tache: Analyse.Tache, onClick: () -> Unit) {
+fun RangeeTache(tache: Analyse.Tache, auBas: () -> Unit, onClick: () -> Unit) = TacheGlissante(tache.faite, onClick, auBas) {
     val due = remember(tache.texte) { if (tache.faite) null else ca.calepin.Echeances.dansTexte(tache.texte, java.time.LocalDate.now()) }
     Row(
-        Modifier.fillMaxWidth().clip(forme(8.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 7.dp),
+        Modifier.fillMaxWidth().clip(forme(8.dp)).clickable(enabled = !GesteTaches.glisser, onClick = onClick).padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(
-            if (tache.faite) Icones.caseCochee else Icones.caseVide, null,
-            tint = if (tache.faite) P.succes else P.icone, modifier = Modifier.padding(top = 1.dp).size(19.dp),
-        )
+        MarqueTache(tache.faite, Modifier.padding(top = 1.dp))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(

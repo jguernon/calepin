@@ -79,6 +79,7 @@ object Depot {
         Widgets.initialiser(ctx)
         Langue.charger(ctx)
         ca.calepin.ui.Apparence.charger(ctx)
+        ca.calepin.ui.GesteTaches.charger(ctx)
         m = Magasin(ctx.applicationContext)
         if (m.meta("bienvenue") == null) {
             if (m.notes().isEmpty()) m.enregistrer(Note.nouvelle("Calepin", if (Langue.anglais) BIENVENUE_EN else BIENVENUE_FR))
@@ -160,6 +161,13 @@ object Depot {
         m.enregistrer(n.copy(body = Analyse.basculer(n.body, ligne)))
         recharger()
         change()
+    }
+
+    /** Sends a task to the bottom of its list. */
+    fun tacheAuBas(noteId: String, ligne: Int) {
+        val n = m.note(noteId) ?: return
+        val corps = Analyse.tacheAuBas(n.body, ligne)
+        if (corps != n.body) remplacerCorps(noteId, corps)
     }
 
     /** Closes an open loop: « ✓ » at the end of its line. */

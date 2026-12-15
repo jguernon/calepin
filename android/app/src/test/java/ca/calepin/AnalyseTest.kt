@@ -27,6 +27,15 @@ class AnalyseTest {
     }
 
     @Test
+    fun tache_au_bas_de_sa_liste() {
+        val t = "Liste\n- [ ] a\n  - [ ] a1\n  détail\n- [ ] b\n\n- [x] c\nfin\n# Autre\n- [ ] d"
+        assertEquals("Liste\n- [ ] b\n\n- [x] c\n- [ ] a\n  - [ ] a1\n  détail\nfin\n# Autre\n- [ ] d", Analyse.tacheAuBas(t, 1))
+        for (l in listOf(6, 2, 0, 9, 99)) assertEquals(t, Analyse.tacheAuBas(t, l))
+        assertEquals("- [ ] a\n  - [ ] y\n  - [ ] x\n- [ ] b", Analyse.tacheAuBas("- [ ] a\n  - [ ] x\n  - [ ] y\n- [ ] b", 1))
+        assertEquals("- [ ] b\n- [ ] a\n", Analyse.tacheAuBas("- [ ] a\n- [ ] b\n", 0))
+    }
+
+    @Test
     fun puces_de_toutes_sortes() {
         val t = "Courses\n• lait\n* pain\n1) oeufs\no beurre\n\n- seul\nfin"
         assertEquals(listOf(1 until 5), Analyse.suitesDePuces(t))

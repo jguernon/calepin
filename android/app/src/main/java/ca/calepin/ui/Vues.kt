@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -185,7 +186,11 @@ fun EcranTaches() {
                         Spacer(Modifier.width(8.dp))
                         Text(n.titreAffiche.ifEmpty { t("Nouvelle note") }, color = P.texteFort, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    for (tache in l) RangeeTache(tache) { Depot.basculerTache(n.id, tache.ligne) }
+                    for (tache in l) {
+                        key(tache.texte, tache.ligne) {
+                            RangeeTache(tache, auBas = { Depot.tacheAuBas(n.id, tache.ligne) }) { Depot.basculerTache(n.id, tache.ligne) }
+                        }
+                    }
                 }
             }
             item { Spacer(Modifier.height(170.dp)) }

@@ -147,6 +147,10 @@ fun EcranReglages() {
             ChoixRangee(Icones.theme, "EGA", "", Apparence.theme == Theme.EGA) { Apparence.choisir(Theme.EGA) }
         }
 
+        // ---- tasks: a box, or sliding the row
+        TitreGroupe(t("Tâches"))
+        Groupe { ChoixGesteTaches() }
+
         // ---- sync
         TitreGroupe(t("Synchro entre appareils"))
         Groupe {
@@ -210,7 +214,8 @@ fun EcranReglages() {
         Groupe {
             ChoixRangee(Icones.info, "Calepin ${BuildConfig.VERSION_NAME}", t("Par Jonathan Guernon"), false) {}
         }
-        Spacer(Modifier.height(40.dp))
+        // The page goes on behind the bottom bar: room to read its end above it.
+        Spacer(Modifier.height(170.dp))
     }
 }
 
