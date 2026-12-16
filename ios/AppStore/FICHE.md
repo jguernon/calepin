@@ -174,6 +174,20 @@ Source code: github.com/jguernon/calepin
 feature listed here did not make it into 0.1.0, remove its line; guideline
 2.3.1 rejects descriptions that promise absent features.)
 
+## What's New (version 0.1.9)
+
+FR:
+
+```
+• En haut d'une note : Σ additionne les montants, un bouton transforme une liste en tâches, et les ciseaux séparent la note par sujet (ou le passage sélectionné), même après un « Non merci ».
+```
+
+EN:
+
+```
+• At the top of a note: Σ adds up the amounts, a button turns a list into tasks, and the scissors split the note by topic (or the selected passage), even after a “No thanks”.
+```
+
 ## What's New (version 0.1.8)
 
 Same text as 0.1.7, which never went to the App Store: the phones have no
