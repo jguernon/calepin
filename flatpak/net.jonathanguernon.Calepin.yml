@@ -38,7 +38,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/astrand/xclip.git
-        commit: 450ccc653ceda285b6a5c5e796adf5a8e4bd4fdb
+        commit: 2c3b811002b35d3be7f39cc1145dd06bdb32e31c
       - type: script
         dest-filename: autogen.sh
         commands:
