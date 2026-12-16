@@ -1,1 +1,1 @@
-• Corrections et petites améliorations.
+• En haut d'une note : Σ additionne les montants, et un bouton transforme une liste en tâches, même après un « Non merci ».
