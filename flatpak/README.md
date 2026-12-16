@@ -24,9 +24,10 @@ installed the Flatpak has to add the repository again with a new key.
 - The notes live in `~/.var/app/net.jonathanguernon.Calepin/data/calepin`. An install
   starts empty even if the `.deb` was used: sync with a code, or export and import.
 - No server mode (a sandbox can't install a systemd user service): `.deb` or `.tar.gz`.
-- Claude's and Grok's config files are out of reach, so the settings show the commands to type:
-  `claude mcp add --scope user calepin -- flatpak run net.jonathanguernon.Calepin mcp`
-  and `grok mcp add --scope user calepin -- flatpak run net.jonathanguernon.Calepin mcp`.
+- The assistants' config files are out of reach, so the settings show the commands to type:
+  `claude mcp add --scope user calepin -- flatpak run net.jonathanguernon.Calepin mcp`,
+  the same with `grok mcp add --scope user`, `codex mcp add calepin -- …`
+  and `gemini mcp add --scope user calepin flatpak run net.jonathanguernon.Calepin mcp`.
 - « Ouvrir au démarrage » goes through the desktop's Background portal.
 - The app icon can't be changed. Import and export use the file chooser portal.
 

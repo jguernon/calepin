@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.8" date="2026-12-16">
+      <description>
+        <p>The optional assistant can also be ChatGPT or Gemini, with your own key. The MCP connector also connects to Codex, the Gemini command line and Antigravity.</p>
+        <p xml:lang="fr">L'assistant facultatif peut aussi être ChatGPT ou Gemini, avec ta propre clé. Le connecteur MCP se branche aussi à Codex, à la ligne de commande Gemini et à Antigravity.</p>
+      </description>
+    </release>
     <release version="0.1.7" date="2026-12-16">
       <description>
         <p>The optional assistant is Claude or Grok, with your own key. The MCP connector also connects to the Grok command line. At the top of a note, Σ adds up the amounts and a button turns a list into tasks.</p>

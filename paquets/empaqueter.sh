@@ -76,7 +76,7 @@ Homepage: https://jonathanguernon.net/calepin/
 Description: notes et tâches, sans compte
  Calepin garde tes notes et tes tâches : hashtags, tâches et échéances,
  mots de passe cachés, captures à gribouiller, ligne du temps, connecteur
- MCP pour Claude et Grok. La synchro passe par ton propre serveur Calepin
+ MCP pour Claude, ChatGPT, Gemini et Grok. La synchro passe par ton propre serveur Calepin
  (calepin-serveur), chiffrée de bout en bout.
 EOT
 DEB="$SORTIE/calepin_${VERSION}_amd64.deb"

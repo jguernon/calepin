@@ -25,7 +25,7 @@ which core26 is. The work folder is on the same disk in a path without spaces
   A snap install starts empty even if the `.deb` was used: sync with a code, or
   export from one and import in the other.
 - No server mode (a snap can't install a systemd user service): use the `.deb` or `.tar.gz`.
-- Claude's and Grok's config files are out of reach, so the settings show the commands to type.
+- The assistants' config files are out of reach, so the settings show the commands to type.
   `calepin.mcp` is the MCP server as a separate app: no window, no network.
 - The app icon can't be changed; « Ouvrir au démarrage » goes through snapd's `autostart`.
 - The window's app id is `calepin_calepin`, the desktop file's name under snapd.
