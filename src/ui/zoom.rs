@@ -184,7 +184,7 @@ pub(super) fn wheel_steps(delta: &ScrollDelta) -> f32 {
     }
 }
 
-fn tip(text: &'static str) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView {
+pub(super) fn tip(text: &'static str) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView {
     move |window, cx| gpui_component::tooltip::Tooltip::new(text).build(window, cx)
 }
 

@@ -89,6 +89,28 @@ final class TotauxTests: XCTestCase {
         XCTAssertEqual(r?.1, 2)
     }
 
+    func testLeBoutonTrouveLaListe() {
+        let deux = "# Avant\n10 $\n20 $\n# Dépenses\n12,50\n7,25\n# Vide\nx"
+        XCTAssertEqual([1, 4, 7].map { Totaux.aAdditionner(deux, $0) }, [1, 4, 1])
+        XCTAssertEqual(Totaux.aAdditionner("Loyer 900 $", 0), 0)
+        XCTAssertNil(Totaux.aAdditionner("Bonjour", 0))
+        XCTAssertNil(Totaux.aAdditionner("900 $\n120 $\n\nTotal = 1 020 $", 0))
+        XCTAssertEqual(Totaux.aAdditionner("900 $\n120 $\n\nTotal = 1 020 $\n5 €", 0), 4)
+    }
+
+    func testLeBoutonListe() {
+        func texte(_ t: String, _ ligne: Int) -> String? { Analyse.mettreEnTaches(t, ligne, ligne, choisi: false)?.0 }
+        XCTAssertEqual(texte("Bonjour\n- pain\n- lait", 0), "Bonjour\n- [ ] pain\n- [ ] lait")
+        XCTAssertEqual(texte("Salut\n\nÉpicerie :\npain\n  lait\n- [x] œufs\n#maison\n\nfin", 4),
+                       "Salut\n\nÉpicerie :\n- [ ] pain\n  - [ ] lait\n- [x] œufs\n#maison\n\nfin")
+        XCTAssertEqual(Analyse.mettreEnTaches("a1\nb1\nc1\n- x\n- y", 0, 1, choisi: true)?.0, "- [ ] a1\n- [ ] b1\nc1\n- x\n- y")
+        XCTAssertEqual(Analyse.mettreEnTaches("", 0, 0, choisi: false)?.1, 0)
+        XCTAssertEqual(texte("Bonjour\n", 1), "Bonjour\n- [ ] ")
+        XCTAssertNil(texte("+ Paye 2000\n- Loyer 900\n\nTotal = 1 100", 1))
+        XCTAssertNil(texte("- [ ] pain\n- [ ] lait", 0))
+        XCTAssertNil(texte("# Titre", 0))
+    }
+
     func testTientLeTotalAJour() {
         XCTAssertEqual(Totaux.rafraichir("900 $\n120 $\n4,50 $\nTotal = 1 020 $", false), "900 $\n120 $\n4,50 $\n\nTotal = 1\u{a0}024,50\u{a0}$")
         XCTAssertEqual(Totaux.rafraichir("900 $\n200 $\n\nTotal = $1,020\nfin", false), "900 $\n200 $\n\nTotal = $1,100\nfin")

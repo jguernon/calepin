@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -167,6 +168,40 @@ class Edition(n: Note) {
         val (texte, ligne) = Totaux.ajouter(corps.text, liste, Langue.anglais) ?: return
         val place = texte.split('\n').take(ligne).sumOf { it.length + 1 }
         corps = TextFieldValue(texte, TextRange(place))
+        sale = true
+        enregistrer()
+        prendreClavier++
+    }
+
+    /** The Σ button: a total under the amounts, even after a « Non merci ». */
+    fun boutonTotal() {
+        val texte = corps.text
+        val liste = Totaux.aAdditionner(texte, texte.take(corps.selection.min).count { it == '\n' })
+        if (liste != null) {
+            vueTaches = false
+            ajouterTotal(liste)
+        } else {
+            val deja = texte.split('\n').any(Totaux::estTotal)
+            Depot.annoncer(t(if (deja) "Le total est déjà là : il se met à jour tout seul" else "Aucun montant à additionner"))
+        }
+    }
+
+    /** The list button: the selection, the bullets or the paragraph become tasks. */
+    fun boutonListe() {
+        val texte = corps.text
+        val sel = corps.selection
+        // A selection that stops at the start of a line doesn't take that line.
+        val fin = if (!sel.collapsed && texte[sel.max - 1] == '\n') sel.max - 1 else sel.max
+        val premiere = texte.take(sel.min).count { it == '\n' }
+        val (nouveau, ligne) = Analyse.mettreEnTaches(texte, premiere, maxOf(premiere, texte.take(fin).count { it == '\n' }), !sel.collapsed)
+            ?: return Depot.annoncer(t("Rien à mettre en liste"))
+        if (ligne == null) {
+            remplacer(nouveau)
+            Depot.annoncer(t("Transformé en tâches"))
+            return
+        }
+        vueTaches = false
+        corps = TextFieldValue(nouveau, TextRange(nouveau.split('\n').take(ligne + 1).sumOf { it.length + 1 } - 1))
         sale = true
         enregistrer()
         prendreClavier++
@@ -339,24 +374,31 @@ fun EcranNote(note: Note, edition: Edition) {
             .padding(start = 18.dp, end = 18.dp, top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // The big title.
-        Box {
-            if (edition.titre.isEmpty()) {
-                Text(
-                    note.titreAffiche.ifEmpty { t("Titre") }, color = P.textePale.copy(alpha = 0.6f), fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold, lineHeight = 34.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        // The big title, then the total and the list, whenever one wants them (the banners only ask once).
+        Row {
+            Box(Modifier.weight(1f)) {
+                if (edition.titre.isEmpty()) {
+                    Text(
+                        note.titreAffiche.ifEmpty { t("Titre") }, color = P.textePale.copy(alpha = 0.6f), fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold, lineHeight = 34.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    edition.titre,
+                    {
+                        edition.titre = it.replace("\n", " ")
+                        edition.sale = true
+                    },
+                    textStyle = TextStyle(color = P.texteFort, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp),
+                    cursorBrush = SolidColor(P.accent),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            BasicTextField(
-                edition.titre,
-                {
-                    edition.titre = it.replace("\n", " ")
-                    edition.sale = true
-                },
-                textStyle = TextStyle(color = P.texteFort, fontSize = 26.sp, fontWeight = FontWeight.Bold, lineHeight = 34.sp),
-                cursorBrush = SolidColor(P.accent),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // Centred on the title's first line, the fingers' 44 dp overflowing it.
+            Row(Modifier.height(34.dp).wrapContentHeight(unbounded = true)) {
+                IconeBouton(Icones.somme, t("Faire le total des montants"), P.iconeBarre, taille = 20.dp) { edition.boutonTotal() }
+                IconeBouton(Icones.taches, t("En faire une liste de tâches"), P.iconeBarre, taille = 20.dp) { edition.boutonListe() }
+            }
         }
         Bannieres(note, edition)
         if (taches.isNotEmpty()) {

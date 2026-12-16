@@ -42,6 +42,27 @@ final class EcranTests: XCTestCase {
         photo("total-2-suite")
     }
 
+    /// « Non merci », then a change of mind: the two buttons next to the title.
+    func testBoutons() {
+        lancer(["-essaiNouvelle", "Loyer 900 $¶Épicerie 120 $¶¶pain¶lait"])
+        attendre(app.buttons["Non merci"])
+        app.buttons["Non merci"].tap()
+        sleep(1)
+        photo("boutons-1")
+        app.buttons["Faire le total des montants"].tap()
+        sleep(2)
+        let total = "Loyer 900 $\nÉpicerie 120 $\n\nTotal = 1\u{a0}020\u{a0}$\n\n"
+        XCTAssertEqual(corps.value as? String, total + "pain\nlait")
+        photo("boutons-2-total")
+        // The cursor waits on the empty line under the amounts: a first checkbox there.
+        app.buttons["En faire une liste de tâches"].tap()
+        sleep(1)
+        app.typeText("Payer Hydro")
+        sleep(1)
+        XCTAssertEqual(corps.value as? String, total.replacingOccurrences(of: "$\n\nTotal", with: "$\n- [ ] Payer Hydro\n\nTotal") + "pain\nlait")
+        photo("boutons-3-liste")
+    }
+
     /// Two fingers change the size of this note's text, and it is kept.
     func testPincer() {
         lancer(["-essaiNouvelle", "Acheter du pain¶Appeler Julie", "-taille", "16"])

@@ -22,6 +22,8 @@ final class Edition {
     @ObservationIgnored var prendreClavier = false
     /// Where the cursor is, and whether a word is being composed (no replacement then).
     @ObservationIgnored var selection = 0
+    /// How much is selected from there (UTF-16).
+    @ObservationIgnored var choisis = 0
     @ObservationIgnored var compose = false
     /// The text's size in this note (two fingers change it).
     var taille: Int
@@ -82,6 +84,41 @@ final class Edition {
         guard let (texte, ligne) = Totaux.ajouter(corps, liste, Langue.anglais) else { return }
         curseur = texte.components(separatedBy: "\n").prefix(ligne).reduce(0) { $0 + $1.longueur + 1 }
         prendreClavier = true
+        remplacer(texte)
+    }
+
+    /// The Σ button: a total under the amounts, even after a « Non merci ».
+    func boutonTotal() {
+        let ligne = (corps as NSString).substring(to: min(selection, corps.longueur)).components(separatedBy: "\n").count - 1
+        if let liste = Totaux.aAdditionner(corps, ligne) {
+            vueTaches = false
+            ajouterTotal(liste)
+        } else {
+            let deja = corps.components(separatedBy: "\n").contains(where: Totaux.estTotal)
+            Depot.shared.annoncer(t(deja ? "Le total est déjà là : il se met à jour tout seul" : "Aucun montant à additionner"))
+        }
+    }
+
+    /// The list button: the selection, the bullets or the paragraph become tasks.
+    func boutonListe() {
+        let ns = corps as NSString
+        let debut = min(selection, ns.length)
+        var fin = min(selection + choisis, ns.length)
+        let choisi = fin > debut
+        // A selection that stops at the start of a line doesn't take that line.
+        if choisi && ns.character(at: fin - 1) == 10 { fin -= 1 }
+        func ligne(_ a: Int) -> Int { ns.substring(to: a).components(separatedBy: "\n").count - 1 }
+        guard let (texte, caseNeuve) = Analyse.mettreEnTaches(corps, ligne(debut), ligne(max(debut, fin)), choisi: choisi) else {
+            Depot.shared.annoncer(t("Rien à mettre en liste"))
+            return
+        }
+        if let caseNeuve {
+            vueTaches = false
+            curseur = texte.components(separatedBy: "\n").prefix(caseNeuve + 1).reduce(0) { $0 + $1.longueur + 1 } - 1
+            prendreClavier = true
+        } else {
+            Depot.shared.annoncer(t("Transformé en tâches"))
+        }
         remplacer(texte)
     }
 
@@ -269,21 +306,30 @@ struct EcranNote: View {
         let enTaches = edition.vueTaches && !taches.isEmpty
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                TextField("", text: Binding(get: { edition.titre }, set: {
-                    edition.titre = $0.replacingOccurrences(of: "\n", with: " ")
-                    edition.modifie()
-                }), prompt: Text(note.titreAffiche.isEmpty ? t("Titre") : note.titreAffiche).foregroundStyle(P.textePale.opacity(0.6)),
-                axis: .vertical)
-                .font(P.police(26, weight: .bold))
-                .foregroundStyle(P.texteFort)
-                .tint(P.accent)
-                .lineLimit(1...4)
-                .focused($titreActif)
-                .submitLabel(.next)
-                // The split banner comes 20 s after opening (an empty Bannieres never runs a .task).
-                .task(id: edition.id) {
-                    try? await Task.sleep(nanoseconds: 20_000_000_000)
-                    edition.banniereSujets = true
+                HStack(alignment: .top, spacing: 0) {
+                    TextField("", text: Binding(get: { edition.titre }, set: {
+                        edition.titre = $0.replacingOccurrences(of: "\n", with: " ")
+                        edition.modifie()
+                    }), prompt: Text(note.titreAffiche.isEmpty ? t("Titre") : note.titreAffiche).foregroundStyle(P.textePale.opacity(0.6)),
+                    axis: .vertical)
+                    .font(P.police(26, weight: .bold))
+                    .foregroundStyle(P.texteFort)
+                    .tint(P.accent)
+                    .lineLimit(1...4)
+                    .focused($titreActif)
+                    .submitLabel(.next)
+                    // The split banner comes 20 s after opening (an empty Bannieres never runs a .task).
+                    .task(id: edition.id) {
+                        try? await Task.sleep(nanoseconds: 20_000_000_000)
+                        edition.banniereSujets = true
+                    }
+                    // The total and the list, whenever one wants them (the banners only ask once).
+                    // Centred on the title's first line, the fingers' 44 pt overflowing it.
+                    HStack(spacing: 0) {
+                        IconeBouton(icone: Icone.somme, description: t("Faire le total des montants"), taille: 18) { edition.boutonTotal() }
+                        IconeBouton(icone: Icone.taches, description: t("En faire une liste de tâches"), taille: 18) { edition.boutonListe() }
+                    }
+                    .frame(height: 32)
                 }
                 Bannieres(note: note, edition: edition)
                 if !taches.isEmpty {

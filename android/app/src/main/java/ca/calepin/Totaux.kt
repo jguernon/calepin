@@ -323,6 +323,18 @@ object Totaux {
         l.total == null && l.lignes.size >= 2 && (l.lignes.count { it.montant.sur } >= 2 || l.lignes.size * 3 >= l.ecrites * 2)
     }?.debut
 
+    /**
+     * The list the Σ button adds up, for [ajouter]: the cursor's, else the one [proposer] would pick,
+     * else any list with an amount. Asked for by hand, so a « Non merci » doesn't count. Null: no amount
+     * left without a total (the desktop's `to_add`).
+     */
+    fun aAdditionner(texte: String, ligne: Int): Int? {
+        val toutes = listes(texte)
+        fun ouverte(l: Liste) = l.total == null && l.lignes.isNotEmpty()
+        val ici = toutes.lastOrNull { it.debut <= ligne }?.takeIf(::ouverte)
+        return ici?.takeIf { it.lignes.size >= 2 }?.debut ?: proposer(texte) ?: (ici ?: toutes.firstOrNull(::ouverte))?.debut
+    }
+
     /** Whether a line is already counted in a total: a bullet there is part of the sum (« - 20 »), not a task to be. */
     fun compte(texte: String, ligne: Int) = listes(texte).any { l -> l.total != null && l.lignes.any { it.no == ligne } }
 

@@ -354,6 +354,17 @@ enum Totaux {
         }?.debut
     }
 
+    /// The list the Σ button adds up, for `ajouter`: the cursor's, else the one `proposer` would pick,
+    /// else any list with an amount. Asked for by hand, so a « Non merci » doesn't count. Nil: no amount
+    /// left without a total (the desktop's `to_add`).
+    static func aAdditionner(_ texte: String, _ ligne: Int) -> Int? {
+        let toutes = listes(texte)
+        func ouverte(_ l: Liste) -> Bool { l.total == nil && !l.lignes.isEmpty }
+        let ici = toutes.last { $0.debut <= ligne }.flatMap { ouverte($0) ? $0 : nil }
+        if let ici, ici.lignes.count >= 2 { return ici.debut }
+        return proposer(texte) ?? (ici ?? toutes.first(where: ouverte))?.debut
+    }
+
     /// The lines already counted in a total: a bullet there is part of the sum (« - 20 »), not a task to be.
     static func comptees(_ texte: String) -> Set<Int> {
         Set(listes(texte).filter { $0.total != nil }.flatMap { $0.lignes.map(\.no) })

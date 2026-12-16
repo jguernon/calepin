@@ -253,6 +253,47 @@ pub fn bullets_to_tasks(text: &str, lines: Range<usize>) -> String {
     out
 }
 
+/// The list button: lines turned into `- [ ] item` tasks. The `selected` lines
+/// (`first` to `last`); otherwise the note's loose bullets; otherwise the
+/// paragraph at `first`, or a first checkbox on that empty line. Returns the
+/// text, and the line of that new checkbox. `None`: nothing to turn.
+pub fn make_tasks(text: &str, first: usize, last: usize, selected: bool) -> Option<(String, Option<usize>)> {
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    let rule = |t: &str| t.len() >= 3 && t.chars().all(|c| c == '-');
+    let stop = |l: &str| l.trim().is_empty() || heading(l).is_some() || rule(l.trim()) || crate::totals::is_total(l);
+    let item = |i: usize| {
+        let l = lines.get(i)?;
+        let t = l.trim();
+        let tags = t.split_whitespace().all(|w| w.starts_with('#') && w.len() > 1);
+        // « - 20 » in a total is a minus; « Épicerie : » is the list's title.
+        let sign = t.starts_with(['-', '+', '−', '–']) && crate::totals::counted(text, i);
+        if stop(l) || parse_checkbox(l).is_some() || t.starts_with("![") || t.ends_with(':') || tags || sign {
+            return None;
+        }
+        Some(loose_bullet(l).unwrap_or(t).trim_end().to_string())
+    };
+    let pick = |r: Range<usize>| r.filter_map(|i| item(i).map(|t| (i, t))).collect::<Vec<_>>();
+    let mut found = if selected { pick(first..last + 1) } else { bullet_runs(text).into_iter().flat_map(pick).collect() };
+    if !selected && found.is_empty() {
+        let here = lines.get(first)?;
+        if here.trim().is_empty() {
+            lines[first] = "- [ ] ".into();
+            return Some((lines.join("\n"), Some(first)));
+        }
+        let top = (0..first).rev().find(|&i| stop(&lines[i])).map_or(0, |i| i + 1);
+        let end = (first + 1..lines.len()).find(|&i| stop(&lines[i])).unwrap_or(lines.len());
+        found = pick(top..end);
+    }
+    if found.is_empty() {
+        return None;
+    }
+    for (i, t) in found {
+        let indent: String = lines[i].chars().take_while(|c| c.is_whitespace()).collect();
+        lines[i] = format!("{indent}- [ ] {t}");
+    }
+    Some((lines.join("\n"), None))
+}
+
 /// A list that is already tasks keeps growing as tasks: when a line typed
 /// right under a checkbox starts with a simple bullet (`-`, `*`, `+`, `•`)
 /// and has some text, it becomes `- [ ] text` (same indentation). Called
@@ -638,6 +679,25 @@ pub fn display_title(title: &str, body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_button() {
+        let go = |t: &str, line: usize| make_tasks(t, line, line, false);
+        let text = |t: &str, line: usize| go(t, line).map(|(t, _)| t);
+        // The bullets, wherever the cursor is.
+        assert_eq!(text("Bonjour\n- pain\n- lait", 0).unwrap(), "Bonjour\n- [ ] pain\n- [ ] lait");
+        // Otherwise the paragraph, without its title nor what isn't an item.
+        assert_eq!(text("Salut\n\nÉpicerie :\npain\n  lait\n- [x] œufs\n#maison\n\nfin", 4).unwrap(), "Salut\n\nÉpicerie :\n- [ ] pain\n  - [ ] lait\n- [x] œufs\n#maison\n\nfin");
+        // The selected lines only.
+        assert_eq!(make_tasks("a1\nb1\nc1\n- x\n- y", 0, 1, true).unwrap().0, "- [ ] a1\n- [ ] b1\nc1\n- x\n- y");
+        // An empty line starts a list.
+        assert_eq!(go("", 0), Some(("- [ ] ".into(), Some(0))));
+        assert_eq!(go("Bonjour\n", 1), Some(("Bonjour\n- [ ] ".into(), Some(1))));
+        // A minus in a total stays a minus; nothing to turn.
+        assert_eq!(text("+ Paye 2000\n- Loyer 900\n\nTotal = 1 100", 1), None);
+        assert_eq!(text("- [ ] pain\n- [ ] lait", 0), None);
+        assert_eq!(text("# Titre", 0), None);
+    }
 
     #[test]
     fn preview_skips_title_tasks_and_pictures() {

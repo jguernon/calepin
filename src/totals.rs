@@ -436,6 +436,19 @@ pub fn offer(text: &str) -> Option<usize> {
         .map(|l| l.start)
 }
 
+/// The list the Σ button adds up, for [`add`]: the cursor's, else the one
+/// [`offer`] would pick, else any list with an amount. Asked for by hand, so a
+/// « Non merci » doesn't count. `None`: no amount left without a total.
+pub fn to_add(text: &str, line: usize) -> Option<usize> {
+    let all = lists(text);
+    let open = |l: &&List| l.total.is_none() && !l.amounts.is_empty();
+    let here = all.iter().rfind(|l| l.start <= line).filter(open);
+    here.filter(|l| l.amounts.len() >= 2)
+        .map(|l| l.start)
+        .or_else(|| offer(text))
+        .or_else(|| here.or_else(|| all.iter().find(open)).map(|l| l.start))
+}
+
 /// Whether a line is already counted in a total: a bullet there is part of
 /// the sum (« - 20 »), not a task to be.
 pub fn counted(text: &str, line: usize) -> bool {
@@ -562,6 +575,19 @@ mod tests {
         assert_eq!((t.as_str(), line), ("Loyer 900 $\nÉpicerie 120 $\n\nTotal = 1\u{a0}020\u{a0}$", 2));
         let (t, line) = add("Loyer 900 $\nÉpicerie 120 $\n\n#maison", 0, true).unwrap();
         assert_eq!((t.as_str(), line), ("Loyer 900 $\nÉpicerie 120 $\n\nTotal = $1,020\n\n#maison", 2));
+    }
+
+    #[test]
+    fn the_button_finds_the_list() {
+        // The cursor's list first, then the one the banner offers.
+        let two = "# Avant\n10 $\n20 $\n# Dépenses\n12,50\n7,25\n# Vide\nx";
+        assert_eq!((to_add(two, 1), to_add(two, 4), to_add(two, 7)), (Some(1), Some(4), Some(1)));
+        // Asked for by hand: one amount is enough.
+        assert_eq!(to_add("Loyer 900 $", 0), Some(0));
+        // Nothing to add up, or already done.
+        assert_eq!(to_add("Bonjour", 0), None);
+        assert_eq!(to_add("900 $\n120 $\n\nTotal = 1 020 $", 0), None);
+        assert_eq!(to_add("900 $\n120 $\n\nTotal = 1 020 $\n5 €", 0), Some(4));
     }
 
     #[test]

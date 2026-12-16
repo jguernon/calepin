@@ -921,15 +921,23 @@ impl Calepin {
     /// Brings the open note's totals up to date once typing pauses, changing
     /// only what differs: the cursor stays where it was.
     fn refresh_totals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (text, cur) = {
-            let e = self.editor.read(cx);
-            (e.value().to_string(), e.cursor())
-        };
+        let text = self.editor.read(cx).value().to_string();
         if text == self.totals_before {
             return;
         }
         let Some(body) = totals::refresh(&inline::to_body(&text), is_english()) else { return };
-        let new = self.to_editor(&body);
+        self.totals_before = text;
+        self.edit_body(&body, window, cx);
+    }
+
+    /// Changes the body where it differs, as one edit that Ctrl+Z takes back:
+    /// the cursor stays where it was.
+    fn edit_body(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, cur) = {
+            let e = self.editor.read(cx);
+            (e.value().to_string(), e.cursor())
+        };
+        let new = self.to_editor(body);
         let mut start = text.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
         while !text.is_char_boundary(start) || !new.is_char_boundary(start) {
             start -= 1;
@@ -942,7 +950,6 @@ impl Calepin {
         let end = text.len() - tail;
         let after = if cur <= start { cur } else if cur >= end { new.len() - (text.len() - cur) } else { start };
         let piece = new[start..new.len() - tail].to_string();
-        self.totals_before = text;
         self.editor.update(cx, |s, cx| {
             s.set_selected_range(start..end, cx);
             s.replace(piece, window, cx);
@@ -954,13 +961,20 @@ impl Calepin {
     /// line between them.
     fn add_total(&mut self, list: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((body, line)) = totals::add(&self.editor_body(cx), list, is_english()) else { return };
-        self.replace_body(body, window, cx);
+        self.edit_body(&body, window, cx);
+        self.cursor_to_line_end(line, window, cx);
+    }
+
+    /// The text takes the keyboard, the cursor at the end of a line of the body.
+    fn cursor_to_line_end(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.editor.read(cx).value().to_string();
         // The line's place in the editor, which has spacer lines of its own.
         let (mut off, mut left) = (0, line);
         for l in text.split_inclusive('\n') {
-            if !inline::is_spacer(l.trim_end_matches('\n')) {
+            let own = l.trim_end_matches('\n');
+            if !inline::is_spacer(own) {
                 if left == 0 {
+                    off += own.len();
                     break;
                 }
                 left -= 1;
@@ -971,6 +985,48 @@ impl Calepin {
             s.set_selected_range(off..off, cx);
             s.focus(window, cx);
         });
+    }
+
+    /// The body's lines under the cursor or the selection (first, last), and
+    /// whether something is selected.
+    fn selected_lines(&self, cx: &App) -> (usize, usize, bool) {
+        let e = self.editor.read(cx);
+        let (text, sel) = (e.value().to_string(), e.selected_range());
+        let line = |at: usize| text[..at.min(text.len())].split('\n').filter(|l| !inline::is_spacer(l)).count().saturating_sub(1);
+        let selected = !sel.is_empty();
+        // A selection that stops at the start of a line doesn't take that line.
+        let end = if selected && text[..sel.end].ends_with('\n') { sel.end - 1 } else { sel.end };
+        let first = line(sel.start);
+        (first, line(end).max(first), selected)
+    }
+
+    /// The Σ button: a total under the amounts, even after a « Non merci ».
+    fn total_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let body = self.editor_body(cx);
+        match totals::to_add(&body, self.selected_lines(cx).0) {
+            Some(list) => self.add_total(list, window, cx),
+            None if body.lines().any(totals::is_total) => {
+                self.toast(tr("Le total est déjà là : il se met à jour tout seul", "The total is already there: it updates by itself"))
+            }
+            None => self.toast(tr("Aucun montant à additionner", "No amounts to add up")),
+        }
+        cx.notify();
+    }
+
+    /// The list button: the selection, the bullets or the paragraph become tasks.
+    fn list_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (first, last, selected) = self.selected_lines(cx);
+        match analysis::make_tasks(&self.editor_body(cx), first, last, selected) {
+            Some((body, at)) => {
+                self.edit_body(&body, window, cx);
+                match at {
+                    Some(line) => self.cursor_to_line_end(line, window, cx),
+                    None => self.toast(tr("Transformé en tâches", "Turned into tasks")),
+                }
+            }
+            None => self.toast(tr("Rien à mettre en liste", "Nothing to turn into a list")),
+        }
+        cx.notify();
     }
 
     fn set_secret_answer(&mut self, value: &str, is_password: bool, cx: &mut Context<Self>) {
@@ -2280,7 +2336,7 @@ impl Calepin {
             out.push(
                 self.banner(
                     "b-total",
-                    "calculator",
+                    "sigma",
                     th().accent,
                     trs(format!("Plusieurs montants détectés. Ajouter le total en bas : {sum}?"), format!("Several amounts found. Add the total below: {sum}?")),
                 )
@@ -2557,6 +2613,29 @@ impl Calepin {
                                     this.hover_secret = None;
                                     cx.notify();
                                 })),
+                        )
+                    })
+                    // The total and the list, whenever one wants them (the banners only ask once).
+                    .when(!confirm, |d| {
+                        let tool = |id: &'static str, name: &'static str, help: &'static str| {
+                            div()
+                                .id(id)
+                                .flex_none()
+                                .p(px(4.))
+                                .rounded(radius(6.))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(th().hover))
+                                .tooltip(zoom::tip(help))
+                                .child(icon(name, 15., th().icon))
+                        };
+                        d.child(
+                            tool("faire-total", "sigma", tr("Faire le total des montants", "Add up the amounts"))
+                                .ml(px(6.))
+                                .on_click(cx.listener(|this, _, window, cx| this.total_button(window, cx))),
+                        )
+                        .child(
+                            tool("faire-liste", "list-checks", tr("En faire une liste de tâches", "Turn into a task list"))
+                                .on_click(cx.listener(|this, _, window, cx| this.list_button(window, cx))),
                         )
                     })
                     .when(!compact && !confirm, |d| d.child(self.text_size_buttons(cx)))

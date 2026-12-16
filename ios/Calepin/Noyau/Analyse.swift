@@ -290,6 +290,42 @@ enum Analyse {
         return sb
     }
 
+    /// The list button: lines turned into `- [ ] item` tasks (the desktop's `make_tasks`). The `choisi`
+    /// lines (`premiere` to `derniere`); otherwise the note's loose bullets; otherwise the paragraph at
+    /// `premiere`, or a first checkbox on that empty line. Returns the text, and the line of that new
+    /// checkbox. Nil: nothing to turn.
+    static func mettreEnTaches(_ texte: String, _ premiere: Int, _ derniere: Int, choisi: Bool) -> (String, Int?)? {
+        var l = texte.components(separatedBy: "\n")
+        guard l.indices.contains(premiere) else { return nil }
+        let comptees = Totaux.comptees(texte)
+        func arret(_ s: String) -> Bool {
+            let t = s.rogne
+            return t.isEmpty || titreMd(s) != nil || (t.count >= 3 && t.allSatisfy { $0 == "-" }) || Totaux.estTotal(s)
+        }
+        func item(_ i: Int) -> (Int, String)? {
+            guard l.indices.contains(i) else { return nil }
+            let s = l[i], t = s.rogne
+            // « - 20 » in a total is a minus; « Épicerie : » is the list's title.
+            let signe = (t.first.map { "-+−–".contains($0) } ?? false) && comptees.contains(i)
+            if arret(s) || caseACocher(s) != nil || t.hasPrefix("![") || t.hasSuffix(":") || signe { return nil }
+            if t.split(whereSeparator: { $0.isWhitespace }).allSatisfy({ $0.hasPrefix("#") && $0.count > 1 }) { return nil }
+            return (i, (puceLibre(s) ?? t).rogneFin)
+        }
+        var trouves = choisi ? (premiere...max(premiere, derniere)).compactMap(item) : suitesDePuces(texte).flatMap { $0.compactMap(item) }
+        if !choisi && trouves.isEmpty {
+            if l[premiere].rogne.isEmpty {
+                l[premiere] = "- [ ] "
+                return (l.joined(separator: "\n"), premiere)
+            }
+            let haut = (0..<premiere).last { arret(l[$0]) }.map { $0 + 1 } ?? 0
+            let bas = (premiere + 1..<max(l.count, premiere + 1)).first { arret(l[$0]) } ?? l.count
+            trouves = (haut..<bas).compactMap(item)
+        }
+        if trouves.isEmpty { return nil }
+        for (i, t) in trouves { l[i] = String(l[i].prefix { $0.isWhitespace }) + "- [ ] " + t }
+        return (l.joined(separator: "\n"), nil)
+    }
+
     /// A list that is already tasks keeps growing as tasks: a line typed right
     /// under a checkbox that starts with a simple bullet (-, *, +, •) and has
     /// some text becomes `- [ ] text` (same indentation). Called when the line

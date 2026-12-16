@@ -231,6 +231,40 @@ object Analyse {
     }
 
     /**
+     * The list button: lines turned into `- [ ] item` tasks (the desktop's `make_tasks`). The [choisi]
+     * lines ([premiere] to [derniere]); otherwise the note's loose bullets; otherwise the paragraph at
+     * [premiere], or a first checkbox on that empty line. Returns the text, and the line of that new
+     * checkbox. Null: nothing to turn.
+     */
+    fun mettreEnTaches(texte: String, premiere: Int, derniere: Int, choisi: Boolean): Pair<String, Int?>? {
+        val l = texte.split('\n').toMutableList()
+        fun arret(s: String) = s.isBlank() || titreMd(s) != null || (s.trim().length >= 3 && s.trim().all { it == '-' }) || Totaux.estTotal(s)
+        fun item(i: Int): String? {
+            val s = l.getOrNull(i) ?: return null
+            val t = s.trim()
+            // « - 20 » in a total is a minus; « Épicerie : » is the list's title.
+            val signe = t.isNotEmpty() && t[0] in "-+−–" && Totaux.compte(texte, i)
+            if (arret(s) || caseACocher(s) != null || t.startsWith("![") || t.endsWith(':') || signe) return null
+            if (t.split(Regex("\\s+")).all { it.startsWith("#") && it.length > 1 }) return null
+            return (puceLibre(s) ?: t).trimEnd()
+        }
+        fun prendre(r: IntRange) = r.mapNotNull { i -> item(i)?.let { i to it } }
+        var trouves = if (choisi) prendre(premiere..derniere) else suitesDePuces(texte).flatMap(::prendre)
+        if (!choisi && trouves.isEmpty()) {
+            if ((l.getOrNull(premiere) ?: return null).isBlank()) {
+                l[premiere] = "- [ ] "
+                return l.joinToString("\n") to premiere
+            }
+            val haut = (premiere - 1 downTo 0).firstOrNull { arret(l[it]) }?.plus(1) ?: 0
+            val bas = (premiere + 1 until l.size).firstOrNull { arret(l[it]) } ?: l.size
+            trouves = prendre(haut until bas)
+        }
+        if (trouves.isEmpty()) return null
+        for ((i, t) in trouves) l[i] = l[i].takeWhile { it.isWhitespace() } + "- [ ] " + t
+        return l.joinToString("\n") to null
+    }
+
+    /**
      * A list that is already tasks keeps growing as tasks: a line typed right
      * under a checkbox that starts with a simple bullet (-, *, +, •) and has
      * some text becomes `- [ ] text` (same indentation). Called when the line

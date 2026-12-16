@@ -90,6 +90,16 @@ class TotauxTest {
     }
 
     @Test
+    fun le_bouton_trouve_la_liste() {
+        val deux = "# Avant\n10 \$\n20 \$\n# Dépenses\n12,50\n7,25\n# Vide\nx"
+        assertEquals(listOf(1, 4, 1), listOf(1, 4, 7).map { Totaux.aAdditionner(deux, it) })
+        assertEquals(0, Totaux.aAdditionner("Loyer 900 \$", 0))
+        assertNull(Totaux.aAdditionner("Bonjour", 0))
+        assertNull(Totaux.aAdditionner("900 \$\n120 \$\n\nTotal = 1 020 \$", 0))
+        assertEquals(4, Totaux.aAdditionner("900 \$\n120 \$\n\nTotal = 1 020 \$\n5 €", 0))
+    }
+
+    @Test
     fun tient_le_total_a_jour() {
         assertEquals("900 \$\n120 \$\n4,50 \$\n\nTotal = 1\u00a0024,50\u00a0\$", Totaux.rafraichir("900 \$\n120 \$\n4,50 \$\nTotal = 1 020 \$", false))
         assertEquals("900 \$\n200 \$\n\nTotal = \$1,100\nfin", Totaux.rafraichir("900 \$\n200 \$\n\nTotal = \$1,020\nfin", false))

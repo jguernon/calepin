@@ -118,6 +118,7 @@ struct EditeurNote: UIViewRepresentable {
 
         private func noterSelection(_ tv: UITextView) {
             edition.selection = tv.selectedRange.location
+            edition.choisis = tv.selectedRange.length
             edition.compose = tv.markedTextRange != nil
         }
 

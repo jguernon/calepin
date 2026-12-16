@@ -94,6 +94,22 @@ class AnalyseTest {
     }
 
     @Test
+    fun le_bouton_liste() {
+        fun texte(t: String, ligne: Int) = Analyse.mettreEnTaches(t, ligne, ligne, false)?.first
+        assertEquals("Bonjour\n- [ ] pain\n- [ ] lait", texte("Bonjour\n- pain\n- lait", 0))
+        assertEquals(
+            "Salut\n\nÉpicerie :\n- [ ] pain\n  - [ ] lait\n- [x] œufs\n#maison\n\nfin",
+            texte("Salut\n\nÉpicerie :\npain\n  lait\n- [x] œufs\n#maison\n\nfin", 4),
+        )
+        assertEquals("- [ ] a1\n- [ ] b1\nc1\n- x\n- y", Analyse.mettreEnTaches("a1\nb1\nc1\n- x\n- y", 0, 1, true)?.first)
+        assertEquals("- [ ] " to 0, Analyse.mettreEnTaches("", 0, 0, false))
+        assertEquals("Bonjour\n- [ ] " to 1, Analyse.mettreEnTaches("Bonjour\n", 1, 1, false))
+        assertEquals(null, texte("+ Paye 2000\n- Loyer 900\n\nTotal = 1 100", 1))
+        assertEquals(null, texte("- [ ] pain\n- [ ] lait", 0))
+        assertEquals(null, texte("# Titre", 0))
+    }
+
+    @Test
     fun boucles() {
         val t = "Chalet\nLuc doit me revenir sur le prix du chalet.\nJe dois rappeler l'assurance pour le toit\nL'assurance couvre la grêle?\n\nJe vais au chalet samedi.\n- [ ] acheter du pain\nJe dois envoyer les photos à Julie ✓\nIl fait beau."
         val l = Analyse.boucles(t)
