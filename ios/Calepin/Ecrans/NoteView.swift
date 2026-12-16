@@ -122,6 +122,28 @@ final class Edition {
         remplacer(texte)
     }
 
+    /// The scissors button: the selection becomes a note of its own; without one, the note is split
+    /// by topic, even after a « Plus tard ».
+    func boutonCiseaux() {
+        let ns = corps as NSString
+        let debut = min(selection, ns.length)
+        var fin = min(selection + choisis, ns.length)
+        if fin > debut {
+            // A selection that stops at the start of a line doesn't take that line.
+            if ns.character(at: fin - 1) == 10 { fin -= 1 }
+            func ligne(_ a: Int) -> Int { ns.substring(to: a).components(separatedBy: "\n").count - 1 }
+            if let sec = Analyse.decouper(corps, ligne(debut), ligne(max(debut, fin))) {
+                couper(sec)
+            } else {
+                Depot.shared.annoncer(t("Sélectionne une partie de la note, pas toute la note"))
+            }
+        } else if let sujets = Analyse.suggestionSeparer(corps) {
+            separerTout(sujets)
+        } else {
+            Depot.shared.annoncer(t("Un seul sujet : sélectionne le passage à séparer"))
+        }
+    }
+
     func cleSujets(_ s: [Analyse.Section]) -> String { s.map(\.titre).joined(separator: "\u{1f}") }
 
     /// The topics to show (cut lines, banner), or nil.
@@ -323,11 +345,12 @@ struct EcranNote: View {
                         try? await Task.sleep(nanoseconds: 20_000_000_000)
                         edition.banniereSujets = true
                     }
-                    // The total and the list, whenever one wants them (the banners only ask once).
+                    // The total, the list and the scissors, whenever one wants them (the banners only ask once).
                     // Centred on the title's first line, the fingers' 44 pt overflowing it.
                     HStack(spacing: 0) {
                         IconeBouton(icone: Icone.somme, description: t("Faire le total des montants"), taille: 18) { edition.boutonTotal() }
                         IconeBouton(icone: Icone.taches, description: t("En faire une liste de tâches"), taille: 18) { edition.boutonListe() }
+                        IconeBouton(icone: Icone.ciseaux, description: t("Séparer en notes (ou la sélection)"), taille: 18) { edition.boutonCiseaux() }
                     }
                     .frame(height: 32)
                 }

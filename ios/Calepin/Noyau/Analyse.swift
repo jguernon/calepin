@@ -477,6 +477,19 @@ enum Analyse {
         return s.count >= 2 && s.allSatisfy({ $0.mots >= 2 }) ? s : nil
     }
 
+    /// The scissors on a selection (the desktop's `cut_out`): its lines (`premiere` to `derniere`,
+    /// blank edges left out) as a topic to cut out of the note. Nil when nothing would be cut, or
+    /// when the whole note would leave.
+    static func decouper(_ texte: String, _ premiere: Int, _ derniere: Int) -> Section? {
+        let ls = lignes(texte)
+        func pleine(_ i: Int) -> Bool { ls.indices.contains(i) && !ls[i].estBlanc }
+        guard derniere >= premiere, let debut = (premiere...derniere).first(where: pleine),
+              let fin = (premiere...derniere).last(where: pleine).map({ $0 + 1 }) else { return nil }
+        if ls.indices.filter(pleine).allSatisfy({ (debut..<fin).contains($0) }) { return nil }
+        let corps = ls[debut..<fin].joined(separator: "\n")
+        return Section(titre: titreCourt(corps), lignes: debut..<fin, tags: hashtags(corps), mots: mots(corps))
+    }
+
     /// A topic's lines as a new note's text.
     static func texteSection(_ texte: String, _ l: Range<Int>) -> String {
         let ls = lignes(texte)
@@ -615,7 +628,9 @@ enum Analyse {
 
     private static func titreCourt(_ texte: String) -> String {
         let premiere = lignes(texte).map { $0.rogne }.first { !$0.isEmpty } ?? ""
-        let p = premiere.rognerDebut("#-* ")
+        var p = premiere.rognerDebut("#-* ")
+        // A task's box is not part of its title.
+        if let b = ["[ ]", "[x]", "[X]"].first(where: { p.hasPrefix($0) }) { p = String(p.dropFirst(b.count)).rognerDebut(" ") }
         let n = p.unicodeScalars.count
         return n > 48 ? p.prefixe(48) + "…" : p
     }

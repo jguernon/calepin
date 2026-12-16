@@ -496,6 +496,21 @@ object Analyse {
         return if (s.size >= 2 && s.all { it.mots >= 2 }) s else null
     }
 
+    /**
+     * The scissors on a selection (the desktop's `cut_out`): its lines
+     * ([premiere]..[derniere], blank edges left out) as a topic to cut out of
+     * the note. Null when nothing would be cut, or when the whole note would leave.
+     */
+    fun decouper(texte: String, premiere: Int, derniere: Int): Section? {
+        val ls = lignes(texte)
+        fun pleine(i: Int) = ls.getOrNull(i)?.isNotBlank() == true
+        val debut = (premiere..derniere).firstOrNull(::pleine) ?: return null
+        val fin = (premiere..derniere).reversed().first(::pleine)
+        if (ls.indices.filter(::pleine).all { it in debut..fin }) return null
+        val corps = ls.subList(debut, fin + 1).joinToString("\n")
+        return Section(titreCourt(corps), debut..fin, hashtags(corps), mots(corps))
+    }
+
     /** A topic's lines as a new note's text. */
     fun texteSection(texte: String, lignes: IntRange): String =
         lignes(texte).let { ls -> ls.subList(lignes.first, (lignes.last + 1).coerceAtMost(ls.size)).joinToString("\n").trim() }
@@ -519,7 +534,10 @@ object Analyse {
 
     private fun titreCourt(texte: String): String {
         val premiere = lignes(texte).map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: ""
-        val p = premiere.trimStart('#', '-', '*', ' ')
+        // A task's box is not part of its title.
+        val p = premiere.trimStart('#', '-', '*', ' ').let { s ->
+            listOf("[ ]", "[x]", "[X]").firstOrNull { s.startsWith(it) }?.let { s.substring(it.length).trimStart() } ?: s
+        }
         val n = p.codePointCount(0, p.length)
         return if (n > 48) p.substring(0, p.offsetByCodePoints(0, 48)) + "…" else p
     }

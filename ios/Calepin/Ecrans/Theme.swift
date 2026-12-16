@@ -216,6 +216,7 @@ enum Icone {
     static let carnet = "book.closed"
     static let taches = "checklist"
     static let somme = "sum"
+    static let ciseaux = "scissors"
     static let dossier = "folder"
     static let diese = "number"
     static let epingle = "pin"

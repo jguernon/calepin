@@ -1036,6 +1036,26 @@ impl Calepin {
         cx.notify();
     }
 
+    /// The scissors button: the selection becomes a note of its own;
+    /// without one, the note is split by topic, even after a « Plus tard ».
+    fn split_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (first, last, selected) = self.selected_lines(cx);
+        if selected {
+            match analysis::cut_out(&self.editor_body(cx), first, last) {
+                Some(sec) => self.cut_section(sec, window, cx),
+                None => self.toast(tr("Sélectionne une partie de la note, pas toute la note", "Select part of the note, not all of it")),
+            }
+        } else if self.insights.split.is_some() {
+            self.split_current(window, cx);
+        } else {
+            self.toast(tr(
+                "Un seul sujet : sélectionne le passage à séparer",
+                "One topic only: select the passage to split off",
+            ));
+        }
+        cx.notify();
+    }
+
     fn set_secret_answer(&mut self, value: &str, is_password: bool, cx: &mut Context<Self>) {
         self.save_now(cx);
         let Some(id) = self.selected.clone() else { return };
@@ -1090,6 +1110,12 @@ impl Calepin {
     pub(super) fn split_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sections) = self.insights.split.clone() else { return };
         let Some(sec) = sections.get(index).cloned() else { return };
+        self.cut_section(sec, window, cx);
+    }
+
+    /// One section leaves the open note for a note of its own, filed where
+    /// notes with its hashtags live.
+    fn cut_section(&mut self, sec: analysis::Section, window: &mut Window, cx: &mut Context<Self>) {
         self.save_now(cx);
         let Some(cur) = self.current().cloned() else { return };
         let body = cur.body.clone();
@@ -2622,7 +2648,7 @@ impl Calepin {
                                 })),
                         )
                     })
-                    // The total and the list, whenever one wants them (the banners only ask once).
+                    // The total, the list and the scissors, whenever one wants them (the banners only ask once).
                     .when(!confirm, |d| {
                         let tool = |id: &'static str, name: &'static str, help: &'static str| {
                             div()
@@ -2643,6 +2669,10 @@ impl Calepin {
                         .child(
                             tool("faire-liste", "list-checks", tr("En faire une liste de tâches", "Turn into a task list"))
                                 .on_click(cx.listener(|this, _, window, cx| this.list_button(window, cx))),
+                        )
+                        .child(
+                            tool("faire-separer", "scissors", tr("Séparer en notes (ou la sélection)", "Split into notes (or the selection)"))
+                                .on_click(cx.listener(|this, _, window, cx| this.split_button(window, cx))),
                         )
                     })
                     .when(!compact && !confirm, |d| d.child(self.text_size_buttons(cx)))

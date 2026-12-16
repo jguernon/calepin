@@ -42,7 +42,7 @@ final class EcranTests: XCTestCase {
         photo("total-2-suite")
     }
 
-    /// « Non merci », then a change of mind: the two buttons next to the title.
+    /// « Non merci », then a change of mind: the buttons next to the title.
     func testBoutons() {
         lancer(["-essaiNouvelle", "Loyer 900 $¶Épicerie 120 $¶¶pain¶lait"])
         attendre(app.buttons["Non merci"])
@@ -61,6 +61,10 @@ final class EcranTests: XCTestCase {
         sleep(1)
         XCTAssertEqual(corps.value as? String, total.replacingOccurrences(of: "$\n\nTotal", with: "$\n- [ ] Payer Hydro\n\nTotal") + "pain\nlait")
         photo("boutons-3-liste")
+        // The scissors sit on the same row.
+        let ciseaux = app.buttons["Séparer en notes (ou la sélection)"]
+        XCTAssertTrue(ciseaux.isHittable)
+        XCTAssertEqual(ciseaux.frame.midY, app.buttons["Faire le total des montants"].frame.midY, accuracy: 1)
     }
 
     /// Two fingers change the size of this note's text, and it is kept.

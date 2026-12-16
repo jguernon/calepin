@@ -94,6 +94,18 @@ class AnalyseTest {
     }
 
     @Test
+    fun les_ciseaux_sur_une_selection() {
+        val t = "Épicerie\n- pain\n\nIdées #cadeaux\nun livre\n"
+        val c = Analyse.decouper(t, 2, 4)!!
+        assertEquals(3..4, c.lignes)
+        assertEquals("Idées #cadeaux", c.titre)
+        assertEquals(listOf("cadeaux"), c.tags)
+        assertEquals("Épicerie\n- pain", Analyse.sansSection(t, c.lignes))
+        assertEquals(null, Analyse.decouper(t, 0, 4))
+        assertEquals(null, Analyse.decouper(t, 2, 2))
+    }
+
+    @Test
     fun le_bouton_liste() {
         fun texte(t: String, ligne: Int) = Analyse.mettreEnTaches(t, ligne, ligne, false)?.first
         assertEquals("Bonjour\n- [ ] pain\n- [ ] lait", texte("Bonjour\n- pain\n- lait", 0))

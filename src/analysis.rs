@@ -342,6 +342,8 @@ fn heading(line: &str) -> Option<&str> {
 fn short_title(text: &str) -> String {
     let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     let first = first.trim_start_matches(['#', '-', '*', ' ']);
+    // A task's box is not part of its title.
+    let first = ["[ ]", "[x]", "[X]"].iter().find_map(|b| first.strip_prefix(b)).unwrap_or(first).trim_start();
     let mut t: String = first.chars().take(48).collect();
     if first.chars().count() > 48 {
         t.push('…');
@@ -618,6 +620,21 @@ pub fn answers_loop(lp: &OpenLoop, other: &str) -> bool {
     }
 }
 
+/// The scissors on a selection: its lines (first..=last, blank edges left
+/// out) as a section to cut out of the note. None when nothing would be cut,
+/// or when the whole note would leave.
+pub fn cut_out(text: &str, first: usize, last: usize) -> Option<Section> {
+    let lines: Vec<&str> = text.lines().collect();
+    let filled = |i: &usize| lines.get(*i).is_some_and(|l| !l.trim().is_empty());
+    let start = (first..=last).find(filled)?;
+    let end = (first..=last).rev().find(filled)? + 1;
+    if (0..lines.len()).filter(filled).all(|i| (start..end).contains(&i)) {
+        return None;
+    }
+    let body = lines[start..end].join("\n");
+    Some(Section { title: short_title(&body), lines: start..end, tags: hashtags(&body), words: body.split_whitespace().count() })
+}
+
 /// Extracts the given section lines of a note as a new note body.
 pub fn section_text(text: &str, lines: &Range<usize>) -> String {
     text.lines().skip(lines.start).take(lines.end - lines.start).collect::<Vec<_>>().join("\n").trim().to_string()
@@ -678,6 +695,18 @@ pub fn display_title(title: &str, body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cut_out_selection() {
+        let t = "Épicerie\n- pain\n\nIdées #cadeaux\nun livre\n";
+        let c = cut_out(t, 2, 4).unwrap();
+        assert_eq!(c.lines, 3..5);
+        assert_eq!(c.title, "Idées #cadeaux");
+        assert_eq!(c.tags, vec!["cadeaux".to_string()]);
+        assert!(cut_out(t, 0, 4).is_none());
+        assert!(cut_out(t, 2, 2).is_none());
+        assert_eq!(cut_out("Liste\n- [ ] Tourtière\n", 1, 1).unwrap().title, "Tourtière");
+    }
+
     use super::*;
 
     #[test]

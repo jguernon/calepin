@@ -207,6 +207,24 @@ class Edition(n: Note) {
         prendreClavier++
     }
 
+    /** The scissors button: the selection becomes a note of its own; without one, the note is split by topic, even after a « Plus tard ». */
+    fun boutonCiseaux() {
+        val texte = corps.text
+        val sel = corps.selection
+        if (!sel.collapsed) {
+            // A selection that stops at the start of a line doesn't take that line.
+            val fin = if (texte[sel.max - 1] == '\n') sel.max - 1 else sel.max
+            val premiere = texte.take(sel.min).count { it == '\n' }
+            val sec = Analyse.decouper(texte, premiere, maxOf(premiere, texte.take(fin).count { it == '\n' }))
+                ?: return Depot.annoncer(t("Sélectionne une partie de la note, pas toute la note"))
+            couper(sec)
+            return
+        }
+        val sujets = Analyse.suggestionSeparer(texte)
+            ?: return Depot.annoncer(t("Un seul sujet : sélectionne le passage à séparer"))
+        separerTout(sujets)
+    }
+
     /** Replaces the whole text (task toggles, conversions) and saves right away. */
     fun remplacer(texte: String) {
         corps = TextFieldValue(texte, TextRange(corps.selection.start.coerceAtMost(texte.length)))
@@ -374,7 +392,7 @@ fun EcranNote(note: Note, edition: Edition) {
             .padding(start = 18.dp, end = 18.dp, top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // The big title, then the total and the list, whenever one wants them (the banners only ask once).
+        // The big title, then the total, the list and the scissors, whenever one wants them (the banners only ask once).
         Row {
             Box(Modifier.weight(1f)) {
                 if (edition.titre.isEmpty()) {
@@ -398,6 +416,7 @@ fun EcranNote(note: Note, edition: Edition) {
             Row(Modifier.height(34.dp).wrapContentHeight(unbounded = true)) {
                 IconeBouton(Icones.somme, t("Faire le total des montants"), P.iconeBarre, taille = 20.dp) { edition.boutonTotal() }
                 IconeBouton(Icones.taches, t("En faire une liste de tâches"), P.iconeBarre, taille = 20.dp) { edition.boutonListe() }
+                IconeBouton(Icones.ciseaux, t("Séparer en notes (ou la sélection)"), P.iconeBarre, taille = 20.dp) { edition.boutonCiseaux() }
             }
         }
         Bannieres(note, edition)

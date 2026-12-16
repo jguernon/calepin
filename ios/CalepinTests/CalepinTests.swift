@@ -260,6 +260,17 @@ final class ZipTests: XCTestCase {
         XCTAssertEqual(Analyse.sections("# Interface\nLe thème\n\n# Souper\nRéserver").count, 2)
     }
 
+    func testLesCiseauxSurUneSelection() {
+        let t = "Épicerie\n- pain\n\nIdées #cadeaux\nun livre\n"
+        let c = Analyse.decouper(t, 2, 4)
+        XCTAssertEqual(c?.lignes, 3..<5)
+        XCTAssertEqual(c?.titre, "Idées #cadeaux")
+        XCTAssertEqual(c?.tags, ["cadeaux"])
+        XCTAssertEqual(Analyse.sansSection(t, 3..<5), "Épicerie\n- pain")
+        XCTAssertNil(Analyse.decouper(t, 0, 4))
+        XCTAssertNil(Analyse.decouper(t, 2, 2))
+    }
+
     func testTachesQuiContinuent() {
         XCTAssertEqual(Analyse.continuerTaches("- [ ] lait", "- pain"), "- [ ] pain")
         XCTAssertEqual(Analyse.continuerTaches("- [x] lait", "  * pain "), "  - [ ] pain")
