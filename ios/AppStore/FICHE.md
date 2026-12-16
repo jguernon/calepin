@@ -174,6 +174,23 @@ Source code: github.com/jguernon/calepin
 feature listed here did not make it into 0.1.0, remove its line; guideline
 2.3.1 rejects descriptions that promise absent features.)
 
+## What's New (version 0.1.7)
+
+One short text per language, without naming another platform. The phones
+have no assistant: this is the change since 0.1.5, the last store build.
+
+FR:
+
+```
+• En haut d'une note : Σ additionne les montants, et un bouton transforme une liste en tâches, même après un « Non merci ».
+```
+
+EN:
+
+```
+• At the top of a note: Σ adds up the amounts, and a button turns a list into tasks, even after a “No thanks”.
+```
+
 ## What's New (version 0.1.5)
 
 One short text per language, without naming another platform.

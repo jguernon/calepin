@@ -4,7 +4,7 @@
 //! Two sources, merged into one list of [`DueItem`]s (the "Échéances" tab):
 //! - the note's own `- [ ]` tasks, with a due date read locally from their
 //!   text ("demain", "vendredi 17 h", "15 déc", "2026-12-15"…);
-//! - with a Claude API key, points extracted by Claude from the whole note
+//! - with a Claude or Grok API key, points extracted from the whole note
 //!   (shown behind the ✨ button, like Jasette's). Confirmed passwords are
 //!   redacted before anything leaves the machine.
 
@@ -16,9 +16,40 @@ use serde_json::json;
 use crate::store::{Note, Store, now_ms};
 
 pub const MODEL: &str = "claude-opus-5-5";
+pub const MODEL_GROK: &str = "grok-4.7";
 const API_URL: &str = "https://api.anthropic.com/v1/messages";
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+const GROK_URL: &str = "https://api.x.ai/v1/responses";
+
+/// "claude" or "grok". A stored choice wins; otherwise an `xai-` key is Grok.
+pub fn service_of(stored: Option<&str>, key: Option<&str>) -> &'static str {
+    match stored {
+        Some("grok") => "grok",
+        Some("claude") => "claude",
+        _ => {
+            if key.unwrap_or("").trim().starts_with("xai-") {
+                "grok"
+            } else {
+                "claude"
+            }
+        }
+    }
+}
+
+pub fn model_for(service: &str) -> &'static str {
+    if service == "grok" { MODEL_GROK } else { MODEL }
+}
+
+/// The prefix has to match the chosen service (`sk-ant-` or `xai-`).
+pub fn key_ok(service: &str, key: &str) -> bool {
+    let k = key.trim();
+    if service == "grok" {
+        k.starts_with("xai-") && k.len() >= 16
+    } else {
+        k.starts_with("sk-ant-") && k.len() >= 16
+    }
+}
 
 /// One point Claude found in a note.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -289,8 +320,9 @@ a_faire (an action), rendez_vous (a meeting or event at a time), a_retenir (a fa
 mind), suivi (waiting on someone or following up). Return an empty list when nothing qualifies."
 }
 
-/// Asks Claude for a note's points. `today` like "2026-12-11 (jeudi)".
-pub fn ask_claude(api_key: &str, note: &Note, today: &str) -> Result<Vec<Point>> {
+/// Asks Claude or Grok for a note's points. `today` like "2026-12-11 (jeudi)".
+/// `service` is "claude" or "grok".
+pub fn ask(service: &str, api_key: &str, note: &Note, today: &str) -> Result<Vec<Point>> {
     let body = crate::mcp::redact(note);
     let schema = json!({
         "type": "object",
@@ -307,19 +339,32 @@ pub fn ask_claude(api_key: &str, note: &Note, today: &str) -> Result<Vec<Point>>
         "required": ["points"],
         "additionalProperties": false
     });
-    let req = json!({
-        "model": MODEL,
-        "max_tokens": 8000,
-        "system": system_prompt(),
-        "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": schema}},
+    let user = format!(
+        "Today: {today}\n\n<note title=\"{}\">\n{}\n</note>",
+        note.display_title().replace('"', "'"),
+        body
+    );
+    let parsed = if service == "grok" {
+        let input = json!([
+            {"role": "system", "content": system_prompt()},
+            {"role": "user", "content": user}
+        ]);
+        call_grok(api_key, input, "points", &schema, 8000)?
+    } else {
         // On a policy decline, the API retries on a suitable model itself.
-        "fallbacks": "default",
-        "messages": [{"role": "user", "content": format!(
-            "Today: {today}\n\n<note title=\"{}\">\n{}\n</note>",
-            note.display_title().replace('"', "'"), body
-        )}]
-    });
-    let Some(parsed) = call_json(api_key, req)? else { return Ok(vec![]) };
+        let req = json!({
+            "model": MODEL,
+            "max_tokens": 8000,
+            "system": system_prompt(),
+            "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": schema}},
+            "fallbacks": "default",
+            "messages": [{"role": "user", "content": user}]
+        });
+        call_json(api_key, req)?
+    };
+    let Some(parsed) = parsed else {
+        return Ok(vec![]);
+    };
     Ok(serde_json::from_value(parsed["points"].clone()).unwrap_or_default())
 }
 
@@ -339,7 +384,10 @@ fn call_json(api_key: &str, req: serde_json::Value) -> Result<Option<serde_json:
         Ok(r) => r.into_json()?,
         Err(ureq::Error::Status(code, r)) => {
             let e: serde_json::Value = r.into_json().unwrap_or_default();
-            bail!("API {code} : {}", e["error"]["message"].as_str().unwrap_or("erreur"));
+            bail!(
+                "API {code} : {}",
+                e["error"]["message"].as_str().unwrap_or("erreur")
+            );
         }
         Err(e) => return Err(e.into()),
     };
@@ -355,15 +403,126 @@ fn call_json(api_key: &str, req: serde_json::Value) -> Result<Option<serde_json:
         .filter(|b| b["type"] == "text")
         .filter_map(|b| b["text"].as_str())
         .collect::<String>();
-    Ok(Some(serde_json::from_str(&text).context("réponse illisible")?))
+    Ok(Some(
+        serde_json::from_str(&text).context("réponse illisible")?,
+    ))
+}
+
+/// One Responses API call. None when Grok refused. `input` is the `input` array.
+fn call_grok(
+    api_key: &str,
+    input: serde_json::Value,
+    schema_name: &str,
+    schema: &serde_json::Value,
+    max: u64,
+) -> Result<Option<serde_json::Value>> {
+    let req = json!({
+        "model": MODEL_GROK,
+        "max_output_tokens": max,
+        "input": input,
+        "text": {"format": {"type": "json_schema", "name": schema_name, "schema": schema}},
+    });
+    let auth = format!("Bearer {}", api_key.trim());
+    let resp = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .post(GROK_URL)
+        .set("Authorization", &auth)
+        .set("content-type", "application/json")
+        .send_json(req);
+    let v: serde_json::Value = match resp {
+        Ok(r) => r.into_json()?,
+        Err(ureq::Error::Status(code, r)) => {
+            let body = r.into_string().unwrap_or_default();
+            bail!("{}", grok_http_error(code, &body));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let Some(text) = grok_text(&v)? else {
+        return Ok(None);
+    };
+    let text = text.trim();
+    let text = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .unwrap_or(text);
+    let text = text.trim().strip_suffix("```").unwrap_or(text).trim();
+    Ok(Some(
+        serde_json::from_str(text).context("réponse illisible")?,
+    ))
+}
+
+/// The assistant's text. None when the answer is a refusal.
+fn grok_text(v: &serde_json::Value) -> Result<Option<String>> {
+    if v.get("id")
+        .and_then(|i| i.as_str())
+        .unwrap_or("")
+        .is_empty()
+        && let Some(msg) = v["error"]["message"].as_str().filter(|s| !s.is_empty())
+    {
+        bail!("Grok : {msg}");
+    }
+    let mut text = String::new();
+    let mut refusal = false;
+    for item in v["output"].as_array().into_iter().flatten() {
+        if item["type"] != "message" {
+            continue;
+        }
+        for c in item["content"].as_array().into_iter().flatten() {
+            match c["type"].as_str() {
+                Some("output_text" | "text") => {
+                    if let Some(t) = c["text"].as_str() {
+                        text.push_str(t);
+                    }
+                }
+                Some("refusal") => refusal = true,
+                _ => {}
+            }
+        }
+    }
+    if refusal {
+        return Ok(None);
+    }
+    let text = text.trim().to_string();
+    let status = v["status"].as_str().unwrap_or("");
+    if status == "failed" || (status == "incomplete" && text.is_empty()) {
+        bail!("Grok n'a pas terminé sa réponse");
+    }
+    if text.is_empty() {
+        bail!("Grok n'a rien répondu");
+    }
+    Ok(Some(text))
+}
+
+fn grok_http_error(code: u16, body: &str) -> String {
+    match code {
+        401 | 403 => "xAI refuse la clé Grok (Réglages)".into(),
+        429 => "trop de demandes à Grok pour l'instant".into(),
+        402 => "plus de crédit sur le compte de l'API Grok".into(),
+        400 if body.to_lowercase().contains("credit") => {
+            "plus de crédit sur le compte de l'API Grok".into()
+        }
+        _ => format!("Grok : erreur {code}"),
+    }
 }
 
 /// Words to find a photo again: what it shows, any readable text, the place.
 /// `language` is "fr" or "en". The PNG is shrunk first if large.
-pub fn describe_image(api_key: &str, png: &[u8], note_title: &str, language: &str) -> Result<Vec<String>> {
+/// `service` is "claude" or "grok".
+pub fn describe_image(
+    service: &str,
+    api_key: &str,
+    png: &[u8],
+    note_title: &str,
+    language: &str,
+) -> Result<Vec<String>> {
     use base64::Engine;
     let img = image::load_from_memory(png)?;
-    let img = if img.width().max(img.height()) > 1568 { img.resize(1568, 1568, image::imageops::FilterType::Triangle) } else { img };
+    let img = if img.width().max(img.height()) > 1568 {
+        img.resize(1568, 1568, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
     let mut buf = std::io::Cursor::new(Vec::new());
     img.write_to(&mut buf, image::ImageFormat::Png)?;
     let data = base64::engine::general_purpose::STANDARD.encode(buf.into_inner());
@@ -373,35 +532,59 @@ pub fn describe_image(api_key: &str, png: &[u8], note_title: &str, language: &st
         "required": ["mots"],
         "additionalProperties": false
     });
-    let lang = if language == "en" { "English" } else { "Canadian French" };
-    let req = json!({
-        "model": MODEL,
-        "max_tokens": 2000,
-        "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": schema}},
-        "fallbacks": "default",
-        "messages": [{"role": "user", "content": [
-            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
-            {"type": "text", "text": format!(
-                "This picture is in a personal note titled \"{}\". Give 3 to 8 short search words (in {lang}, \
-                 lowercase, one or two words each, no '#') someone would type to find it again: what it shows, \
-                 the kind of picture (screenshot, receipt, photo…), the place or app, key readable text. \
-                 Never include passwords, codes or personal numbers.",
-                note_title.replace('"', "'"))}
-        ]}]
-    });
-    let Some(parsed) = call_json(api_key, req)? else { return Ok(vec![]) };
+    let lang = if language == "en" {
+        "English"
+    } else {
+        "Canadian French"
+    };
+    let prompt = format!(
+        "This picture is in a personal note titled \"{}\". Give 3 to 8 short search words (in {lang}, \
+         lowercase, one or two words each, no '#') someone would type to find it again: what it shows, \
+         the kind of picture (screenshot, receipt, photo…), the place or app, key readable text. \
+         Never include passwords, codes or personal numbers.",
+        note_title.replace('"', "'")
+    );
+    let parsed = if service == "grok" {
+        let input = json!([{
+            "role": "user",
+            "content": [
+                {"type": "input_image", "image_url": format!("data:image/png;base64,{data}")},
+                {"type": "input_text", "text": prompt}
+            ]
+        }]);
+        call_grok(api_key, input, "mots", &schema, 2000)?
+    } else {
+        let req = json!({
+            "model": MODEL,
+            "max_tokens": 2000,
+            "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": schema}},
+            "fallbacks": "default",
+            "messages": [{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
+                {"type": "text", "text": prompt}
+            ]}]
+        });
+        call_json(api_key, req)?
+    };
+    let Some(parsed) = parsed else {
+        return Ok(vec![]);
+    };
     Ok(serde_json::from_value(parsed["mots"].clone()).unwrap_or_default())
 }
 
 /// Today's date for the prompt, with the weekday (so "vendredi" resolves).
 pub fn today_label() -> String {
     let d = chrono::Local::now().date_naive();
-    format!("{} ({})", d.format("%Y-%m-%d"), DAYS_EN[d.weekday().num_days_from_monday() as usize])
+    format!(
+        "{} ({})",
+        d.format("%Y-%m-%d"),
+        DAYS_EN[d.weekday().num_days_from_monday() as usize]
+    )
 }
 
 /// Re-analyses a note if it changed since its last analysis. Returns true
 /// when new points were stored.
-pub fn refresh_note(store: &Store, api_key: &str, note: &Note) -> Result<bool> {
+pub fn refresh_note(store: &Store, service: &str, api_key: &str, note: &Note) -> Result<bool> {
     let fp = crate::secrets::fingerprint(&format!("{}\n{}", note.title, note.body));
     if store.points_fingerprint(&note.id)?.as_deref() == Some(fp.as_str()) {
         return Ok(false);
@@ -410,7 +593,7 @@ pub fn refresh_note(store: &Store, api_key: &str, note: &Note) -> Result<bool> {
         store.set_points(&note.id, &fp, &[])?;
         return Ok(true);
     }
-    let points = ask_claude(api_key, note, &today_label())?;
+    let points = ask(service, api_key, note, &today_label())?;
     store.set_points(&note.id, &fp, &points)?;
     Ok(true)
 }
@@ -444,5 +627,37 @@ mod tests {
         assert!(is_overdue("2026-12-02T11:00", noon));
         assert!(is_overdue("2026-12-01", noon));
         assert!(!is_overdue("", noon));
+    }
+
+    #[test]
+    fn service_and_key() {
+        assert_eq!(service_of(None, Some("xai-abcdefghijklmnopqrst")), "grok");
+        assert_eq!(service_of(None, Some("sk-ant-abcdefghijklmnopqrst")), "claude");
+        assert_eq!(service_of(Some("claude"), Some("xai-abcdefghijklmnopqrst")), "claude");
+        assert_eq!(service_of(Some("grok"), None), "grok");
+        assert!(key_ok("grok", "xai-abcdefghijklmnopqrst"));
+        assert!(!key_ok("grok", "sk-ant-abcdefghijklmnopqrst"));
+        assert!(key_ok("claude", "sk-ant-abcdefghijklmnopqrst"));
+        assert!(!key_ok("claude", "xai-abcdefghijklmnopqrst"));
+        assert_eq!(model_for("grok"), MODEL_GROK);
+        assert_eq!(model_for("claude"), MODEL);
+    }
+
+    #[test]
+    fn grok_answer() {
+        let ok = serde_json::json!({
+            "id": "resp_1",
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "{\"points\":[]}"}]}]
+        });
+        assert_eq!(grok_text(&ok).unwrap().as_deref(), Some("{\"points\":[]}"));
+        let refused = serde_json::json!({
+            "id": "resp_2",
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}]
+        });
+        assert_eq!(grok_text(&refused).unwrap(), None);
+        let failed = serde_json::json!({"id": "resp_3", "status": "failed", "output": []});
+        assert!(grok_text(&failed).is_err());
     }
 }

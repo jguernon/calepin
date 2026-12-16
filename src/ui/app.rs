@@ -168,8 +168,9 @@ pub struct Calepin {
     claude: calepin::claude_link::Status,
     lang: String,
 
-    // Claude (src/ui/ai.rs)
+    // Assistant (src/ui/ai.rs): "claude" or "grok", chosen before the key is saved.
     api_key_input: Entity<InputState>,
+    ia_choice: String,
     points: HashMap<String, Vec<calepin::remember::Point>>,
     /// Point lists already looked at: the ✨ stops shining.
     seen_points: HashSet<String>,
@@ -334,7 +335,12 @@ impl Calepin {
         });
         relay_input.update(cx, |s, cx| s.set_value(peers, window, cx));
         let join_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Code à 6 chiffres", "6-digit code")));
-        let api_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("sk-ant-…").masked(true));
+        let api_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("sk-ant-… ou xai-…").masked(true));
+        let ia_choice = calepin::remember::service_of(
+            store.meta("ia_service").as_deref(),
+            store.meta("ia_api_key").or_else(|| store.meta("claude_api_key")).as_deref(),
+        )
+        .to_string();
         let photo_search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Chercher (mots, note…)", "Search (words, note…)")));
         let photo_word_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Ajouter un mot…", "Add a word…")));
         cx.subscribe_in(&photo_search, window, |_: &mut Self, _, ev: &InputEvent, _, cx| {
@@ -450,6 +456,7 @@ impl Calepin {
             claude: calepin::claude_link::status(),
             lang,
             api_key_input,
+            ia_choice,
             points: HashMap::new(),
             seen_points: HashSet::new(),
             ai_open: false,
@@ -638,7 +645,7 @@ impl Calepin {
         }
     }
 
-    /// The very first launch: connect the MCP server to Claude.
+    /// The very first launch: connect the MCP server to Claude and Grok.
     fn first_run_link(&mut self) {
         // CALEPIN_NO_LINK: test runs must not register a build-folder path.
         if self.store.meta("claude_linked").is_none() && std::env::var_os("CALEPIN_NO_LINK").is_none() && sandbox_mcp().is_none() {
@@ -2999,41 +3006,49 @@ impl Calepin {
                 .child(div().size(px(8.)).rounded(round()).bg(if ok { th().success } else { th().text_pale }))
                 .child(label)
         };
-        // In the snap or the Flatpak, Claude's config files are out of reach: the command to type.
+        // In the snap or the Flatpak, the config files are out of reach: the commands to type.
         let sandbox = sandbox_mcp();
         let packaged = sandbox.is_some();
-        let mcp_cmd = if let Some(cmd) = sandbox {
-            format!("claude mcp add --scope user calepin -- {cmd}")
-        } else {
-            format!("{} mcp", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default())
-        };
-        let claude = card(tr("Connecteur MCP pour Claude", "MCP connector for Claude"))
+        let server = sandbox.map(str::to_string).unwrap_or_else(|| {
+            format!(
+                "{} mcp",
+                std::env::current_exe()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            )
+        });
+        let claude_cmd = format!("claude mcp add --scope user calepin -- {server}");
+        let grok_cmd = format!("grok mcp add --scope user calepin -- {server}");
+        let mcp = card(tr("Connecteur MCP", "MCP connector"))
             .child(note(tr(
-                "Calepin inclut son propre serveur MCP : Claude peut chercher, lire, créer et modifier tes notes et tes tâches.",
-                "Calepin ships its own MCP server: Claude can search, read, create and edit your notes and tasks.",
+                "Calepin inclut son propre serveur MCP : Claude (Desktop, Code) et Grok (ligne de commande) peuvent chercher, lire, créer et modifier tes notes et tes tâches.",
+                "Calepin ships its own MCP server: Claude (Desktop, Code) and Grok (the command line) can search, read, create and edit your notes and tasks.",
             ).into()))
-            .when_some(sandbox, |d, cmd| d.child(note(trs(
-                format!("Pour Claude Code, tape cette commande une fois dans un terminal. Pour Claude Desktop, ajoute un serveur MCP avec la commande {cmd}."),
-                format!("For Claude Code, type this command once in a terminal. For Claude Desktop, add an MCP server with the command {cmd}."),
-            ))))
-            .when(!packaged, |d| d.child(div().flex().flex_wrap().gap(px(16.)).child(dot(st.desktop, "Claude Desktop")).child(dot(st.code, "Claude Code"))))
+            .when(packaged, |d| d.child(note(tr(
+                "Dans un terminal, une fois : la première commande pour Claude Code, la seconde pour Grok. Pour Claude Desktop, ajoute un serveur MCP avec la commande qui suit le -- de la première.",
+                "In a terminal, once: the first command for Claude Code, the second for Grok. For Claude Desktop, add an MCP server with the command after the -- of the first.",
+            ).into())))
+            .when(!packaged, |d| {
+                d.child(div().flex().flex_wrap().gap(px(16.)).child(dot(st.desktop, "Claude Desktop")).child(dot(st.code, "Claude Code")).child(dot(st.grok, "Grok")))
+            })
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap(px(8.))
-                    .when(!packaged, |d| d.child(button("brancher", tr("Brancher à Claude", "Connect to Claude"), true).on_click(cx.listener(|this, _, _, cx| {
+                    .when(!packaged, |d| d.child(button("brancher", tr("Brancher", "Connect"), true).on_click(cx.listener(|this, _, _, cx| {
                         let msgs = calepin::claude_link::link_all();
                         this.claude = calepin::claude_link::status();
                         this.toast(msgs.join(" · "));
                         cx.notify();
                     }))))
-                    .child(button("copier-cmd", tr("Copier la commande", "Copy command"), false).on_click({
-                        let cmd = mcp_cmd.clone();
-                        cx.listener(move |this, _, _, cx| this.copy(&cmd, tr("Commande", "Command"), cx))
+                    .child(button("copier-cmd", tr("Copier les commandes", "Copy the commands"), false).on_click({
+                        let cmd = format!("{claude_cmd}\n{grok_cmd}");
+                        cx.listener(move |this, _, _, cx| this.copy(&cmd, tr("Commandes", "Commands"), cx))
                     })),
             )
-            .child(note(mcp_cmd))
+            .child(note(claude_cmd))
+            .child(note(grok_cmd))
             .when(cfg!(target_os = "linux"), |d| d.child({
                 // Open at login: Calepin is there for Claude (and syncing) all day.
                 let on = autostart_path().is_some_and(|p| p.exists());
@@ -3161,12 +3176,34 @@ impl Calepin {
         }
 
         let key_set = self.api_key().is_some();
+        let grok = self.ia_choice == "grok";
+        let saved = self.ia_service();
+        let saved_name = if saved == "grok" { "Grok" } else { "Claude" };
         let ai_error = self.ai_error.clone();
-        let api = card(tr("Clé API Claude (facultatif)", "Claude API key (optional)"))
+        let api = card(tr("Assistant (facultatif)", "Assistant (optional)"))
             .child(note(tr(
-                "Avec ta clé, Claude lit la note ouverte et fait briller le bouton ✨ quand il y a des choses à retenir (rendez-vous, promesses, dates). Les mots de passe confirmés sont masqués avant l'envoi.",
-                "With your key, Claude reads the open note and lights the ✨ button when there are things to remember (appointments, promises, dates). Confirmed passwords are masked before sending.",
+                "Choisis Claude ou Grok, puis colle ta clé. L'assistant lit la note ouverte et fait briller le bouton ✨ quand il y a des choses à retenir (rendez-vous, promesses, dates). Les mots de passe confirmés sont masqués avant l'envoi.",
+                "Choose Claude or Grok, then paste your key. The assistant reads the open note and lights the ✨ button when there are things to remember (appointments, promises, dates). Confirmed passwords are masked before sending.",
             ).into()))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(button("ia-claude", if grok { "Claude" } else { "● Claude" }, !grok).on_click(cx.listener(|this, _, _, cx| {
+                        this.ia_choice = "claude".into();
+                        cx.notify();
+                    })))
+                    .child(button("ia-grok", if grok { "● Grok" } else { "Grok" }, grok).on_click(cx.listener(|this, _, _, cx| {
+                        this.ia_choice = "grok".into();
+                        cx.notify();
+                    }))),
+            )
+            .child(note(if grok {
+                tr("La clé Grok commence par xai- (console.x.ai).", "A Grok key starts with xai- (console.x.ai).").into()
+            } else {
+                tr("La clé Claude commence par sk-ant- (console.anthropic.com).", "A Claude key starts with sk-ant- (console.anthropic.com).").into()
+            }))
             .child(
                 div()
                     .flex()
@@ -3175,15 +3212,35 @@ impl Calepin {
                     .child(field().flex_1().child(Input::new(&self.api_key_input).appearance(false)))
                     .child(button("cle-garder", tr("Enregistrer", "Save"), true).on_click(cx.listener(|this, _, window, cx| {
                         let k = this.api_key_input.read(cx).value().trim().to_string();
-                        let _ = this.store.set_meta("claude_api_key", &k);
-                        this.api_key_input.update(cx, |s, cx| s.set_value("", window, cx));
-                        this.toast(if k.is_empty() { tr("Clé retirée", "Key removed") } else { tr("Clé enregistrée", "Key saved") });
+                        let service = this.ia_choice.clone();
+                        if k.is_empty() {
+                            let _ = this.store.set_meta("ia_api_key", "");
+                            let _ = this.store.set_meta("claude_api_key", "");
+                            this.toast(tr("Clé retirée", "Key removed"));
+                        } else if !calepin::remember::key_ok(&service, &k) {
+                            this.toast(if service == "grok" {
+                                tr("La clé Grok commence par xai-", "A Grok key starts with xai-")
+                            } else {
+                                tr("La clé Claude commence par sk-ant-", "A Claude key starts with sk-ant-")
+                            });
+                            cx.notify();
+                            return;
+                        } else {
+                            let _ = this.store.set_meta("ia_service", &service);
+                            let _ = this.store.set_meta("ia_api_key", &k);
+                            let _ = this.store.set_meta("claude_api_key", if service == "claude" { k.as_str() } else { "" });
+                            this.api_key_input.update(cx, |s, cx| s.set_value("", window, cx));
+                            this.toast(tr("Clé enregistrée", "Key saved"));
+                        }
                         this.schedule_ai(cx);
                         cx.notify();
                     }))),
             )
             .child(note(if key_set {
-                trs(format!("Clé enregistrée · modèle {}", calepin::remember::MODEL), format!("Key saved · model {}", calepin::remember::MODEL))
+                trs(
+                    format!("Clé enregistrée · {saved_name} · {}", calepin::remember::model_for(&saved)),
+                    format!("Key saved · {saved_name} · {}", calepin::remember::model_for(&saved)),
+                )
             } else {
                 tr("Aucune clé : la détection des dates dans les tâches marche quand même.", "No key: dates in tasks are still detected.").into()
             }))
@@ -3267,7 +3324,7 @@ impl Calepin {
                     .child(themes)
                     .child(taille)
                     .child(taches)
-                    .child(claude)
+                    .child(mcp)
                     .child(api)
                     .child(sync)
                     .child(import)

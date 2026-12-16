@@ -254,7 +254,7 @@ impl Calepin {
                                     .id(SharedString::from(format!("g-{id1}")))
                                     .on_click(cx.listener(move |this, _, _, cx| this.open_scribble(&id1, cx))),
                             )
-                            .child(super::photos::ai_chip(SharedString::from(format!("ia-{id3}")), busy, cx.listener(
+                            .child(super::photos::ai_chip(SharedString::from(format!("ia-{id3}")), busy, self.assistant_name(), cx.listener(
                                 move |this, _, _, cx| this.analyse_photo(&id3, cx),
                             )))
                             .child(

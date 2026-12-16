@@ -27,10 +27,13 @@ description: |
   anywhere, an always-on computer can be the Calepin server (installed from the
   .deb or .tar.gz on the website, not from this snap).
 
-  Claude can search and edit your notes through the MCP server that comes with
-  Calepin:
+  Claude or Grok can search and edit your notes through the MCP server that
+  comes with Calepin:
 
       claude mcp add --scope user calepin -- /snap/bin/calepin.mcp
+      grok mcp add --scope user calepin -- /snap/bin/calepin.mcp
+
+  The optional assistant (desktop) uses your own Claude or Grok API key.
 
   Calepin also exists for Android, iPhone, Windows and macOS.
 license: AGPL-3.0-or-later
@@ -63,7 +66,7 @@ apps:
     environment: &libs
       LD_LIBRARY_PATH: $SNAP/usr/lib/x86_64-linux-gnu:$SNAP/gnome-platform/usr/lib/x86_64-linux-gnu:$SNAP/gpu-2604/mesa-2604/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
     plugs:
-      # Sync with one's own devices (and the optional Claude API key).
+      # Sync with one's own devices (and the optional Claude or Grok API key).
       - network
       # Devices on the same Wi-Fi find each other and sync directly.
       - network-bind
@@ -74,7 +77,7 @@ apps:
       # File chooser (import, export) through the portals, fonts, themes.
       - desktop
       - desktop-legacy
-  # The MCP server on stdio, started by Claude: no window, no network.
+  # The MCP server on stdio, started by Claude or Grok: no window, no network.
   mcp:
     command: usr/lib/calepin/calepin mcp
     environment: *libs

@@ -1,4 +1,4 @@
-//! Claude in Calepin: the ✨ button on a note with things to remember (the
+//! The assistant in Calepin: the ✨ button on a note with things to remember (the
 //! very same button as Jasette's conversation-continuity one: smoked glass,
 //! a shine band on top, a pop when it appears, a slow glow while unseen),
 //! its list, and the « Échéances » tab gathering everything due.
@@ -53,7 +53,19 @@ fn kind_label(kind: &str) -> &'static str {
 
 impl Calepin {
     pub(super) fn api_key(&self) -> Option<String> {
-        self.store.meta("claude_api_key").filter(|k| !k.trim().is_empty())
+        self.store
+            .meta("ia_api_key")
+            .filter(|k| !k.trim().is_empty())
+            .or_else(|| self.store.meta("claude_api_key").filter(|k| !k.trim().is_empty()))
+    }
+
+    /// "claude" or "grok", from the saved choice (an old `xai-` key counts as Grok).
+    pub(super) fn ia_service(&self) -> String {
+        calepin::remember::service_of(self.store.meta("ia_service").as_deref(), self.api_key().as_deref()).to_string()
+    }
+
+    pub(super) fn assistant_name(&self) -> &'static str {
+        if self.ia_service() == "grok" { "Grok" } else { "Claude" }
     }
 
     /// The open note's points not done and not put off.
@@ -78,9 +90,10 @@ impl Calepin {
         format!("{note_id}|{}", calepin::secrets::fingerprint(&texts.join("\n")))
     }
 
-    /// After a save or on open: ask Claude again once the note is quiet.
+    /// After a save or on open: ask the assistant again once the note is quiet.
     pub(super) fn schedule_ai(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.api_key() else { return };
+        let service = self.ia_service();
         let Some(id) = self.selected.clone() else { return };
         self.ai_seq += 1;
         let seq = self.ai_seq;
@@ -100,7 +113,7 @@ impl Calepin {
                 .spawn(async move {
                     let store = calepin::store::Store::open_default()?;
                     let note = store.note(&note_id)?.ok_or_else(|| anyhow::anyhow!("note"))?;
-                    remember::refresh_note(&store, &key, &note)
+                    remember::refresh_note(&store, &service, &key, &note)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -121,6 +134,7 @@ impl Calepin {
     /// Analyses the most recent notes not analysed yet (from the Échéances tab).
     pub(super) fn analyse_recent(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.api_key() else { return };
+        let service = self.ia_service();
         let ids: Vec<String> = self.notes.iter().take(30).map(|n| n.id.clone()).collect();
         self.ai_busy.insert("*".into());
         cx.notify();
@@ -132,7 +146,7 @@ impl Calepin {
                     let mut n = 0;
                     for id in ids {
                         if let Some(note) = store.note(&id)?
-                            && remember::refresh_note(&store, &key, &note)?
+                            && remember::refresh_note(&store, &service, &key, &note)?
                         {
                             n += 1;
                         }
@@ -466,9 +480,10 @@ impl Calepin {
                             .text_color(th().text)
                             .child(sparkles(13., th().accent))
                             .child(if busy_all {
-                                tr("Claude lit tes notes…", "Claude is reading your notes…")
+                                let name = self.assistant_name();
+                                trs(format!("{name} lit tes notes…"), format!("{name} is reading your notes…"))
                             } else {
-                                tr("Chercher les échéances dans mes notes récentes", "Find deadlines in my recent notes")
+                                tr("Chercher les échéances dans mes notes récentes", "Find deadlines in my recent notes").to_string()
                             })
                             .when(!busy_all, |d| d.on_click(cx.listener(|this, _, _, cx| this.analyse_recent(cx)))),
                     ),

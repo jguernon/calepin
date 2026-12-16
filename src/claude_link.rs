@@ -1,5 +1,6 @@
-//! Registers Calepin's MCP server (`calepin mcp`) with Claude Desktop and
-//! Claude Code, so Claude can read and edit notes without any setup.
+//! Registers Calepin's MCP server (`calepin mcp`) with Claude Desktop,
+//! Claude Code and the Grok command line, so they can read and edit notes
+//! without any setup.
 //!
 //! Only the `calepin` entry is ever written; other servers are untouched.
 
@@ -40,6 +41,7 @@ fn entry_ok(cfg: &Value, exe: &str) -> bool {
 pub struct Status {
     pub desktop: bool,
     pub code: bool,
+    pub grok: bool,
 }
 
 pub fn status() -> Status {
@@ -47,6 +49,7 @@ pub fn status() -> Status {
     Status {
         desktop: desktop_config().is_some_and(|p| entry_ok(&read_json(&p), &exe)),
         code: code_config().is_some_and(|p| entry_ok(&read_json(&p), &exe)),
+        grok: grok_config().is_some_and(|p| grok_entry_ok(&read_text(&p), &exe)),
     }
 }
 
@@ -93,6 +96,61 @@ pub fn link_code() -> Result<bool> {
     Ok(true)
 }
 
+fn grok_config() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".grok").join("config.toml"))
+}
+
+fn read_text(p: &PathBuf) -> String {
+    std::fs::read_to_string(p).unwrap_or_default()
+}
+
+/// Whether `[mcp_servers.calepin]` in Grok's config points at this executable.
+fn grok_entry_ok(text: &str, exe: &str) -> bool {
+    let mut in_section = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_section = t == "[mcp_servers.calepin]" || t == "[mcp_servers.\"calepin\"]";
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let Some(rest) = t.strip_prefix("command") else { continue };
+        return toml_string(rest) == exe;
+    }
+    false
+}
+
+fn toml_string(rest: &str) -> &str {
+    let rest = rest.trim().trim_start_matches('=').trim();
+    if let Some(s) = rest.strip_prefix('"') {
+        s.split('"').next().unwrap_or("")
+    } else if let Some(s) = rest.strip_prefix('\'') {
+        s.split('\'').next().unwrap_or("")
+    } else {
+        rest.split_whitespace().next().unwrap_or("")
+    }
+}
+
+/// Adds the server to the Grok command line (`~/.grok/config.toml`) through
+/// its CLI. `Ok(false)` when the `grok` command is not installed.
+pub fn link_grok() -> Result<bool> {
+    let exe = exe()?;
+    if grok_config().is_some_and(|p| grok_entry_ok(&read_text(&p), &exe)) {
+        return Ok(true);
+    }
+    let Some(grok) = which("grok") else { return Ok(false) };
+    let _ = std::process::Command::new(&grok).args(["mcp", "remove", SERVER_NAME]).output();
+    let out = std::process::Command::new(&grok)
+        .args(["mcp", "add", "--scope", "user", SERVER_NAME, "--", &exe, "mcp"])
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(true)
+}
+
 fn which(cmd: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if let Some(h) = dirs::home_dir() {
@@ -113,7 +171,7 @@ fn which(cmd: &str) -> Option<PathBuf> {
     dirs.into_iter().flat_map(|d| names.clone().map(|n| d.join(n))).find(|p| p.is_file())
 }
 
-/// Links both; returns human-readable results (bilingual).
+/// Links Claude and Grok; returns human-readable results (bilingual).
 pub fn link_all() -> Vec<String> {
     use crate::i18n::trs;
     let mut msgs = Vec::new();
@@ -126,5 +184,23 @@ pub fn link_all() -> Vec<String> {
         Ok(_) => msgs.push(trs("Claude Code : branché".into(), "Claude Code: connected".into())),
         Err(e) => msgs.push(trs(format!("Claude Code : {e}"), format!("Claude Code: {e}"))),
     }
+    match link_grok() {
+        Ok(true) => msgs.push(trs("Grok : branché".into(), "Grok: connected".into())),
+        Ok(false) => msgs.push(trs("Grok : pas installé".into(), "Grok: not installed".into())),
+        Err(e) => msgs.push(trs(format!("Grok : {e}"), format!("Grok: {e}"))),
+    }
     msgs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grok_config_points_at_exe() {
+        let text = "\n[mcp_servers.other]\ncommand = \"/bin/other\"\n\n[mcp_servers.calepin]\ncommand = \"/usr/bin/calepin\"\nargs = [\"mcp\"]\n\n[mcp_servers.later]\ncommand = \"/bin/later\"\n";
+        assert!(grok_entry_ok(text, "/usr/bin/calepin"));
+        assert!(!grok_entry_ok(text, "/bin/other"));
+        assert!(grok_entry_ok("[mcp_servers.\"calepin\"]\ncommand = '/opt/calepin'\n", "/opt/calepin"));
+    }
 }

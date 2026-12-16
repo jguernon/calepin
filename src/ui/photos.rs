@@ -61,13 +61,15 @@ impl Calepin {
         cx.notify();
     }
 
-    /// ✨ on a photo: Claude looks at it and adds search words.
+    /// ✨ on a photo: the assistant looks at it and adds search words.
     pub(super) fn analyse_photo(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(key) = self.api_key() else {
-            self.toast(tr("Ajoute ta clé API Claude dans Réglages", "Add your Claude API key in Settings"));
+            self.toast(tr("Ajoute ta clé API dans Réglages", "Add your API key in Settings"));
             cx.notify();
             return;
         };
+        let service = self.ia_service();
+        let name = self.assistant_name();
         let busy = format!("photo:{id}");
         if !self.ai_busy.insert(busy.clone()) {
             return;
@@ -79,7 +81,7 @@ impl Calepin {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { calepin::remember::describe_image(&key, &std::fs::read(path)?, &title, lang) })
+                .spawn(async move { calepin::remember::describe_image(&service, &key, &std::fs::read(path)?, &title, lang) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.ai_busy.remove(&busy);
@@ -93,7 +95,7 @@ impl Calepin {
                             this.kick_sync();
                         }
                     }
-                    Ok(_) => this.toast(tr("Claude n'a rien trouvé à dire", "Claude found nothing to add")),
+                    Ok(_) => this.toast(trs(format!("{name} n'a rien trouvé à dire"), format!("{name} found nothing to add"))),
                     Err(e) => this.toast(e.to_string()),
                 }
                 cx.notify();
@@ -331,7 +333,7 @@ impl Calepin {
                         "MOTS POUR LA RETROUVER",
                         "WORDS TO FIND IT",
                     )))
-                    .child(ai_chip("photo-ia", busy, cx.listener(move |this, _, _, cx| this.analyse_photo(&id_ai, cx)))),
+                    .child(ai_chip("photo-ia", busy, self.assistant_name(), cx.listener(move |this, _, _, cx| this.analyse_photo(&id_ai, cx)))),
             )
             .child(words)
             .child(field().child(Input::new(&self.photo_word_input).appearance(false)))
@@ -356,10 +358,11 @@ impl Calepin {
     }
 }
 
-/// The small ✨ that asks Claude for words; it pulses while Claude looks.
+/// The small ✨ that asks the assistant for words; it pulses while it looks.
 pub(super) fn ai_chip(
     id: impl Into<gpui::ElementId>,
     busy: bool,
+    name: &'static str,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     use gpui::{Animation, AnimationExt};
@@ -388,9 +391,9 @@ pub(super) fn ai_chip(
             star.into_any_element()
         })
         .child(div().text_size(px(12.)).text_color(th().text_strong).child(if busy {
-            tr("Claude regarde…", "Claude is looking…")
+            trs(format!("{name} regarde…"), format!("{name} is looking…"))
         } else {
-            tr("Mots par Claude", "Words by Claude")
+            trs(format!("Mots par {name}"), format!("Words by {name}"))
         }))
         .when(!busy, |d| d.on_click(on_click))
 }
