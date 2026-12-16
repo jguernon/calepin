@@ -68,5 +68,5 @@ modules:
     sources:
       - type: git
         url: https://github.com/jguernon/calepin.git
-        commit: 450ccc653ceda285b6a5c5e796adf5a8e4bd4fdb
+        commit: c8591ca3192037462bfe3d8687948d22ec0e6461
       - cargo-sources.json
