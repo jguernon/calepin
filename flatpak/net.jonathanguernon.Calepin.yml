@@ -38,7 +38,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/astrand/xclip.git
-        commit: 2c3b811002b35d3be7f39cc1145dd06bdb32e31c
+        commit: 450ccc653ceda285b6a5c5e796adf5a8e4bd4fdb
       - type: script
         dest-filename: autogen.sh
         commands:
@@ -68,5 +68,5 @@ modules:
     sources:
       - type: git
         url: https://github.com/jguernon/calepin.git
-        commit: 296787cc95ca595e7145d05f6e229607abcd02b2
+        commit: 450ccc653ceda285b6a5c5e796adf5a8e4bd4fdb
       - cargo-sources.json
