@@ -2,8 +2,8 @@
 //! (newline-delimited, MCP "stdio" transport) on the same database as the
 //! app. The app sees changes live (it polls `PRAGMA data_version`).
 //!
-//! Registered automatically with Claude Desktop, Claude Code and the Grok
-//! command line by [`crate::claude_link`].
+//! Registered automatically with Claude Desktop, Claude Code, Grok, Codex
+//! (ChatGPT), Gemini and Antigravity by [`crate::claude_link`].
 
 use std::io::{BufRead, Write};
 

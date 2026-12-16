@@ -17,38 +17,73 @@ use crate::store::{Note, Store, now_ms};
 
 pub const MODEL: &str = "claude-opus-5-5";
 pub const MODEL_GROK: &str = "grok-4.7";
+pub const MODEL_GPT: &str = "gpt-6.3-astra";
+pub const MODEL_GEMINI: &str = "gemini-4-hydrogen";
 const API_URL: &str = "https://api.anthropic.com/v1/messages";
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const GROK_URL: &str = "https://api.x.ai/v1/responses";
+const GPT_URL: &str = "https://api.openai.com/v1/responses";
+const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 
-/// "claude" or "grok". A stored choice wins; otherwise an `xai-` key is Grok.
+/// The assistants, as stored: "claude", "grok", "chatgpt", "gemini".
+pub const SERVICES: [&str; 4] = ["claude", "chatgpt", "gemini", "grok"];
+
+/// A stored choice wins; otherwise the key's prefix tells (`xai-` Grok,
+/// `AIza` Gemini, `sk-` other than `sk-ant-` ChatGPT), else Claude.
 pub fn service_of(stored: Option<&str>, key: Option<&str>) -> &'static str {
-    match stored {
-        Some("grok") => "grok",
-        Some("claude") => "claude",
-        _ => {
-            if key.unwrap_or("").trim().starts_with("xai-") {
-                "grok"
-            } else {
-                "claude"
-            }
-        }
+    if let Some(s) = stored.and_then(|s| SERVICES.iter().find(|x| **x == s)) {
+        return s;
+    }
+    let k = key.unwrap_or("").trim();
+    if k.starts_with("xai-") {
+        "grok"
+    } else if k.starts_with("AIza") {
+        "gemini"
+    } else if k.starts_with("sk-") && !k.starts_with("sk-ant-") {
+        "chatgpt"
+    } else {
+        "claude"
+    }
+}
+
+/// Its name, as shown.
+pub fn name_of(service: &str) -> &'static str {
+    match service {
+        "grok" => "Grok",
+        "chatgpt" => "ChatGPT",
+        "gemini" => "Gemini",
+        _ => "Claude",
     }
 }
 
 pub fn model_for(service: &str) -> &'static str {
-    if service == "grok" { MODEL_GROK } else { MODEL }
+    match service {
+        "grok" => MODEL_GROK,
+        "chatgpt" => MODEL_GPT,
+        "gemini" => MODEL_GEMINI,
+        _ => MODEL,
+    }
 }
 
-/// The prefix has to match the chosen service (`sk-ant-` or `xai-`).
+/// How the service's keys start, and where to get one.
+pub fn key_hint(service: &str) -> (&'static str, &'static str) {
+    match service {
+        "grok" => ("xai-", "console.x.ai"),
+        "chatgpt" => ("sk-", "platform.openai.com"),
+        "gemini" => ("AIza", "aistudio.google.com"),
+        _ => ("sk-ant-", "console.anthropic.com"),
+    }
+}
+
+/// The prefix has to match the chosen service.
 pub fn key_ok(service: &str, key: &str) -> bool {
     let k = key.trim();
-    if service == "grok" {
-        k.starts_with("xai-") && k.len() >= 16
-    } else {
-        k.starts_with("sk-ant-") && k.len() >= 16
-    }
+    let right = match service {
+        "chatgpt" => k.starts_with("sk-") && !k.starts_with("sk-ant-"),
+        _ => k.starts_with(key_hint(service).0),
+    };
+    right && k.len() >= 16
 }
 
 /// One point Claude found in a note.
@@ -320,8 +355,8 @@ a_faire (an action), rendez_vous (a meeting or event at a time), a_retenir (a fa
 mind), suivi (waiting on someone or following up). Return an empty list when nothing qualifies."
 }
 
-/// Asks Claude or Grok for a note's points. `today` like "2026-12-11 (jeudi)".
-/// `service` is "claude" or "grok".
+/// Asks the assistant for a note's points. `today` like "2026-12-11 (jeudi)".
+/// `service` is one of [`SERVICES`].
 pub fn ask(service: &str, api_key: &str, note: &Note, today: &str) -> Result<Vec<Point>> {
     let body = crate::mcp::redact(note);
     let schema = json!({
@@ -344,12 +379,14 @@ pub fn ask(service: &str, api_key: &str, note: &Note, today: &str) -> Result<Vec
         note.display_title().replace('"', "'"),
         body
     );
-    let parsed = if service == "grok" {
+    let parsed = if service == "grok" || service == "chatgpt" {
         let input = json!([
             {"role": "system", "content": system_prompt()},
             {"role": "user", "content": user}
         ]);
-        call_grok(api_key, input, "points", &schema, 8000)?
+        call_responses(service, api_key, input, "points", &schema, 8000)?
+    } else if service == "gemini" {
+        call_gemini(api_key, Some(system_prompt()), json!([{"text": user}]), &schema, 8000)?
     } else {
         // On a policy decline, the API retries on a suitable model itself.
         let req = json!({
@@ -408,25 +445,31 @@ fn call_json(api_key: &str, req: serde_json::Value) -> Result<Option<serde_json:
     ))
 }
 
-/// One Responses API call. None when Grok refused. `input` is the `input` array.
-fn call_grok(
+/// One Responses API call (xAI and OpenAI share its shape). None when the
+/// model refused. `input` is the `input` array.
+fn call_responses(
+    service: &str,
     api_key: &str,
     input: serde_json::Value,
     schema_name: &str,
     schema: &serde_json::Value,
     max: u64,
 ) -> Result<Option<serde_json::Value>> {
-    let req = json!({
-        "model": MODEL_GROK,
+    let gpt = service == "chatgpt";
+    let mut req = json!({
+        "model": model_for(service),
         "max_output_tokens": max,
         "input": input,
-        "text": {"format": {"type": "json_schema", "name": schema_name, "schema": schema}},
+        "text": {"format": {"type": "json_schema", "name": schema_name, "schema": schema, "strict": true}},
     });
+    if gpt {
+        req["reasoning"] = json!({"effort": "low"});
+    }
     let auth = format!("Bearer {}", api_key.trim());
     let resp = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_secs(120))
         .build()
-        .post(GROK_URL)
+        .post(if gpt { GPT_URL } else { GROK_URL })
         .set("Authorization", &auth)
         .set("content-type", "application/json")
         .send_json(req);
@@ -434,13 +477,18 @@ fn call_grok(
         Ok(r) => r.into_json()?,
         Err(ureq::Error::Status(code, r)) => {
             let body = r.into_string().unwrap_or_default();
-            bail!("{}", grok_http_error(code, &body));
+            bail!("{}", http_error(service, code, &body));
         }
         Err(e) => return Err(e.into()),
     };
-    let Some(text) = grok_text(&v)? else {
+    let Some(text) = responses_text(&v, name_of(service))? else {
         return Ok(None);
     };
+    parse_answer(&text)
+}
+
+/// The JSON in a model's text (some wrap it in a ``` fence).
+fn parse_answer(text: &str) -> Result<Option<serde_json::Value>> {
     let text = text.trim();
     let text = text
         .strip_prefix("```json")
@@ -452,15 +500,81 @@ fn call_grok(
     ))
 }
 
-/// The assistant's text. None when the answer is a refusal.
-fn grok_text(v: &serde_json::Value) -> Result<Option<String>> {
+/// One Gemini `generateContent` call. None when Gemini blocked it.
+/// `parts` are the user turn's parts (text, inline pictures).
+fn call_gemini(
+    api_key: &str,
+    system: Option<&str>,
+    parts: serde_json::Value,
+    schema: &serde_json::Value,
+    max: u64,
+) -> Result<Option<serde_json::Value>> {
+    let mut req = json!({
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "maxOutputTokens": max,
+            "responseMimeType": "application/json",
+            "responseJsonSchema": schema,
+        },
+    });
+    if let Some(s) = system {
+        req["systemInstruction"] = json!({"parts": [{"text": s}]});
+    }
+    let resp = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .post(&format!("{GEMINI_URL}/{MODEL_GEMINI}:generateContent"))
+        .set("x-goog-api-key", api_key.trim())
+        .set("content-type", "application/json")
+        .send_json(req);
+    let v: serde_json::Value = match resp {
+        Ok(r) => r.into_json()?,
+        Err(ureq::Error::Status(code, r)) => {
+            let body = r.into_string().unwrap_or_default();
+            bail!("{}", http_error("gemini", code, &body));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let Some(text) = gemini_text(&v)? else {
+        return Ok(None);
+    };
+    parse_answer(&text)
+}
+
+/// Gemini's text. None when the prompt or the answer was blocked.
+fn gemini_text(v: &serde_json::Value) -> Result<Option<String>> {
+    if v["promptFeedback"]["blockReason"].is_string() {
+        return Ok(None);
+    }
+    let c = &v["candidates"][0];
+    let text: String = c["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["thought"] != true)
+        .filter_map(|p| p["text"].as_str())
+        .collect();
+    let text = text.trim().to_string();
+    match c["finishReason"].as_str() {
+        Some("SAFETY" | "PROHIBITED_CONTENT" | "BLOCKLIST" | "SPII" | "RECITATION") if text.is_empty() => return Ok(None),
+        Some("MAX_TOKENS") => bail!("Gemini n'a pas terminé sa réponse"),
+        _ => {}
+    }
+    if text.is_empty() {
+        bail!("Gemini n'a rien répondu");
+    }
+    Ok(Some(text))
+}
+
+/// The assistant's text (Responses API). None when the answer is a refusal.
+fn responses_text(v: &serde_json::Value, name: &str) -> Result<Option<String>> {
     if v.get("id")
         .and_then(|i| i.as_str())
         .unwrap_or("")
         .is_empty()
         && let Some(msg) = v["error"]["message"].as_str().filter(|s| !s.is_empty())
     {
-        bail!("Grok : {msg}");
+        bail!("{name} : {msg}");
     }
     let mut text = String::new();
     let mut refusal = false;
@@ -486,29 +600,37 @@ fn grok_text(v: &serde_json::Value) -> Result<Option<String>> {
     let text = text.trim().to_string();
     let status = v["status"].as_str().unwrap_or("");
     if status == "failed" || (status == "incomplete" && text.is_empty()) {
-        bail!("Grok n'a pas terminé sa réponse");
+        bail!("{name} n'a pas terminé sa réponse");
     }
     if text.is_empty() {
-        bail!("Grok n'a rien répondu");
+        bail!("{name} n'a rien répondu");
     }
     Ok(Some(text))
 }
 
-fn grok_http_error(code: u16, body: &str) -> String {
+fn http_error(service: &str, code: u16, body: &str) -> String {
+    let name = name_of(service);
+    let company = match service {
+        "grok" => "xAI",
+        "chatgpt" => "OpenAI",
+        "gemini" => "Google",
+        _ => "Anthropic",
+    };
+    let low = body.to_lowercase();
     match code {
-        401 | 403 => "xAI refuse la clé Grok (Réglages)".into(),
-        429 => "trop de demandes à Grok pour l'instant".into(),
-        402 => "plus de crédit sur le compte de l'API Grok".into(),
-        400 if body.to_lowercase().contains("credit") => {
-            "plus de crédit sur le compte de l'API Grok".into()
-        }
-        _ => format!("Grok : erreur {code}"),
+        401 | 403 => format!("{company} refuse la clé {name} (Réglages)"),
+        400 if service == "gemini" && low.contains("api key") => format!("{company} refuse la clé {name} (Réglages)"),
+        429 if low.contains("quota") || low.contains("billing") => format!("plus de crédit sur le compte de l'API {name}"),
+        429 => format!("trop de demandes à {name} pour l'instant"),
+        402 => format!("plus de crédit sur le compte de l'API {name}"),
+        400 if low.contains("credit") => format!("plus de crédit sur le compte de l'API {name}"),
+        _ => format!("{name} : erreur {code}"),
     }
 }
 
 /// Words to find a photo again: what it shows, any readable text, the place.
 /// `language` is "fr" or "en". The PNG is shrunk first if large.
-/// `service` is "claude" or "grok".
+/// `service` is one of [`SERVICES`].
 pub fn describe_image(
     service: &str,
     api_key: &str,
@@ -544,7 +666,13 @@ pub fn describe_image(
          Never include passwords, codes or personal numbers.",
         note_title.replace('"', "'")
     );
-    let parsed = if service == "grok" {
+    let parsed = if service == "gemini" {
+        let parts = json!([
+            {"inlineData": {"mimeType": "image/png", "data": data}},
+            {"text": prompt}
+        ]);
+        call_gemini(api_key, None, parts, &schema, 2000)?
+    } else if service == "grok" || service == "chatgpt" {
         let input = json!([{
             "role": "user",
             "content": [
@@ -552,7 +680,7 @@ pub fn describe_image(
                 {"type": "input_text", "text": prompt}
             ]
         }]);
-        call_grok(api_key, input, "mots", &schema, 2000)?
+        call_responses(service, api_key, input, "mots", &schema, 2000)?
     } else {
         let req = json!({
             "model": MODEL,
@@ -641,6 +769,28 @@ mod tests {
         assert!(!key_ok("claude", "xai-abcdefghijklmnopqrst"));
         assert_eq!(model_for("grok"), MODEL_GROK);
         assert_eq!(model_for("claude"), MODEL);
+        // ChatGPT and Gemini, by key or by choice.
+        assert_eq!(service_of(None, Some("sk-proj-abcdefghijklmnop")), "chatgpt");
+        assert_eq!(service_of(None, Some("AIzaSyabcdefghijklmnop")), "gemini");
+        assert_eq!(service_of(Some("gemini"), None), "gemini");
+        assert_eq!(service_of(Some("autre"), None), "claude");
+        assert!(key_ok("chatgpt", "sk-proj-abcdefghijklmnop"));
+        assert!(!key_ok("chatgpt", "sk-ant-abcdefghijklmnop"));
+        assert!(key_ok("gemini", "AIzaSyabcdefghijklmnop"));
+        assert!(!key_ok("gemini", "sk-abcdefghijklmnopqrst"));
+        assert_eq!(model_for("chatgpt"), MODEL_GPT);
+        assert_eq!(model_for("gemini"), MODEL_GEMINI);
+    }
+
+    #[test]
+    fn gemini_answer() {
+        let ok = serde_json::json!({"candidates": [{"content": {"parts": [{"text": "{\"points\":[]}"}]}, "finishReason": "STOP"}]});
+        assert_eq!(gemini_text(&ok).unwrap().as_deref(), Some("{\"points\":[]}"));
+        let blocked = serde_json::json!({"promptFeedback": {"blockReason": "SAFETY"}});
+        assert_eq!(gemini_text(&blocked).unwrap(), None);
+        let cut = serde_json::json!({"candidates": [{"content": {"parts": [{"text": "{"}]}, "finishReason": "MAX_TOKENS"}]});
+        assert!(gemini_text(&cut).is_err());
+        assert_eq!(parse_answer("```json\n{\"a\":1}\n```").unwrap(), Some(serde_json::json!({"a": 1})));
     }
 
     #[test]
@@ -650,14 +800,14 @@ mod tests {
             "status": "completed",
             "output": [{"type": "message", "content": [{"type": "output_text", "text": "{\"points\":[]}"}]}]
         });
-        assert_eq!(grok_text(&ok).unwrap().as_deref(), Some("{\"points\":[]}"));
+        assert_eq!(responses_text(&ok, "Grok").unwrap().as_deref(), Some("{\"points\":[]}"));
         let refused = serde_json::json!({
             "id": "resp_2",
             "status": "completed",
             "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}]
         });
-        assert_eq!(grok_text(&refused).unwrap(), None);
+        assert_eq!(responses_text(&refused, "Grok").unwrap(), None);
         let failed = serde_json::json!({"id": "resp_3", "status": "failed", "output": []});
-        assert!(grok_text(&failed).is_err());
+        assert!(responses_text(&failed, "Grok").is_err());
     }
 }

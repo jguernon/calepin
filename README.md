@@ -29,10 +29,12 @@ Overview page and downloads: https://jonathanguernon.net/calepin/
   blurred pill (Copy keeps working).
 - **Pictures**: paste a screenshot and scribble on it; all pictures in Photos.
 - **Timeline**: every note by month and day.
-- **✨ (optional)**: with your own Claude or Grok API key, the assistant reads
-  the open note and lights up when there are appointments or promises to remember.
-- **MCP connector**: `calepin mcp` lets Claude (Desktop or Code) and Grok (the
-  command line) search, read, write and tick your notes and tasks.
+- **✨ (optional)**: with your own Claude, ChatGPT, Gemini or Grok API key, the
+  assistant reads the open note and lights up when there are appointments or
+  promises to remember.
+- **MCP connector**: `calepin mcp` lets Claude (Desktop or Code), Grok, Codex
+  (ChatGPT), the Gemini command line and Antigravity search, read, write and
+  tick your notes and tasks.
 - **Import**: Standard Notes, Google Keep, Evernote, Simplenote, Obsidian,
   Joplin, Bear, Notion, Notesnook, Markdown folders. Re-importing never
   duplicates.

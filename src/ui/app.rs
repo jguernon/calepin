@@ -168,7 +168,7 @@ pub struct Calepin {
     claude: calepin::claude_link::Status,
     lang: String,
 
-    // Assistant (src/ui/ai.rs): "claude" or "grok", chosen before the key is saved.
+    // Assistant (src/ui/ai.rs): one of remember::SERVICES, chosen before the key is saved.
     api_key_input: Entity<InputState>,
     ia_choice: String,
     points: HashMap<String, Vec<calepin::remember::Point>>,
@@ -335,7 +335,7 @@ impl Calepin {
         });
         relay_input.update(cx, |s, cx| s.set_value(peers, window, cx));
         let join_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Code à 6 chiffres", "6-digit code")));
-        let api_key_input = cx.new(|cx| InputState::new(window, cx).placeholder("sk-ant-… ou xai-…").masked(true));
+        let api_key_input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Clé API", "API key")).masked(true));
         let ia_choice = calepin::remember::service_of(
             store.meta("ia_service").as_deref(),
             store.meta("ia_api_key").or_else(|| store.meta("claude_api_key")).as_deref(),
@@ -645,7 +645,7 @@ impl Calepin {
         }
     }
 
-    /// The very first launch: connect the MCP server to Claude and Grok.
+    /// The very first launch: connect the MCP server to every assistant found.
     fn first_run_link(&mut self) {
         // CALEPIN_NO_LINK: test runs must not register a build-folder path.
         if self.store.meta("claude_linked").is_none() && std::env::var_os("CALEPIN_NO_LINK").is_none() && sandbox_mcp().is_none() {
@@ -3019,17 +3019,19 @@ impl Calepin {
         });
         let claude_cmd = format!("claude mcp add --scope user calepin -- {server}");
         let grok_cmd = format!("grok mcp add --scope user calepin -- {server}");
+        let codex_cmd = format!("codex mcp add calepin -- {server}");
+        let gemini_cmd = format!("gemini mcp add --scope user calepin {server}");
         let mcp = card(tr("Connecteur MCP", "MCP connector"))
             .child(note(tr(
-                "Calepin inclut son propre serveur MCP : Claude (Desktop, Code) et Grok (ligne de commande) peuvent chercher, lire, créer et modifier tes notes et tes tâches.",
-                "Calepin ships its own MCP server: Claude (Desktop, Code) and Grok (the command line) can search, read, create and edit your notes and tasks.",
+                "Calepin inclut son propre serveur MCP : Claude (Desktop, Code), Grok, ChatGPT (Codex) et Gemini (ligne de commande, Antigravity) peuvent chercher, lire, créer et modifier tes notes et tes tâches.",
+                "Calepin ships its own MCP server: Claude (Desktop, Code), Grok, ChatGPT (Codex) and Gemini (command line, Antigravity) can search, read, create and edit your notes and tasks.",
             ).into()))
             .when(packaged, |d| d.child(note(tr(
-                "Dans un terminal, une fois : la première commande pour Claude Code, la seconde pour Grok. Pour Claude Desktop, ajoute un serveur MCP avec la commande qui suit le -- de la première.",
-                "In a terminal, once: the first command for Claude Code, the second for Grok. For Claude Desktop, add an MCP server with the command after the -- of the first.",
+                "Dans un terminal, une fois, la commande de chaque outil que tu utilises (Claude Code, Grok, Codex, Gemini). Pour Claude Desktop ou Antigravity, ajoute un serveur MCP avec la commande qui suit le -- de la première.",
+                "In a terminal, once, the command of each tool you use (Claude Code, Grok, Codex, Gemini). For Claude Desktop or Antigravity, add an MCP server with the command after the -- of the first.",
             ).into())))
             .when(!packaged, |d| {
-                d.child(div().flex().flex_wrap().gap(px(16.)).child(dot(st.desktop, "Claude Desktop")).child(dot(st.code, "Claude Code")).child(dot(st.grok, "Grok")))
+                d.child(div().flex().flex_wrap().gap(px(16.)).child(dot(st.desktop, "Claude Desktop")).child(dot(st.code, "Claude Code")).child(dot(st.grok, "Grok")).child(dot(st.codex, "Codex (ChatGPT)")).child(dot(st.gemini, "Gemini")))
             })
             .child(
                 div()
@@ -3043,12 +3045,14 @@ impl Calepin {
                         cx.notify();
                     }))))
                     .child(button("copier-cmd", tr("Copier les commandes", "Copy the commands"), false).on_click({
-                        let cmd = format!("{claude_cmd}\n{grok_cmd}");
+                        let cmd = format!("{claude_cmd}\n{grok_cmd}\n{codex_cmd}\n{gemini_cmd}");
                         cx.listener(move |this, _, _, cx| this.copy(&cmd, tr("Commandes", "Commands"), cx))
                     })),
             )
             .child(note(claude_cmd))
             .child(note(grok_cmd))
+            .child(note(codex_cmd))
+            .child(note(gemini_cmd))
             .when(cfg!(target_os = "linux"), |d| d.child({
                 // Open at login: Calepin is there for Claude (and syncing) all day.
                 let on = autostart_path().is_some_and(|p| p.exists());
@@ -3176,34 +3180,29 @@ impl Calepin {
         }
 
         let key_set = self.api_key().is_some();
-        let grok = self.ia_choice == "grok";
+        let choice = self.ia_choice.clone();
         let saved = self.ia_service();
-        let saved_name = if saved == "grok" { "Grok" } else { "Claude" };
+        let saved_name = calepin::remember::name_of(&saved);
+        let (prefix, site) = calepin::remember::key_hint(&choice);
+        let choice_name = calepin::remember::name_of(&choice);
         let ai_error = self.ai_error.clone();
         let api = card(tr("Assistant (facultatif)", "Assistant (optional)"))
             .child(note(tr(
-                "Choisis Claude ou Grok, puis colle ta clé. L'assistant lit la note ouverte et fait briller le bouton ✨ quand il y a des choses à retenir (rendez-vous, promesses, dates). Les mots de passe confirmés sont masqués avant l'envoi.",
-                "Choose Claude or Grok, then paste your key. The assistant reads the open note and lights the ✨ button when there are things to remember (appointments, promises, dates). Confirmed passwords are masked before sending.",
+                "Choisis Claude, ChatGPT, Gemini ou Grok, puis colle ta clé. L'assistant lit la note ouverte et fait briller le bouton ✨ quand il y a des choses à retenir (rendez-vous, promesses, dates). Les mots de passe confirmés sont masqués avant l'envoi.",
+                "Choose Claude, ChatGPT, Gemini or Grok, then paste your key. The assistant reads the open note and lights the ✨ button when there are things to remember (appointments, promises, dates). Confirmed passwords are masked before sending.",
             ).into()))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(button("ia-claude", if grok { "Claude" } else { "● Claude" }, !grok).on_click(cx.listener(|this, _, _, cx| {
-                        this.ia_choice = "claude".into();
-                        cx.notify();
-                    })))
-                    .child(button("ia-grok", if grok { "● Grok" } else { "Grok" }, grok).on_click(cx.listener(|this, _, _, cx| {
-                        this.ia_choice = "grok".into();
-                        cx.notify();
-                    }))),
-            )
-            .child(note(if grok {
-                tr("La clé Grok commence par xai- (console.x.ai).", "A Grok key starts with xai- (console.x.ai).").into()
-            } else {
-                tr("La clé Claude commence par sk-ant- (console.anthropic.com).", "A Claude key starts with sk-ant- (console.anthropic.com).").into()
-            }))
+            .child(div().flex().flex_wrap().gap(px(8.)).children(calepin::remember::SERVICES.map(|s| {
+                let on = choice == s;
+                let name = calepin::remember::name_of(s);
+                button(SharedString::from(format!("ia-{s}")), if on { format!("● {name}") } else { name.to_string() }, on).on_click(cx.listener(move |this, _, _, cx| {
+                    this.ia_choice = s.into();
+                    cx.notify();
+                }))
+            })))
+            .child(note(trs(
+                format!("La clé {choice_name} commence par {prefix} ({site})."),
+                format!("A {choice_name} key starts with {prefix} ({site})."),
+            )))
             .child(
                 div()
                     .flex()
@@ -3218,11 +3217,8 @@ impl Calepin {
                             let _ = this.store.set_meta("claude_api_key", "");
                             this.toast(tr("Clé retirée", "Key removed"));
                         } else if !calepin::remember::key_ok(&service, &k) {
-                            this.toast(if service == "grok" {
-                                tr("La clé Grok commence par xai-", "A Grok key starts with xai-")
-                            } else {
-                                tr("La clé Claude commence par sk-ant-", "A Claude key starts with sk-ant-")
-                            });
+                            let (name, prefix) = (calepin::remember::name_of(&service), calepin::remember::key_hint(&service).0);
+                            this.toast(trs(format!("La clé {name} commence par {prefix}"), format!("A {name} key starts with {prefix}")));
                             cx.notify();
                             return;
                         } else {

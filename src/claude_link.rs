@@ -1,5 +1,6 @@
 //! Registers Calepin's MCP server (`calepin mcp`) with Claude Desktop,
-//! Claude Code and the Grok command line, so they can read and edit notes
+//! Claude Code, the Grok command line, Codex (ChatGPT's command line), the
+//! Gemini command line and Antigravity, so they can read and edit notes
 //! without any setup.
 //!
 //! Only the `calepin` entry is ever written; other servers are untouched.
@@ -42,6 +43,8 @@ pub struct Status {
     pub desktop: bool,
     pub code: bool,
     pub grok: bool,
+    pub codex: bool,
+    pub gemini: bool,
 }
 
 pub fn status() -> Status {
@@ -50,6 +53,8 @@ pub fn status() -> Status {
         desktop: desktop_config().is_some_and(|p| entry_ok(&read_json(&p), &exe)),
         code: code_config().is_some_and(|p| entry_ok(&read_json(&p), &exe)),
         grok: grok_config().is_some_and(|p| grok_entry_ok(&read_text(&p), &exe)),
+        codex: codex_config().is_some_and(|p| grok_entry_ok(&read_text(&p), &exe)),
+        gemini: [gemini_config(), antigravity_config()].into_iter().flatten().any(|p| entry_ok(&read_json(&p), &exe)),
     }
 }
 
@@ -151,11 +156,82 @@ pub fn link_grok() -> Result<bool> {
     Ok(true)
 }
 
+fn codex_config() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".codex").join("config.toml"))
+}
+
+fn gemini_config() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".gemini").join("settings.json"))
+}
+
+/// Antigravity (Google's app, which took over from the Gemini CLI for many).
+fn antigravity_config() -> Option<PathBuf> {
+    Some(dirs::home_dir()?.join(".gemini").join("antigravity").join("mcp_config.json"))
+}
+
+/// Adds the server to Codex (`~/.codex/config.toml`, same table as Grok's)
+/// through its CLI. `Ok(false)` when `codex` is not installed.
+pub fn link_codex() -> Result<bool> {
+    let exe = exe()?;
+    if codex_config().is_some_and(|p| grok_entry_ok(&read_text(&p), &exe)) {
+        return Ok(true);
+    }
+    let Some(codex) = which("codex") else { return Ok(false) };
+    let _ = std::process::Command::new(&codex).args(["mcp", "remove", SERVER_NAME]).output();
+    let out = std::process::Command::new(&codex)
+        .args(["mcp", "add", SERVER_NAME, "--", &exe, "mcp"])
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(true)
+}
+
+/// Adds the server to the Gemini CLI (through its CLI, user scope) and to
+/// Antigravity (its `mcp_config.json`, written like Claude Desktop's).
+/// `Ok(false)` when neither is installed.
+pub fn link_gemini() -> Result<bool> {
+    let exe = exe()?;
+    let mut done = false;
+    if let Some(p) = antigravity_config().filter(|p| p.parent().is_some_and(|d| d.is_dir())) {
+        let mut cfg = read_json(&p);
+        if !entry_ok(&cfg, &exe) {
+            if !cfg.is_object() {
+                cfg = json!({});
+            }
+            if !cfg["mcpServers"].is_object() {
+                cfg["mcpServers"] = json!({});
+            }
+            cfg["mcpServers"][SERVER_NAME] = json!({"command": exe, "args": ["mcp"]});
+            let tmp = p.with_extension("json.calepin-tmp");
+            std::fs::write(&tmp, serde_json::to_string_pretty(&cfg)?)?;
+            std::fs::rename(&tmp, &p)?;
+        }
+        done = true;
+    }
+    if gemini_config().is_some_and(|p| entry_ok(&read_json(&p), &exe)) {
+        return Ok(true);
+    }
+    let Some(gemini) = which("gemini") else { return Ok(done) };
+    let _ = std::process::Command::new(&gemini).args(["mcp", "remove", "--scope", "user", SERVER_NAME]).output();
+    let out = std::process::Command::new(&gemini)
+        .args(["mcp", "add", "--scope", "user", SERVER_NAME, &exe, "mcp"])
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(true)
+}
+
 fn which(cmd: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if let Some(h) = dirs::home_dir() {
         dirs.push(h.join(".local/bin"));
         dirs.push(h.join(".claude/local"));
+        // npm installs under nvm (the Gemini CLI, Codex), not on an app's PATH.
+        if let Ok(rd) = std::fs::read_dir(h.join(".nvm/versions/node")) {
+            dirs.extend(rd.flatten().map(|e| e.path().join("bin")));
+        }
     }
     // macOS: an app opened from Finder only has /usr/bin:/bin:/usr/sbin:/sbin.
     #[cfg(target_os = "macos")]
@@ -171,7 +247,7 @@ fn which(cmd: &str) -> Option<PathBuf> {
     dirs.into_iter().flat_map(|d| names.clone().map(|n| d.join(n))).find(|p| p.is_file())
 }
 
-/// Links Claude and Grok; returns human-readable results (bilingual).
+/// Links every assistant found; returns human-readable results (bilingual).
 pub fn link_all() -> Vec<String> {
     use crate::i18n::trs;
     let mut msgs = Vec::new();
@@ -188,6 +264,16 @@ pub fn link_all() -> Vec<String> {
         Ok(true) => msgs.push(trs("Grok : branché".into(), "Grok: connected".into())),
         Ok(false) => msgs.push(trs("Grok : pas installé".into(), "Grok: not installed".into())),
         Err(e) => msgs.push(trs(format!("Grok : {e}"), format!("Grok: {e}"))),
+    }
+    match link_codex() {
+        Ok(true) => msgs.push(trs("Codex (ChatGPT) : branché".into(), "Codex (ChatGPT): connected".into())),
+        Ok(false) => msgs.push(trs("Codex (ChatGPT) : pas installé".into(), "Codex (ChatGPT): not installed".into())),
+        Err(e) => msgs.push(trs(format!("Codex : {e}"), format!("Codex: {e}"))),
+    }
+    match link_gemini() {
+        Ok(true) => msgs.push(trs("Gemini : branché".into(), "Gemini: connected".into())),
+        Ok(false) => msgs.push(trs("Gemini : pas installé".into(), "Gemini: not installed".into())),
+        Err(e) => msgs.push(trs(format!("Gemini : {e}"), format!("Gemini: {e}"))),
     }
     msgs
 }

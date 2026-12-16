@@ -59,13 +59,13 @@ impl Calepin {
             .or_else(|| self.store.meta("claude_api_key").filter(|k| !k.trim().is_empty()))
     }
 
-    /// "claude" or "grok", from the saved choice (an old `xai-` key counts as Grok).
+    /// One of `remember::SERVICES`, from the saved choice (else the key's prefix).
     pub(super) fn ia_service(&self) -> String {
         calepin::remember::service_of(self.store.meta("ia_service").as_deref(), self.api_key().as_deref()).to_string()
     }
 
     pub(super) fn assistant_name(&self) -> &'static str {
-        if self.ia_service() == "grok" { "Grok" } else { "Claude" }
+        calepin::remember::name_of(&self.ia_service())
     }
 
     /// The open note's points not done and not put off.
