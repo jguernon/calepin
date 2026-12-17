@@ -37,12 +37,11 @@ only native library (`libandroidx.graphics.path.so`) is 16 KB-aligned.
      step 1 (Google account you keep for life, « Yourself » account type,
      developer name « Jonathan Guernon », US$25, ID verification, Play
      Console app on the phone for device verification).
-2. Check that the **privacy policy pages are online** (being written):
-   <https://jonathanguernon.net/calepin/confidentialite.html> and
-   <https://jonathanguernon.net/calepin/privacy.html>. On December 11, 2026
-   they still answered 404, and `https://jonathanguernon.net/calepin/` too.
-   Google checks the URL when you submit. What the policy must say so it
-   matches the Data safety form: `FORMULAIRES.md` § 1.
+2. Verify that <https://jguernon.github.io/calepin/privacy.html> serves
+   the current Android policy without login or JavaScript. Compare its body
+   with `docs/privacy.html`, published from main via GitHub Pages.
+   Check the same URL in Settings → About → Privacy policy and Play Console
+   → App content → Privacy policy. Review Data safety in `FORMULAIRES.md`.
 3. Have ready: the public **contact email** for the listing.
 
 ## Step 1: create the app (10 min)

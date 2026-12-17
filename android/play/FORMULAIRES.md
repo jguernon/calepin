@@ -41,11 +41,10 @@ What the answers rest on, checked in the code and in the built AAB
 
 ## 1. Privacy policy
 
-URL: `https://jonathanguernon.net/calepin/privacy.html` (English only: Google rejected the bilingual French page as « not a valid privacy policy page », Dec 14, 2026)
-(English: `privacy.html`; Play takes one URL, so the French page should
-link to the English one).
+Google Play and Android Settings → About use <https://jguernon.github.io/calepin/privacy.html>.
+The source is `docs/privacy.html`. Keep the Android policy independent of the desktop site.
 
-The page is being written by someone else. For Google, it must be public,
+For Google, it must be public,
 not a PDF, reachable without login, name the developer (Jonathan Guernon)
 and give a privacy contact (email). And it must **match the Data safety
 form** (§ 2), which says « no data collected ». What the page needs to say,

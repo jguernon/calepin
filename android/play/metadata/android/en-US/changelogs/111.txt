@@ -1,0 +1,2 @@
+• You can now open the privacy policy in Settings → About.
+• When two devices edit the same note in the same millisecond, they now agree on which version to keep during sync. Update Calepin on all your devices.

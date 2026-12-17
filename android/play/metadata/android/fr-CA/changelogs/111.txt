@@ -1,0 +1,2 @@
+• La politique de confidentialité est accessible dans Réglages → À propos.
+• Si deux appareils modifient la même note à la même milliseconde, ils choisissent désormais la même version lors de la synchronisation. Mets Calepin à jour sur tous tes appareils.

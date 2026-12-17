@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -98,6 +99,7 @@ private fun adressesLocales(): List<String> = runCatching {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EcranReglages() {
+    val uriHandler = LocalUriHandler.current
     val ctx = LocalContext.current
     // Settings follow the store (sync code, peers): re-read on every change.
     @Suppress("UNUSED_VARIABLE") val v = Depot.version
@@ -217,6 +219,15 @@ fun EcranReglages() {
         TitreGroupe(t("À propos"))
         Groupe {
             ChoixRangee(Icones.info, "Calepin ${BuildConfig.VERSION_NAME}", t("Par Jonathan Guernon"), false) {}
+            HorizontalDivider(Modifier.padding(start = 52.dp), color = P.traitFin)
+            ChoixRangee(Icones.info, t("Politique de confidentialité"), t("Ouvrir dans le navigateur"), false) {
+                val url = "https://jguernon.github.io/calepin/privacy.html"
+                try {
+                    uriHandler.openUri(url)
+                } catch (_: IllegalArgumentException) {
+                    Depot.annoncer(url)
+                }
+            }
         }
         // The page goes on behind the bottom bar: room to read its end above it.
         Spacer(Modifier.height(170.dp))

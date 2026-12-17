@@ -85,6 +85,8 @@ private val ANGLAIS: Map<String, String> = mapOf(
     "Annuler" to "Cancel",
     "Appareil jumelé : synchro en cours" to "Device paired: syncing",
     "À propos" to "About",
+    "Politique de confidentialité" to "Privacy policy",
+    "Ouvrir dans le navigateur" to "Open in browser",
     "Arrêter" to "Stop",
     "Aucun compte, aucun serveur : tes notes restent sur tes appareils et se synchronisent directement entre eux, chiffrées de bout en bout. Un code relie tes appareils." to "No account, no server: your notes stay on your devices and sync directly between them, end-to-end encrypted. A code links your devices.",
     "Aucun dossier" to "No folder",
