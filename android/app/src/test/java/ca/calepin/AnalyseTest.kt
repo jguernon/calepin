@@ -7,6 +7,17 @@ import org.junit.Test
 /** The desktop's src/analysis.rs tests, ported. */
 class AnalyseTest {
     @Test
+    fun conflitSimultane() {
+        val a = Note("id", body = "Ｚ", created = 1, modified = 2)
+        val b = a.copy(body = "😀")
+        assertTrue(b.prioritaireSur(a))
+        assertTrue(!a.prioritaireSur(b))
+        assertTrue(!b.prioritaireSur(b))
+        assertTrue(a.copy(deleted = true).prioritaireSur(b))
+        assertTrue(a.copy(modified = 3).prioritaireSur(b))
+    }
+
+    @Test
     fun hashtags() {
         val t = "# Titre\nVoir #projet et #Épicerie, pas #123 ni a#b ni #fff-\nhttp://x.com/#frag"
         assertEquals(listOf("fff", "projet", "épicerie"), Analyse.hashtags(t))

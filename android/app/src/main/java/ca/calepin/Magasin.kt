@@ -122,7 +122,7 @@ class Magasin(contexte: Context, val dossier: File = File(contexte.filesDir, "ca
     /** Applies a note from another device if it is newer (last write wins). */
     fun fusionnerNote(n: Note): Boolean = synchronized(verrou) {
         val local = note(n.id)
-        if (local != null && local.modified >= n.modified) return false
+        if (local != null && !n.prioritaireSur(local)) return false
         poserNote(n)
         true
     }

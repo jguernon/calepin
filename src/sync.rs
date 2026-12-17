@@ -221,8 +221,7 @@ pub fn set_manual_peers(store: &Store, peers: &[String]) -> Result<()> {
 
 /// The records written here after `since`, sealed, one page.
 fn changes(store: &Store, v: &Vault, since: i64) -> Result<(Vec<Record>, bool)> {
-    let notes = store.notes_rev_since(since, PAGE)?;
-    let images = store.images_rev_since(since, PAGE)?;
+    let (notes, images) = store.changes_since(since, PAGE)?;
     // Merge both lists by revision.
     let mut all: Vec<(i64, Payload)> = notes.into_iter().map(|(r, n)| (r, Payload::Note { note: n })).collect();
     for (r, i) in images {

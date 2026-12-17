@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.10" date="2026-12-17">
+      <description>
+        <p>Calepin retries failed saves, keeps a draft when another device changes the open note, and saves all sections together when splitting a note.</p>
+        <p xml:lang="fr">Calepin réessaie les enregistrements échoués, conserve le brouillon si un autre appareil modifie la note ouverte et enregistre toutes les sections ensemble lors du découpage.</p>
+      </description>
+    </release>
     <release version="0.1.9" date="2026-12-16">
       <description>
         <p>At the top of a note, the scissors split it by topic, or turn the selected passage into a note of its own.</p>

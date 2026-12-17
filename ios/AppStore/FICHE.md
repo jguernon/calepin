@@ -174,6 +174,20 @@ Source code: github.com/jguernon/calepin
 feature listed here did not make it into 0.1.0, remove its line; guideline
 2.3.1 rejects descriptions that promise absent features.)
 
+## What's New (version 0.1.10)
+
+FR:
+
+```
+• Si deux appareils modifient la même note à la même milliseconde, ils choisissent désormais la même version lors de la synchronisation. Mets Calepin à jour sur tous tes appareils.
+```
+
+EN:
+
+```
+• When two devices edit the same note in the same millisecond, they now agree on which version to keep during sync. Update Calepin on all your devices.
+```
+
 ## What's New (version 0.1.9)
 
 FR:

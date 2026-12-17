@@ -63,10 +63,10 @@ impl Calepin {
     pub(super) fn close_loop(&mut self, note_id: &str, line: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.as_deref() == Some(note_id) {
             let body = self.editor_body(cx);
-            self.replace_body(analysis::close_loop(&body, line), window, cx);
+            if !self.replace_body(analysis::close_loop(&body, line), window, cx) { return; }
         } else if let Some(mut n) = self.store.note(note_id).ok().flatten() {
             n.body = analysis::close_loop(&n.body, line);
-            let _ = self.store.save_note(&mut n);
+            if !self.persist(&mut n, cx) { return; }
             self.kick_sync();
         }
         self.reload(cx);

@@ -170,7 +170,7 @@ final class Magasin: @unchecked Sendable {
     func fusionnerNote(_ n: Note) -> Bool {
         verrou.lock()
         defer { verrou.unlock() }
-        if let local = note(n.id), local.modified >= n.modified { return false }
+        if let local = note(n.id), !n.prioritaireSur(local) { return false }
         poserNote(n)
         return true
     }

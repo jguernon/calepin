@@ -28,6 +28,38 @@ data class Note(
     /** "Not a password": never asked again. */
     val secretsNo: List<String> = emptyList(),
 ) {
+    // Same order as Note::wins_over in Rust. UTF-16 order differs for emoji.
+    fun prioritaireSur(other: Note): Boolean {
+        fun texte(a: String, b: String): Int {
+            var i = 0
+            while (i < minOf(a.length, b.length)) {
+                val c = a.codePointAt(i)
+                val d = b.codePointAt(i)
+                if (c != d) return c.compareTo(d)
+                i += Character.charCount(c)
+            }
+            return a.length.compareTo(b.length)
+        }
+        fun liste(a: List<String>, b: List<String>): Int {
+            for (i in 0 until minOf(a.size, b.size)) {
+                val cmp = texte(a[i], b[i])
+                if (cmp != 0) return cmp
+            }
+            return a.size.compareTo(b.size)
+        }
+        if (modified != other.modified) return modified > other.modified
+        if (purged != other.purged) return purged
+        if (deleted != other.deleted) return deleted
+        if (created != other.created) return created > other.created
+        if (title != other.title) return texte(title, other.title) > 0
+        if (body != other.body) return texte(body, other.body) > 0
+        if (folder != other.folder) return texte(folder, other.folder) > 0
+        if (pinned != other.pinned) return pinned
+        if (source != other.source) return texte(source, other.source) > 0
+        if (secretsYes != other.secretsYes) return liste(secretsYes, other.secretsYes) > 0
+        return liste(secretsNo, other.secretsNo) > 0
+    }
+
     val titreAffiche: String get() = Analyse.titreAffiche(title, body)
 
     companion object {

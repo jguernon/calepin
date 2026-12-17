@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 /// Milliseconds since the Unix epoch.
@@ -60,6 +60,21 @@ pub struct Note {
 }
 
 impl Note {
+    // Keep this order in sync with Modeles.kt and Modeles.swift. Strings
+    // compare by unsigned UTF-8 bytes, independent of the device locale.
+    fn wins_over(&self, other: &Self) -> bool {
+        let key = |n: &Self| (n.modified, n.purged, n.deleted, n.created);
+        key(self).cmp(&key(other))
+            .then_with(|| self.title.cmp(&other.title))
+            .then_with(|| self.body.cmp(&other.body))
+            .then_with(|| self.folder.cmp(&other.folder))
+            .then_with(|| self.pinned.cmp(&other.pinned))
+            .then_with(|| self.source.cmp(&other.source))
+            .then_with(|| self.secrets.yes.cmp(&other.secrets.yes))
+            .then_with(|| self.secrets.no.cmp(&other.secrets.no))
+            .is_gt()
+    }
+
     pub fn new(title: &str, body: &str, folder: &str) -> Self {
         let t = now_ms();
         Note {
@@ -266,6 +281,17 @@ impl Store {
 
     /// Writes a note as is (timestamps untouched): imports and sync.
     pub fn put_note(&self, n: &Note) -> Result<()> {
+        let tx = self.begin_write()?;
+        self.write_note(n)?;
+        Ok(tx.commit()?)
+    }
+
+    fn begin_write(&self) -> Result<Transaction<'_>> {
+        Ok(Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?)
+    }
+
+    // Caller holds the write transaction, including revision allocation.
+    fn write_note(&self, n: &Note) -> Result<()> {
         let rev = self.next_rev()?;
         self.conn.execute(
             "INSERT INTO notes(id,title,body,folder,created,modified,deleted,pinned,source,secrets)
@@ -297,6 +323,15 @@ impl Store {
         Ok(r)
     }
 
+    /// Both lists must see the same snapshot, since they share one sync cursor.
+    pub fn changes_since(&self, since: i64, limit: usize) -> Result<(Vec<(i64, Note)>, Vec<(i64, ImageInfo)>)> {
+        let tx = self.conn.unchecked_transaction()?;
+        let notes = self.notes_rev_since(since, limit)?;
+        let images = self.images_rev_since(since, limit)?;
+        tx.commit()?;
+        Ok((notes, images))
+    }
+
     /// Notes written here after revision `since` (sync), oldest first.
     pub fn notes_rev_since(&self, since: i64, limit: usize) -> Result<Vec<(i64, Note)>> {
         let mut st = self.conn.prepare(&format!("SELECT rev,{NOTE_COLS} FROM notes WHERE rev>?1 ORDER BY rev LIMIT ?2"))?;
@@ -321,19 +356,60 @@ impl Store {
 
     /// Saves a local edit: bumps `modified`.
     pub fn save_note(&self, n: &mut Note) -> Result<()> {
-        n.modified = now_ms().max(n.modified + 1);
-        self.put_note(n)
+        let previous = n.modified;
+        n.modified = now_ms().max(previous.checked_add(1).context("timestamp overflow")?);
+        if let Err(e) = self.put_note(n) {
+            n.modified = previous;
+            return Err(e);
+        }
+        Ok(())
     }
 
-    /// Applies a note from another device if it is newer (last write wins).
-    pub fn merge_note(&self, n: &Note) -> Result<bool> {
-        match self.note(&n.id)? {
-            Some(local) if local.modified >= n.modified => Ok(false),
+    /// Preserve a concurrent edit or deletion. A fresh id keeps the draft
+    /// accessible without restoring a tombstone or sharing an import source.
+    pub fn save_editor(&self, base: &Note, title: String, body: String) -> Result<Note> {
+        let tx = self.begin_write()?;
+        let mut note = match self.note(&base.id)? {
+            Some(n) if !n.deleted && ((n.title == base.title && n.body == base.body)
+                || (n.title == title && n.body == body)) => n,
             _ => {
-                self.put_note(n)?;
-                Ok(true)
+                let mut copy = Note::new("", "", &base.folder);
+                copy.secrets = base.secrets.clone();
+                copy
             }
+        };
+        note.title = title;
+        note.body = body;
+        note.modified = now_ms().max(note.modified.checked_add(1).context("timestamp overflow")?);
+        self.write_note(&note)?;
+        tx.commit()?;
+        Ok(note)
+    }
+
+    /// Never truncate the original unless every new section was saved.
+    pub fn split_note(&self, original: &Note, remaining: String, sections: &[Note]) -> Result<()> {
+        anyhow::ensure!(!sections.is_empty(), "empty split");
+        let tx = self.begin_write()?;
+        anyhow::ensure!(self.note(&original.id)?.as_ref() == Some(original), "note changed");
+        for section in sections {
+            anyhow::ensure!(self.note(&section.id)?.is_none(), "duplicate section");
+            self.write_note(section)?;
         }
+        let mut updated = original.clone();
+        updated.body = remaining;
+        updated.modified = now_ms().max(original.modified.checked_add(1).context("timestamp overflow")?);
+        self.write_note(&updated)?;
+        Ok(tx.commit()?)
+    }
+
+    pub fn merge_note(&self, n: &Note) -> Result<bool> {
+        let tx = self.begin_write()?;
+        if let Some(local) = self.note(&n.id)? && !n.wins_over(&local) {
+            return Ok(false);
+        }
+        self.write_note(n)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn delete_note(&self, id: &str) -> Result<()> {
@@ -451,6 +527,7 @@ impl Store {
     }
 
     pub fn put_image(&self, i: &ImageInfo) -> Result<()> {
+        let tx = self.begin_write()?;
         let rev = self.next_rev()?;
         self.conn.execute(
             "INSERT INTO images(id,note_id,created,modified,deleted,strokes,words) VALUES(?1,?2,?3,?4,?5,?6,?7)
@@ -467,6 +544,7 @@ impl Store {
             ],
         )?;
         self.conn.execute("UPDATE images SET rev=?1 WHERE id=?2", params![rev, i.id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -585,6 +663,106 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_store() -> Store {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".cache/tests").join(new_id());
+        Store::open(&dir).unwrap()
+    }
+
+    #[test]
+    fn simultaneous_edits_converge_without_rewriting_identical_notes() -> Result<()> {
+        let (a, b) = (test_store(), test_store());
+        let mut left = Note::new("", "Ｚ", "");
+        let mut right = left.clone();
+        right.body = "😀".into();
+        a.put_note(&left)?;
+        b.put_note(&right)?;
+        assert!(!b.merge_note(&left)?);
+        assert!(a.merge_note(&right)?);
+        assert_eq!(a.note(&left.id)?, b.note(&left.id)?);
+        assert!(!a.merge_note(&right)?);
+        assert_eq!(a.meta("rev").as_deref(), Some("2"));
+        left.deleted = true;
+        assert!(a.merge_note(&left)?);
+        assert!(!a.merge_note(&right)?);
+        Ok(())
+    }
+
+    #[test]
+    fn failed_save_can_be_retried_without_consuming_a_revision() -> Result<()> {
+        let s = test_store();
+        let mut n = Note::new("", "before", "");
+        s.put_note(&n)?;
+        s.conn.execute_batch("CREATE TRIGGER fail BEFORE UPDATE ON notes BEGIN SELECT RAISE(ABORT, 'full'); END;")?;
+        let modified = n.modified;
+        assert!(s.save_note(&mut n).is_err());
+        assert_eq!(n.modified, modified);
+        assert!(s.save_editor(&n, "".into(), "after".into()).is_err());
+        assert_eq!(s.note(&n.id)?, Some(n.clone()));
+        assert_eq!(s.meta("rev").as_deref(), Some("1"));
+        s.conn.execute_batch("DROP TRIGGER fail")?;
+        let saved = s.save_editor(&n, "".into(), "after".into())?;
+        assert_eq!(s.notes_rev_since(1, 10)?, vec![(2, saved)]);
+        Ok(())
+    }
+
+    #[test]
+    fn editor_preserves_concurrent_changes_and_deletions() -> Result<()> {
+        let s = test_store();
+        let base = Note::new("", "before", "");
+        s.put_note(&base)?;
+        let remote = s.save_editor(&base, "".into(), "remote".into())?;
+        let draft = s.save_editor(&base, "".into(), "local".into())?;
+        assert_ne!(draft.id, base.id);
+        assert_eq!(s.note(&base.id)?, Some(remote.clone()));
+        assert_eq!(s.note(&draft.id)?.unwrap().body, "local");
+        s.delete_note(&base.id)?;
+        let saved = s.save_editor(&remote, "".into(), "more".into())?;
+        assert_ne!(saved.id, base.id);
+        assert!(s.note(&base.id)?.unwrap().deleted);
+        assert_eq!(s.note(&saved.id)?.unwrap().body, "more");
+        Ok(())
+    }
+
+    #[test]
+    fn split_is_atomic_and_rejects_a_stale_original() -> Result<()> {
+        let s = test_store();
+        let n = Note::new("", "one two three", "");
+        s.put_note(&n)?;
+        let parts = [Note::new("", "two", ""), Note::new("", "three", "")];
+        s.conn.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON notes WHEN NEW.body='three'
+                              BEGIN SELECT RAISE(ABORT, 'full'); END;")?;
+        assert!(s.split_note(&n, "one".into(), &parts).is_err());
+        assert_eq!(s.notes()?, vec![n.clone()]);
+        assert_eq!(s.meta("rev").as_deref(), Some("1"));
+        s.conn.execute_batch("DROP TRIGGER fail")?;
+        let changed = s.save_editor(&n, "updated".into(), n.body.clone())?;
+        assert!(s.split_note(&n, "one".into(), &parts).is_err());
+        assert_eq!(s.notes()?, vec![changed.clone()]);
+        s.split_note(&changed, "one".into(), &parts)?;
+        assert_eq!(s.notes()?.len(), 3);
+        assert_eq!(s.note(&n.id)?.unwrap().body, "one");
+        assert_eq!(s.meta("rev").as_deref(), Some("5"));
+        Ok(())
+    }
+
+    #[test]
+    fn independent_connections_allocate_distinct_revisions() -> Result<()> {
+        let a = test_store();
+        let b = Store::open(a.dir())?;
+        let write = |store: &Store| -> Result<()> {
+            for _ in 0..40 {
+                store.put_note(&Note::new("", "", ""))?;
+            }
+            Ok(())
+        };
+        let writer = std::thread::spawn(move || write(&b));
+        write(&a)?;
+        writer.join().unwrap()?;
+        let (notes, _) = a.changes_since(0, 100)?;
+        assert_eq!(notes.into_iter().map(|(r, _)| r).collect::<Vec<_>>(), (1..=80).collect::<Vec<_>>());
+        Ok(())
+    }
 
     #[test]
     fn roundtrip_and_merge() {

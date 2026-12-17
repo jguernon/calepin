@@ -22,6 +22,26 @@ struct Note: Equatable, Identifiable, Hashable {
     /// "Not a password": never asked again.
     var secretsNo: [String] = []
 
+    // Same order as Note::wins_over in Rust, including non-normalized UTF-8.
+    func prioritaireSur(_ other: Note) -> Bool {
+        if modified != other.modified { return modified > other.modified }
+        if purged != other.purged { return purged }
+        if deleted != other.deleted { return deleted }
+        if created != other.created { return created > other.created }
+        for (a, b) in [(title, other.title), (body, other.body), (folder, other.folder)] {
+            if !a.utf8.elementsEqual(b.utf8) { return b.utf8.lexicographicallyPrecedes(a.utf8) }
+        }
+        if pinned != other.pinned { return pinned }
+        if !source.utf8.elementsEqual(other.source.utf8) { return other.source.utf8.lexicographicallyPrecedes(source.utf8) }
+        for (a, b) in [(secretsYes, other.secretsYes), (secretsNo, other.secretsNo)] {
+            for (x, y) in zip(a, b) {
+                if !x.utf8.elementsEqual(y.utf8) { return y.utf8.lexicographicallyPrecedes(x.utf8) }
+            }
+            if a.count != b.count { return a.count > b.count }
+        }
+        return false
+    }
+
     var titreAffiche: String { Analyse.titreAffiche(title, body) }
 
     static func nouvelle(_ titre: String = "", _ corps: String = "", _ dossier: String = "") -> Note {

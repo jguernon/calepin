@@ -2,6 +2,22 @@ import CryptoKit
 import XCTest
 @testable import Calepin
 
+final class ConflitTests: XCTestCase {
+    func testConflitSimultane() {
+        var a = Note(id: "id", body: "Ｚ", created: 1, modified: 2)
+        var b = a
+        b.body = "😀"
+        XCTAssertTrue(b.prioritaireSur(a))
+        XCTAssertFalse(a.prioritaireSur(b))
+        XCTAssertFalse(b.prioritaireSur(b))
+        a.deleted = true
+        XCTAssertTrue(a.prioritaireSur(b))
+        a.deleted = false
+        a.modified = 3
+        XCTAssertTrue(a.prioritaireSur(b))
+    }
+}
+
 /// The sync code ↔ keys derivation and the wire format must match the
 /// desktop's src/sync.rs byte for byte. The reference values come from the
 /// desktop's `Vault` code run on the fixed secret 01 02 … 0f

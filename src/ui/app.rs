@@ -114,6 +114,7 @@ pub struct Calepin {
     loops: Vec<loops::LoopItem>,
     loops_all: bool,
     selected: Option<String>,
+    editor_base: Option<Note>,
     opened_at: Instant,
 
     title: Entity<InputState>,
@@ -306,6 +307,14 @@ fn field() -> gpui::Div {
 
 impl Calepin {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let app = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            app.update(cx, |this, cx| this.save_now(cx)).unwrap_or(true)
+        });
+        cx.on_app_quit(|this, cx| {
+            let _ = this.save_now(cx);
+            async {}
+        }).detach();
         let store = Store::open_default().expect("database");
         let lang = store.meta("lang").unwrap_or_else(|| "auto".into());
         calepin::i18n::set_language(&lang);
@@ -394,8 +403,7 @@ impl Calepin {
         cx.subscribe_in(&new_task, window, |this: &mut Self, state, ev: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = ev {
                 let text = state.read(cx).value().trim().to_string();
-                if !text.is_empty() {
-                    this.add_task(&text, window, cx);
+                if !text.is_empty() && this.add_task(&text, window, cx) {
                     state.update(cx, |s, cx| s.set_value("", window, cx));
                 }
             }
@@ -415,6 +423,7 @@ impl Calepin {
             loops: Vec::new(),
             loops_all: false,
             selected: None,
+            editor_base: None,
             opened_at: Instant::now(),
             title,
             editor,
@@ -685,7 +694,7 @@ impl Calepin {
             "Bienvenue dans Calepin! #bienvenue\n\nCe qu'il fait tout seul :\n- tape # et tes hashtags se complètent\n- écris une liste n'importe comment et il propose d'en faire des tâches\n- colle une capture d'écran et gribouille dessus\n- un mot de passe dans une note? Il te demande, puis le cache\n\n- [ ] Importer mes notes Standard Notes (Réglages)\n- [ ] Brancher un autre appareil avec un code\n"
         };
         let mut n = Note::new("Calepin", body, "");
-        let _ = self.store.save_note(&mut n);
+        if !self.persist(&mut n, cx) { return; }
         self.reload(cx);
         self.open(&n.id, window, cx);
         self.view = View::Notes;
@@ -738,7 +747,7 @@ impl Calepin {
     }
 
     fn open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_now(cx);
+        if !self.save_now(cx) { return; }
         let Some(n) = self.notes.iter().find(|n| n.id == id).cloned() else { return };
         self.selected = Some(n.id.clone());
         self.reveal_secrets = false;
@@ -756,6 +765,11 @@ impl Calepin {
     }
 
     fn set_editor(&mut self, title: &str, body: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_base = self.current().cloned().map(|mut n| {
+            n.title = title.into();
+            n.body = body.into();
+            n
+        });
         self.load_text_size();
         self.loading = true;
         self.title.update(cx, |s, cx| s.set_value(title.to_string(), window, cx));
@@ -782,7 +796,7 @@ impl Calepin {
     }
 
     fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_now(cx);
+        if !self.save_now(cx) { return; }
         let folder = match &self.filter {
             Filter::Folder(f) => f.clone(),
             _ => String::new(),
@@ -792,15 +806,20 @@ impl Calepin {
             _ => String::new(),
         };
         let mut n = Note::new("", &body, &folder);
-        let _ = self.store.save_note(&mut n);
+        if !self.persist(&mut n, cx) { return; }
         self.reload(cx);
         self.open(&n.id, window, cx);
         self.editor.update(cx, |s, cx| s.focus(window, cx));
     }
 
     fn delete_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.selected.take() {
-            let _ = self.store.delete_note(&id);
+        if !self.save_now(cx) { return; }
+        if let Some(id) = self.selected.clone() {
+            if let Err(e) = self.store.delete_note(&id) {
+                self.save_error(e, cx);
+                return;
+            }
+            self.selected = None;
             self.reload(cx);
             self.set_editor("", "", window, cx);
             self.toast(tr("Note mise à la corbeille", "Note moved to trash"));
@@ -810,34 +829,70 @@ impl Calepin {
 
     /// Called on every keystroke: schedule a save, re-run the analysis.
     fn edited(&mut self, cx: &mut Context<Self>) {
+        if self.selected.is_none() { return; }
         self.dirty = true;
         self.analyze(cx);
+        self.schedule_save(SAVE_DELAY, cx);
+        cx.notify();
+    }
+
+    fn schedule_save(&mut self, delay: Duration, cx: &mut Context<Self>) {
         self.save_seq += 1;
         let seq = self.save_seq;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SAVE_DELAY).await;
+            cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |this, cx| {
-                if this.save_seq == seq {
-                    this.save_now(cx);
+                if this.save_seq == seq && this.save_now(cx) {
                     this.totals_pending = true;
                     cx.notify();
                 }
             });
-        })
-        .detach();
+        }).detach();
+    }
+
+    fn save_error(&mut self, e: anyhow::Error, cx: &mut Context<Self>) {
+        eprintln!("Calepin: {e:#}");
+        self.toast(tr("Échec de l’enregistrement", "Could not save changes"));
         cx.notify();
     }
 
-    fn save_now(&mut self, cx: &mut Context<Self>) {
-        if !self.dirty {
-            return;
+    fn persist(&mut self, n: &mut Note, cx: &mut Context<Self>) -> bool {
+        if let Err(e) = self.store.save_note(n) {
+            self.save_error(e, cx);
+            return false;
         }
+        true
+    }
+
+    fn save_now(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.dirty {
+            return true;
+        }
+        let Some(id) = self.selected.clone() else { return false };
+        let title = self.title.read(cx).value().to_string();
+        let Some(base) = self.editor_base.as_ref().filter(|n| n.id == id) else {
+            self.save_error(anyhow::anyhow!("missing editor state"), cx);
+            return false;
+        };
+        let n = match self.store.save_editor(base, title, self.editor_body(cx)) {
+            Ok(n) => n,
+            Err(e) => {
+                self.save_error(e, cx);
+                self.schedule_save(Duration::from_secs(3), cx);
+                return false;
+            }
+        };
         self.dirty = false;
-        let Some(id) = self.selected.clone() else { return };
-        let Some(mut n) = self.store.note(&id).ok().flatten() else { return };
-        n.body = self.editor_body(cx);
-        n.title = self.title.read(cx).value().to_string();
-        let _ = self.store.save_note(&mut n);
+        self.editor_base = Some(n.clone());
+        if n.id != id {
+            self.selected = Some(n.id);
+            self.reload(cx);
+            self.toast(tr("Note modifiée ailleurs. Brouillon enregistré dans une copie.", "Note changed elsewhere. Draft saved as a copy."));
+            self.kick_sync();
+            cx.notify();
+            // Cancel the pending action (e.g. delete) on the new copy.
+            return false;
+        }
         if let Some(slot) = self.notes.iter_mut().find(|x| x.id == id) {
             *slot = n;
         }
@@ -846,6 +901,7 @@ impl Calepin {
         self.update_score(cx);
         self.kick_sync();
         self.schedule_ai(cx);
+        true
     }
 
     /// Hashtag colors, hidden passwords, and the suggestions.
@@ -916,13 +972,13 @@ impl Calepin {
         });
     }
 
-    fn replace_body(&mut self, body: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn replace_body(&mut self, body: String, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.loading = true;
         let text = self.to_editor(&body);
         self.editor.update(cx, |s, cx| s.set_value(text, window, cx));
         self.loading = false;
         self.edited(cx);
-        self.save_now(cx);
+        self.save_now(cx)
     }
 
     /// Brings the open note's totals up to date once typing pauses, changing
@@ -1057,14 +1113,14 @@ impl Calepin {
     }
 
     fn set_secret_answer(&mut self, value: &str, is_password: bool, cx: &mut Context<Self>) {
-        self.save_now(cx);
+        if !self.save_now(cx) { return; }
         let Some(id) = self.selected.clone() else { return };
         let Some(mut n) = self.store.note(&id).ok().flatten() else { return };
         let fp = secrets::fingerprint(value);
         n.secrets.yes.retain(|f| f != &fp);
         n.secrets.no.retain(|f| f != &fp);
         if is_password { n.secrets.yes.push(fp) } else { n.secrets.no.push(fp) }
-        let _ = self.store.save_note(&mut n);
+        if !self.persist(&mut n, cx) { return; }
         if let Some(slot) = self.notes.iter_mut().find(|x| x.id == id) {
             *slot = n;
         }
@@ -1080,27 +1136,39 @@ impl Calepin {
         cx.notify();
     }
 
+    fn commit_split(&mut self, cur: &Note, body: String, additions: &[Note], window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Err(e) = self.store.split_note(cur, body.clone(), additions) {
+            self.save_error(e, cx);
+            return false;
+        }
+        self.reload(cx);
+        self.set_editor(&cur.title, &body, window, cx);
+        self.totals_pending = true;
+        self.kick_sync();
+        self.schedule_ai(cx);
+        true
+    }
+
     /// Splits the open note by topic: the first section stays, the others
     /// become new notes filed where notes with the same hashtags live.
     fn split_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sections) = self.insights.split.clone() else { return };
-        self.save_now(cx);
+        if !self.save_now(cx) { return; }
         let Some(cur) = self.current().cloned() else { return };
         let body = cur.body.clone();
         let index: Vec<(String, Vec<String>)> =
             self.notes.iter().filter(|n| n.id != cur.id).map(|n| (n.folder.clone(), analysis::hashtags(&n.body))).collect();
-        let mut created = 0;
+        let mut additions = Vec::new();
         for s in sections.iter().skip(1) {
             let text = analysis::section_text(&body, &s.lines);
             let folder = analysis::folder_for_tags(&index, &s.tags).unwrap_or_else(|| cur.folder.clone());
             let mut n = Note::new(&s.title, &text, &folder);
             n.secrets = cur.secrets.clone();
-            let _ = self.store.save_note(&mut n);
-            created += 1;
+            additions.push(n);
         }
         let first = analysis::section_text(&body, &sections[0].lines);
-        self.replace_body(first, window, cx);
-        self.reload(cx);
+        let created = additions.len();
+        if !self.commit_split(&cur, first, &additions, window, cx) { return; }
         self.toast(trs(format!("{created} nouvelle(s) note(s) créée(s) et classée(s)"), format!("{created} new note(s) created and filed")));
         cx.notify();
     }
@@ -1116,7 +1184,7 @@ impl Calepin {
     /// One section leaves the open note for a note of its own, filed where
     /// notes with its hashtags live.
     fn cut_section(&mut self, sec: analysis::Section, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_now(cx);
+        if !self.save_now(cx) { return; }
         let Some(cur) = self.current().cloned() else { return };
         let body = cur.body.clone();
         let index_notes: Vec<(String, Vec<String>)> =
@@ -1125,10 +1193,8 @@ impl Calepin {
         let folder = analysis::folder_for_tags(&index_notes, &sec.tags).unwrap_or_else(|| cur.folder.clone());
         let mut n = Note::new(&sec.title, &text, &folder);
         n.secrets = cur.secrets.clone();
-        let _ = self.store.save_note(&mut n);
         let rest: Vec<&str> = body.lines().enumerate().filter(|(i, _)| !sec.lines.contains(i)).map(|(_, l)| l).collect();
-        self.replace_body(rest.join("\n").trim_end().to_string(), window, cx);
-        self.reload(cx);
+        if !self.commit_split(&cur, rest.join("\n").trim_end().to_string(), &[n], window, cx) { return; }
         let place = if folder.is_empty() { String::new() } else { format!(" ({folder})") };
         self.toast(trs(format!("« {} » est maintenant une note{place}", sec.title), format!("“{}” is now a note of its own{place}", sec.title)));
         cx.notify();
@@ -1136,17 +1202,17 @@ impl Calepin {
 
     fn convert_bullets(&mut self, run: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let body = self.editor_body(cx);
-        self.replace_body(analysis::bullets_to_tasks(&body, run), window, cx);
+        if !self.replace_body(analysis::bullets_to_tasks(&body, run), window, cx) { return; }
         self.toast(tr("Transformé en tâches", "Turned into tasks"));
     }
 
     fn toggle_task(&mut self, note_id: &str, line: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.as_deref() == Some(note_id) {
             let body = self.editor_body(cx);
-            self.replace_body(analysis::toggle_task(&body, line), window, cx);
+            if !self.replace_body(analysis::toggle_task(&body, line), window, cx) { return; }
         } else if let Some(mut n) = self.store.note(note_id).ok().flatten() {
             n.body = analysis::toggle_task(&n.body, line);
-            let _ = self.store.save_note(&mut n);
+            if !self.persist(&mut n, cx) { return; }
             self.kick_sync();
         }
         self.reload(cx);
@@ -1161,14 +1227,14 @@ impl Calepin {
             if moved == body {
                 return;
             }
-            self.replace_body(moved, window, cx);
+            if !self.replace_body(moved, window, cx) { return; }
         } else if let Some(mut n) = self.store.note(note_id).ok().flatten() {
             let moved = analysis::task_to_bottom(&n.body, line);
             if moved == n.body {
                 return;
             }
             n.body = moved;
-            let _ = self.store.save_note(&mut n);
+            if !self.persist(&mut n, cx) { return; }
             self.kick_sync();
         }
         self.reload(cx);
@@ -1182,10 +1248,10 @@ impl Calepin {
         };
         if self.selected.as_deref() == Some(note_id) {
             let body = self.editor_body(cx);
-            self.replace_body(all_done(&body), window, cx);
+            if !self.replace_body(all_done(&body), window, cx) { return; }
         } else if let Some(mut n) = self.store.note(note_id).ok().flatten() {
             n.body = all_done(&n.body);
-            let _ = self.store.save_note(&mut n);
+            if !self.persist(&mut n, cx) { return; }
             self.kick_sync();
         }
         self.toast(tr("Toutes les tâches sont faites", "All tasks done"));
@@ -1193,19 +1259,26 @@ impl Calepin {
         cx.notify();
     }
 
-    fn add_task(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.save_now(cx);
-        let Ok(mut n) = calepin::mcp::tasks_note(&self.store) else { return };
+    fn add_task(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.save_now(cx) { return false; }
+        let mut n = match calepin::mcp::tasks_note(&self.store) {
+            Ok(n) => n,
+            Err(e) => {
+                self.save_error(e, cx);
+                return false;
+            }
+        };
         if !n.body.is_empty() && !n.body.ends_with('\n') {
             n.body.push('\n');
         }
         n.body.push_str(&format!("- [ ] {text}"));
-        let _ = self.store.save_note(&mut n);
+        if !self.persist(&mut n, cx) { return false; }
         self.reload(cx);
         if self.selected.as_deref() == Some(n.id.as_str()) {
             self.set_editor(&n.title, &n.body, window, cx);
         }
         self.kick_sync();
+        true
     }
 
     // ---------------------------------------------------------- images
@@ -1512,7 +1585,7 @@ impl Calepin {
             .child(if in_note {
                 square("retour", "chevron-left")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.save_now(cx);
+                        if !this.save_now(cx) { return; }
                         this.phone_note = false;
                         cx.notify();
                     }))
@@ -1638,7 +1711,7 @@ impl Calepin {
             .child(
                 self.nav_item("nav-taches", "list-checks", tr("Tâches", "Tasks").into(), Some(open_tasks), v == View::Tasks)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.save_now(cx);
+                        if !this.save_now(cx) { return; }
                         this.view = View::Tasks;
                         cx.notify();
                     })),
@@ -1646,7 +1719,7 @@ impl Calepin {
             .child(
                 self.nav_item("nav-boucles", "circle-dashed", tr("Boucles ouvertes", "Open loops").into(), Some(loops::recent_count(&self.loops)), v == View::Loops)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.save_now(cx);
+                        if !this.save_now(cx) { return; }
                         this.view = View::Loops;
                         cx.notify();
                     })),
@@ -1654,7 +1727,7 @@ impl Calepin {
             .child(
                 self.nav_item("nav-photos", "images", tr("Photos", "Photos").into(), Some(photo_count), v == View::Photos)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.save_now(cx);
+                        if !this.save_now(cx) { return; }
                         this.view = View::Photos;
                         cx.notify();
                     })),
@@ -1701,7 +1774,7 @@ impl Calepin {
             div().pb(px(8.)).child(
                 self.nav_item("nav-corbeille", "trash", tr("Corbeille", "Trash").into(), (trash_count > 0).then_some(trash_count), v == View::Trash)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.save_now(cx);
+                        if !this.save_now(cx) { return; }
                         this.confirm_empty = false;
                         this.confirm_purge = None;
                         this.view = View::Trash;
@@ -1710,7 +1783,7 @@ impl Calepin {
             ).child(
                 self.nav_item("nav-reglages", "settings", tr("Réglages", "Settings").into(), None, v == View::Settings)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.save_now(cx);
+                        if !this.save_now(cx) { return; }
                         this.claude = calepin::claude_link::status();
                         this.view = View::Settings;
                         cx.notify();
@@ -2207,7 +2280,7 @@ impl Calepin {
             )))
             .child(tab_button("onglet-echeances", "calendar-clock", tr("Échéances", "Due"), ListTab::Due, urgent).on_click(
                 cx.listener(|this, _, _, cx| {
-                    this.save_now(cx);
+                    if !this.save_now(cx) { return; }
                     this.list_tab = ListTab::Due;
                     cx.notify();
                 }),
@@ -2538,7 +2611,7 @@ impl Calepin {
             .child(
                 seg("bascule-taches", "list-checks", trs(format!("Tâches {done}/{total}"), format!("Tasks {done}/{total}")).into(), on_tasks)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.save_now(cx);
+                        if !this.save_now(cx) { return; }
                         this.phone_tasks = true;
                         cx.notify();
                     })),
@@ -2688,12 +2761,12 @@ impl Calepin {
                             .hover(|s| s.bg(th().hover))
                             .child(icon(if pinned { "pin-off" } else { "pin" }, 14., if pinned { th().warn } else { th().icon }))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.save_now(cx);
+                                if !this.save_now(cx) { return; }
                                 if let Some(id) = this.selected.clone()
                                     && let Some(mut n) = this.store.note(&id).ok().flatten()
                                 {
                                     n.pinned = !n.pinned;
-                                    let _ = this.store.save_note(&mut n);
+                                    if !this.persist(&mut n, cx) { return; }
                                     this.reload(cx);
                                     this.kick_sync();
                                 }
