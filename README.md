@@ -16,8 +16,13 @@ Overview page and downloads: https://jonathanguernon.net/calepin/
 
 - **Hashtags**: type `#` and your tags complete; the rail lists them.
 - **Tasks**: write a list any way you like and it offers to turn it into
-  checkboxes; every task of every note in one view, with a score bar. Check
+  checkboxes; tasks from active notes in one view, with a score bar. Check
   them with a box, or slide them: done one way, bottom of the list the other.
+- **Archive** a note from **… → ⏳ Archive settings**. The top bar shows shortcuts for suggested actions. Choose now, in 24 hours,
+  in 7 days, or 24 hours after checking the last task. Calepin can suggest
+  this last option for a one-time list. Unchecking a task during the countdown
+  resets it. Open **Archive** to search or restore a note to its original
+  folder. Only notes you delete go to **Deleted notes**.
 - **Totals**: several amounts in a note (`900 $`, `+50`, `12,50 CAD`…)? It offers
   a total below them and keeps it up to date.
 - **Text size**: one to start from in Settings, and one per note (Ctrl + wheel,
@@ -31,7 +36,11 @@ Overview page and downloads: https://jonathanguernon.net/calepin/
 - **Timeline**: every note by month and day.
 - **✨ (optional)**: with your own Claude, ChatGPT, Gemini or Grok API key, the
   assistant reads the open note and lights up when there are appointments or
-  promises to remember.
+  promises to remember. On Android or iPhone, open **… → Worth remembering**
+  to check for results from a paired computer. An updated Calepin server
+  can relay suggestions when the two devices are on different networks. The phone caches matching suggestions
+  for offline use. **Done** and **Later** (3 hours) apply on that phone.
+  The API key stays on the computer.
 - **MCP connector**: `calepin mcp` lets Claude (Desktop or Code), Grok, Codex
   (ChatGPT), the Gemini command line and Antigravity search, read, write and
   tick your notes and tasks.

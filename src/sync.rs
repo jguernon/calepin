@@ -252,6 +252,13 @@ fn respond(req: tiny_http::Request, code: u16, body: serde_json::Value) {
     let _ = req.respond(tiny_http::Response::from_string(body.to_string()).with_status_code(code).with_header(h));
 }
 
+/// Seal only the result page. Credentials and note text stay out of this response.
+fn assistant_blob(store: &Store, vault: &Vault, since: i64) -> Result<String> {
+    let (cursor, items) = store.assistant_page(since)?;
+    let page = json!({"kind":"assistant", "device":device_id(store), "since":since, "cursor":cursor, "items":items});
+    vault.seal(&serde_json::to_vec(&page)?)
+}
+
 /// Serves this device's changes; returns the port it got.
 fn serve(dir: PathBuf) -> Option<u16> {
     let (server, port) = (SERVE_PORT..SERVE_PORT + 10).find_map(|p| tiny_http::Server::http(("0.0.0.0", p)).ok().map(|s| (s, p)))?;
@@ -270,7 +277,14 @@ fn serve(dir: PathBuf) -> Option<u16> {
             };
             let base = format!("/v1/{}/", v.vault_id());
             match path.strip_prefix(&base) {
-                Some("hello") => respond(req, 200, json!({"device": device_id(&store), "push": true})),
+                Some("hello") => respond(req, 200, json!({"device": device_id(&store), "push": true, "assistant": true})),
+                Some("assistant") => {
+                    let since = query.strip_prefix("since=").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    match assistant_blob(&store, &v, since) {
+                        Ok(blob) => respond(req, 200, json!({"blob": blob})),
+                        Err(_) => respond(req, 500, json!({"error": "assistant"})),
+                    }
+                }
                 Some("push") => {
                     let mut req = req;
                     let mut body = Vec::new();
@@ -470,7 +484,51 @@ fn pull_from(store: &Store, v: &Vault, addr: &str, me: &str) -> Result<usize> {
     if hello["push"] == true {
         push_to(store, v, &base, &device)?;
     }
+    // iOS only contacts its configured server, not LAN peers. Cache a matching
+    // analysis there without making a cloud request or changing note revisions.
+    if hello["assistant"] == true && crate::server_mode::is_server(store) {
+        let _ = relay_assistant(store, v, &a, &base, &device);
+    }
     Ok(applied)
+}
+
+#[derive(Deserialize)]
+struct AssistantPage {
+    kind: String,
+    device: String,
+    since: i64,
+    cursor: i64,
+    items: Vec<AssistantItem>,
+}
+
+#[derive(Deserialize)]
+struct AssistantItem {
+    id: String,
+    fingerprint: String,
+    updated: i64,
+    points: Vec<crate::remember::Point>,
+}
+
+fn relay_assistant(store: &Store, vault: &Vault, agent: &ureq::Agent, base: &str, device: &str) -> Result<()> {
+    let key = format!("ai_cursor:{}:{device}", vault.vault_id());
+    let since = store.meta(&key).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let response: serde_json::Value = agent.get(&format!("{base}/assistant?since={since}")).call()?.into_json()?;
+    let plain = vault.open(response["blob"].as_str().context("missing assistant page")?)?;
+    let page: AssistantPage = serde_json::from_slice(&plain)?;
+    anyhow::ensure!(page.kind == "assistant" && page.device == device && page.since == since && page.cursor >= since);
+    if page.cursor == since { return Ok(()) }
+    for item in page.items {
+        anyhow::ensure!(item.updated > since && item.updated <= page.cursor);
+        let Some(note) = store.note(&item.id)? else { continue };
+        if note.deleted || item.fingerprint != crate::secrets::fingerprint(&format!("{}\n{}", note.title, note.body)) {
+            continue;
+        }
+        // Keep a local analysis if one already exists. Never echo it back.
+        if store.points_fingerprint(&item.id)?.as_deref() != Some(&item.fingerprint) {
+            store.set_points(&item.id, &item.fingerprint, &item.points)?;
+        }
+    }
+    store.set_meta(&key, &page.cursor.to_string())
 }
 
 /// Pushes this device's changes to a peer, page by page.
@@ -722,6 +780,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn assistant_page_contains_only_current_results_inside_the_vault() -> Result<()> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".cache/tests").join(uuid::Uuid::new_v4().to_string());
+        let s = Store::open(&dir)?;
+        let v = Vault::generate();
+        let mut n = Note::new("Private title", "Private body", "");
+        s.save_note(&mut n)?;
+        let fp = crate::secrets::fingerprint("Private title\nPrivate body");
+        s.set_meta("ia_api_key", "private-key")?;
+        s.set_points(&n.id, &fp, &[crate::remember::Point { text:"Appeler".into(), due:String::new(), kind:"suivi".into() }])?;
+        let blob = assistant_blob(&s, &v, 0)?;
+        assert!(Vault::generate().open(&blob).is_err());
+        let clear = v.open(&blob)?;
+        let page: serde_json::Value = serde_json::from_slice(&clear)?;
+        assert_eq!(page["items"][0]["points"][0]["texte"], "Appeler");
+        assert!(!String::from_utf8(clear)?.to_lowercase().contains("private"));
+        let cursor = page["cursor"].as_i64().unwrap();
+        assert!(s.assistant_page(cursor)?.1.is_empty());
+        n.body.push('!');
+        s.save_note(&mut n)?;
+        assert!(s.assistant_page(0)?.1.is_empty());
+        s.set_points(&n.id, &crate::secrets::fingerprint("Private title\nPrivate body!"), &[])?;
+        assert_eq!(s.assistant_page(cursor)?.1.len(), 1);
+        s.delete_note(&n.id)?;
+        assert!(s.assistant_page(0)?.1.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn code_roundtrip_and_crypto() {
         let v = Vault::generate();
         let code = v.code();
@@ -780,6 +866,35 @@ mod tests {
         assert!(!pairing_allowed("192.168.4.20".parse().unwrap()));
         assert!(pairing_allowed("100.100.1.2".parse().unwrap()));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn relay_only_caches_current_suggestions_without_editing_notes() -> Result<()> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".cache/tests").join(uuid::Uuid::new_v4().to_string());
+        let pc = Store::open(&root.join("pc"))?;
+        let server = Store::open(&root.join("server"))?;
+        let v = Vault::generate();
+        join(&pc, &v)?;
+        join(&server, &v)?;
+        let mut n = Note::new("Essai", "Appeler la clinique", "");
+        pc.save_note(&mut n)?;
+        server.merge_note(&n)?;
+        let rev = server.meta("rev");
+        let fp = crate::secrets::fingerprint("Essai\nAppeler la clinique");
+        pc.set_points(&n.id, &fp, &[crate::remember::Point { text: "Appeler".into(), due: String::new(), kind: "suivi".into() }])?;
+        let port = serve(root.join("pc")).unwrap();
+        let base = format!("http://127.0.0.1:{port}/v1/{}", v.vault_id());
+        let device = device_id(&pc);
+        relay_assistant(&server, &v, &agent(), &base, &device)?;
+        assert_eq!(server.points_of(&n.id)?[0].text, "Appeler");
+        let cursor = server.assistant_page(0)?.0;
+        relay_assistant(&server, &v, &agent(), &base, &device)?;
+        assert!(server.assistant_page(cursor)?.1.is_empty());
+        assert_eq!(server.meta("rev"), rev);
+        n.body.push('!');
+        server.save_note(&mut n)?;
+        assert!(server.assistant_page(0)?.1.is_empty());
+        Ok(())
     }
 
     #[test]

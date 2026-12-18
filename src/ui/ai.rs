@@ -51,6 +51,15 @@ fn kind_label(kind: &str) -> &'static str {
     }
 }
 
+// A refresh may be a cache hit. Only results can make the button appear.
+fn points_signature(note_id: &str, points: &[remember::Point]) -> Option<String> {
+    if points.is_empty() {
+        return None;
+    }
+    let texts: Vec<_> = points.iter().map(|p| p.text.as_str()).collect();
+    Some(format!("{note_id}|{}", calepin::secrets::fingerprint(&texts.join("\n"))))
+}
+
 impl Calepin {
     pub(super) fn api_key(&self) -> Option<String> {
         self.store
@@ -83,11 +92,6 @@ impl Calepin {
             })
             .cloned()
             .collect()
-    }
-
-    fn points_signature(&self, note_id: &str) -> String {
-        let texts: Vec<String> = self.visible_points(note_id).into_iter().map(|p| p.text).collect();
-        format!("{note_id}|{}", calepin::secrets::fingerprint(&texts.join("\n")))
     }
 
     /// After a save or on open: ask the assistant again once the note is quiet.
@@ -185,11 +189,8 @@ impl Calepin {
     /// has nothing to remember.
     pub(super) fn sparkle_button(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let id = self.selected.clone()?;
+        let sig = points_signature(&id, &self.visible_points(&id))?;
         let busy = self.ai_busy.contains(&id);
-        if self.visible_points(&id).is_empty() && !busy {
-            return None;
-        }
-        let sig = self.points_signature(&id);
         let new = !self.seen_points.contains(&sig) && !busy;
         let open = self.ai_open;
         let r = 16.;
@@ -602,4 +603,22 @@ pub(super) fn due_chip(due: &str, today: chrono::NaiveDate, now: chrono::NaiveDa
             )
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assistant_button_requires_visible_results() {
+        assert!(points_signature("note", &[]).is_none());
+        let points = [remember::Point {
+            text: "Rappeler demain".into(),
+            due: String::new(),
+            kind: "suivi".into(),
+        }];
+        let signature = points_signature("note", &points).unwrap();
+        assert_eq!(points_signature("note", &points).unwrap(), signature);
+        assert_ne!(points_signature("autre", &points).unwrap(), signature);
+    }
 }

@@ -2,6 +2,7 @@
 //! and the headless sync server (`calepin-serveur`).
 
 pub mod analysis;
+pub mod archive;
 pub mod claude_link;
 pub mod flatpak;
 pub mod i18n;

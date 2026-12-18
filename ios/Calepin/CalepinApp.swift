@@ -100,6 +100,13 @@ enum Essai {
         if let texte = d.string(forKey: "essaiNouvelle") {
             let n = Note.nouvelle("Essai", texte.replacingOccurrences(of: "¶", with: "\n"))
             depot.m.enregistrer(n)
+            if d.bool(forKey: "essaiAssistant") {
+                let a = AnalyseAssistant(id: n.id, fingerprint: AnalyseAssistant.empreinte(n), updated: 1,
+                    points: [Suggestion(texte: "Appeler la clinique", genre: "suivi", echeance: ""),
+                             Suggestion(texte: "Réserver une salle", genre: "a_faire", echeance: "")])
+                let page = PageAssistant(kind: "assistant", device: "essai", since: 0, cursor: 1, items: [a])
+                _ = try? depot.m.recevoirAnalyses(page, "essaiAssistantCurseur")
+            }
             depot.recharger()
             depot.ouvrir(n.id)
         }

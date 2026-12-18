@@ -59,7 +59,7 @@ object Widgets {
     /** The notes, confirmed passwords hidden: anyone can see a home screen. */
     @Synchronized
     fun notes(ctx: Context): List<Note> {
-        val notes = if (Depot.pret) Depot.notes else (magasin ?: Magasin(ctx.applicationContext).also { magasin = it }).notes()
+        val notes = if (Depot.pret) Depot.notes else (magasin ?: Magasin(ctx.applicationContext).also { magasin = it }).notes().filterNot { it.archivee() }
         return notes.map { if (it.secretsYes.isEmpty()) it else it.copy(body = Secrets.masquer(it.body, it.secretsYes)) }
     }
 

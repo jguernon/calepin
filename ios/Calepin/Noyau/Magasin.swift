@@ -36,6 +36,7 @@ final class Magasin: @unchecked Sendable {
         // Added after the desktop's first release: harmless once present.
         for s in [
             "ALTER TABLE images ADD COLUMN words TEXT NOT NULL DEFAULT '[]'",
+            "ALTER TABLE notes ADD COLUMN archive TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE notes ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE images ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
         ] { _ = try? executer(s) }
@@ -107,6 +108,30 @@ final class Magasin: @unchecked Sendable {
         try? executer("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", [.t(cle), .t(valeur)])
     }
 
+    func analyse(_ id: String) -> AnalyseAssistant? {
+        var resultat: AnalyseAssistant?
+        try? requete("SELECT resultat FROM assistant WHERE note_id=?", [.t(id)]) {
+            resultat = try? JSONDecoder().decode(AnalyseAssistant.self, from: Data(texte($0, 0).utf8))
+        }
+        return resultat
+    }
+
+    /// Commit cache and cursor together. This never changes the note revision.
+    func recevoirAnalyses(_ page: PageAssistant, _ cle: String) throws -> Int {
+        try transaction {
+            var changements = 0
+            for a in page.items {
+                guard let n = note(a.id), a.correspond(n), (analyse(a.id)?.updated ?? 0) < a.updated else { continue }
+                let json = String(decoding: try JSONEncoder().encode(a), as: UTF8.self)
+                try executer("INSERT OR REPLACE INTO assistant(note_id,updated,resultat) VALUES(?,?,?)",
+                             [.t(a.id), .i(a.updated), .t(json)])
+                changements += 1
+            }
+            try executer("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", [.t(cle), .t(String(page.cursor))])
+            return changements
+        }
+    }
+
     /// A new local revision number (strictly increasing on this device).
     private func prochaineRev() -> Int64 {
         let r = (Int64(meta("rev") ?? "") ?? 0) + 1
@@ -116,7 +141,7 @@ final class Magasin: @unchecked Sendable {
 
     // MARK: notes
 
-    private static let colsNote = "id,title,body,folder,created,modified,deleted,pinned,source,secrets"
+    private static let colsNote = "id,title,body,folder,created,modified,deleted,pinned,source,secrets,archive"
     private static let colsImage = "id,note_id,created,modified,deleted,strokes,words"
 
     private func note(_ s: OpaquePointer, _ o: Int32 = 0) -> Note {
@@ -126,7 +151,7 @@ final class Magasin: @unchecked Sendable {
             id: texte(s, o), title: texte(s, o + 1), body: texte(s, o + 2), folder: texte(s, o + 3),
             created: entier(s, o + 4), modified: entier(s, o + 5), deleted: del != 0, purged: del == 2,
             pinned: entier(s, o + 7) != 0, source: texte(s, o + 8),
-            secretsYes: Json.liste(sec?["yes"]), secretsNo: Json.liste(sec?["no"])
+            secretsYes: Json.liste(sec?["yes"]), secretsNo: Json.liste(sec?["no"]), archive: texte(s, o + 10)
         )
     }
 
@@ -148,11 +173,14 @@ final class Magasin: @unchecked Sendable {
     func poserNote(_ n: Note) {
         _ = try? transaction {
             let rev = prochaineRev()
+            if n.deleted || analyse(n.id)?.correspond(n) == false {
+                try executer("DELETE FROM assistant WHERE note_id=?", [.t(n.id)])
+            }
             let sec = Json.texte(["yes": n.secretsYes, "no": n.secretsNo])
             try executer(
-                "INSERT OR REPLACE INTO notes(id,title,body,folder,created,modified,deleted,pinned,source,secrets,rev) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO notes(id,title,body,folder,created,modified,deleted,pinned,source,secrets,archive,rev) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 [.t(n.id), .t(n.title), .t(n.body), .t(n.folder), .i(n.created), .i(n.modified),
-                 .i(n.purged ? 2 : n.deleted ? 1 : 0), .i(n.pinned ? 1 : 0), .t(n.source), .t(sec), .i(rev)]
+                 .i(n.purged ? 2 : n.deleted ? 1 : 0), .i(n.pinned ? 1 : 0), .t(n.source), .t(sec), .t(n.archive), .i(rev)]
             )
         }
     }
@@ -161,6 +189,7 @@ final class Magasin: @unchecked Sendable {
     @discardableResult
     func enregistrer(_ n: Note) -> Note {
         var m = n
+        m.actualiserArchive()
         m.modified = max(maintenantMs(), n.modified + 1)
         poserNote(m)
         return m
@@ -393,6 +422,7 @@ final class Magasin: @unchecked Sendable {
       rev INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS images_note ON images(note_id);
+    CREATE TABLE IF NOT EXISTS assistant(note_id TEXT PRIMARY KEY, updated INTEGER NOT NULL, resultat TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)
     """
 }

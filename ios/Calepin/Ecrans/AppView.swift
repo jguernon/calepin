@@ -12,7 +12,7 @@ struct AppView: View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 if let note, let e = edition, e.id == note.id {
-                    BarreNote(note: note, edition: e)
+                    BarreNote(note: note, edition: e).id(note.id)
                 } else {
                     barrePrincipale
                 }
@@ -45,6 +45,14 @@ struct AppView: View {
             Tiroir()
         }
         .background(P.fond.ignoresSafeArea())
+        .task(id: depot.version) {
+            guard let prochaine = depot.notes.compactMap(\.echeanceArchive).min() else { return }
+            while !Task.isCancelled {
+                let reste = prochaine - maintenantMs()
+                if reste <= 0 { depot.recharger(); return }
+                try? await Task.sleep(nanoseconds: UInt64(min(reste, 30_000)) * 1_000_000)
+            }
+        }
         .confirmation($vider)
         .sheet(isPresented: $depot.noteRapideOuverte) { NoteRapide() }
         .onChange(of: depot.ouverte, initial: true) { _, id in suivreOuverte(id) }
@@ -76,6 +84,7 @@ struct AppView: View {
         case .reglages: return t("Réglages")
         case .notes:
             switch depot.filtre {
+            case .archive: return "Archive"
             case .toutes: return "Calepin"
             case .tag(let n): return "#\(n)"
             case .dossier(let c): return c
@@ -285,7 +294,9 @@ struct Tiroir: View {
             }
             .scrollIndicators(.hidden)
             Rectangle().fill(P.traitFin).frame(height: 1).padding(.vertical, 4)
-            ElementTiroir(icone: Icone.corbeille, libelle: t("Corbeille"), compte: depot.corbeille.isEmpty ? nil : depot.corbeille.count,
+            ElementTiroir(icone: "archivebox", libelle: "Archive", compte: depot.archives.count,
+                          actif: v == .notes && depot.filtre == .archive) { aller(.notes, .archive) }
+            ElementTiroir(icone: Icone.corbeille, libelle: fe("Notes supprimées", "Deleted notes"), compte: depot.corbeille.isEmpty ? nil : depot.corbeille.count,
                           actif: v == .corbeille) { aller(.corbeille) }
             ElementTiroir(icone: Icone.reglages, libelle: t("Réglages"), compte: nil, actif: v == .reglages) { aller(.reglages) }
         }

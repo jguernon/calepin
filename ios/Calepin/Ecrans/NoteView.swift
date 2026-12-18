@@ -31,6 +31,22 @@ final class Edition {
     @ObservationIgnored private var avantTotaux: String?
     @ObservationIgnored private var minuterie: Task<Void, Never>?
     /// Topics set aside with « Plus tard » (the desktop's split_key): they come back once the topics change.
+    var pucesEcartees: Set<Int> = []
+
+    var totalPropose: Int? {
+        _ = Depot.shared.version
+        return Depot.shared.sansTotal(id) ? nil : Totaux.proposer(corps)
+    }
+
+    var pucesProposees: Range<Int>? {
+        let comptees = Totaux.comptees(corps)
+        return Analyse.suitesDePuces(corps).first { !pucesEcartees.contains($0.lowerBound) && comptees.isDisjoint(with: $0) }
+    }
+
+    func archiveProposee(_ note: Note) -> Bool {
+        note.archive.isEmpty && !note.pinned && suggererArchive(titre, corps)
+    }
+
     var sujetsEcartes: Set<String> = []
     /// The split banner waits a little after opening (the cut lines show right away).
     var banniereSujets = false
@@ -200,6 +216,29 @@ struct BarreNote: View {
     @State private var confirmer: Confirmation?
     @State private var dossier = false
     @State private var photo: PhotosPickerItem?
+    @State private var choisirPhoto = false
+    @State private var assistant = false
+
+    @ViewBuilder private var choixArchive: some View {
+        if note.archivee() {
+            Button(t("Restaurer")) { archiver("off") }
+        } else {
+            Button(fe("Archiver maintenant", "Archive now")) { archiver("at:\(maintenantMs())") }
+            Button(fe("Dans 24 h", "In 24 hours")) { archiver("at:\(maintenantMs() + 86_400_000)") }
+            Button(fe("Dans 7 jours", "In 7 days")) { archiver("at:\(maintenantMs() + 604_800_000)") }
+            if !Analyse.taches(edition.corps).isEmpty && !note.archive.hasPrefix("done") {
+                Button(fe("24 h après la dernière case cochée", "24 hours after all tasks are done")) { archiver("done") }
+            }
+            if note.echeanceArchive != nil || note.archive == "done" {
+                Button(fe("Annuler l’archivage", "Cancel schedule")) { archiver("off") }
+            }
+        }
+    }
+
+    private func archiver(_ regle: String) {
+        edition.enregistrer()
+        Depot.shared.archiver(note.id, regle)
+    }
 
     var body: some View {
         BarreHaut(gauche: AnyView(IconeBouton(icone: Icone.retour, description: t("Retour"), taille: 22) {
@@ -218,6 +257,7 @@ struct BarreNote: View {
             }
             .buttonStyle(.plain)
         } actions: {
+            RaccourciAssistant(note: note, edition: edition, ouvert: $assistant)
             if Secrets.detecter(note.body).contains(where: { $0.genre == .motDePasse && note.secretsYes.contains(Secrets.empreinte($0.valeur)) }) {
                 IconeBouton(icone: edition.revelerCodes ? Icone.oeilBarre : Icone.oeil,
                             description: t(edition.revelerCodes ? "Cacher les codes" : "Modifier les codes"),
@@ -225,25 +265,48 @@ struct BarreNote: View {
                     edition.revelerCodes.toggle()
                 }
             }
-            PhotosPicker(selection: $photo, matching: .images) {
-                Image(systemName: Icone.ajouterImage).font(P.police(18)).foregroundStyle(P.icone).frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(t("Ajouter une photo"))
-            IconeBouton(icone: note.pinned ? Icone.desepingler : Icone.epingle, description: t("Épingler"),
-                        teinte: note.pinned ? P.averti : P.icone, taille: 18) {
-                edition.enregistrer()
-                if Depot.shared.m.note(note.id) != nil { Depot.shared.epingler(note.id) }
-            }
-            IconeBouton(icone: Icone.corbeille, description: t("Mettre à la corbeille"), taille: 18) {
-                confirmer = Confirmation(titre: t("Mettre à la corbeille ?"), texte: t("La note va dans la corbeille : on peut la restaurer de là."),
-                                         action: t("Corbeille")) {
-                    edition.enregistrer()
-                    Depot.shared.mettreALaCorbeille(note.id)
+            if let liste = edition.totalPropose {
+                IconeBouton(icone: Icone.somme, description: t("Faire le total des montants"), taille: 18) { edition.ajouterTotal(liste) }
+            } else if let suite = edition.pucesProposees {
+                IconeBouton(icone: Icone.taches, description: t("En faire une liste de tâches"), taille: 18) {
+                    edition.remplacer(Analyse.pucesEnTaches(edition.corps, suite))
                 }
             }
+            if let sujets = edition.sujets() {
+                IconeBouton(icone: Icone.ciseaux, description: t("Séparer"), taille: 18) { edition.separerTout(sujets) }
+            }
+            if edition.archiveProposee(note) {
+                Menu { choixArchive } label: {
+                    Image(systemName: "hourglass").font(P.police(18)).foregroundStyle(P.icone).frame(width: 44, height: 44)
+                }.accessibilityLabel(fe("Archivage", "Archive settings"))
+            }
+            Menu {
+                Button(fe("À retenir", "Worth remembering"), systemImage: "sparkles") { assistant = true }
+                Menu { choixArchive } label: { Label(fe("Archivage", "Archive settings"), systemImage: "hourglass") }
+                Button(t("Ajouter une photo"), systemImage: Icone.ajouterImage) { choisirPhoto = true }
+                Button(t("Faire le total des montants"), systemImage: Icone.somme) { edition.boutonTotal() }
+                Button(t("En faire une liste de tâches"), systemImage: Icone.taches) { edition.boutonListe() }
+                Button(t("Séparer en notes (ou la sélection)"), systemImage: Icone.ciseaux) { edition.boutonCiseaux() }
+                Divider()
+                Button(note.pinned ? fe("Désépingler", "Unpin") : t("Épingler"), systemImage: note.pinned ? Icone.desepingler : Icone.epingle) {
+                    edition.enregistrer()
+                    if Depot.shared.m.note(note.id) != nil { Depot.shared.epingler(note.id) }
+                }
+                Button(t("Mettre à la corbeille"), systemImage: Icone.corbeille, role: .destructive) {
+                    confirmer = Confirmation(titre: t("Mettre à la corbeille ?"), texte: t("La note va dans la corbeille : on peut la restaurer de là."),
+                                             action: t("Corbeille")) {
+                        edition.enregistrer()
+                        Depot.shared.mettreALaCorbeille(note.id)
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis").foregroundStyle(P.icone).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(fe("Actions de la note", "Note actions"))
         }
         .confirmation($confirmer)
         .sheet(isPresented: $dossier) { DialogueDossier(note: note) }
+        .photosPicker(isPresented: $choisirPhoto, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
             guard let item else { return }
             photo = nil
@@ -345,14 +408,6 @@ struct EcranNote: View {
                         try? await Task.sleep(nanoseconds: 20_000_000_000)
                         edition.banniereSujets = true
                     }
-                    // The total, the list and the scissors, whenever one wants them (the banners only ask once).
-                    // Centred on the title's first line, the fingers' 44 pt overflowing it.
-                    HStack(spacing: 0) {
-                        IconeBouton(icone: Icone.somme, description: t("Faire le total des montants"), taille: 18) { edition.boutonTotal() }
-                        IconeBouton(icone: Icone.taches, description: t("En faire une liste de tâches"), taille: 18) { edition.boutonListe() }
-                        IconeBouton(icone: Icone.ciseaux, description: t("Séparer en notes (ou la sélection)"), taille: 18) { edition.boutonCiseaux() }
-                    }
-                    .frame(height: 32)
                 }
                 Bannieres(note: note, edition: edition)
                 if !taches.isEmpty {
@@ -385,7 +440,7 @@ struct EcranNote: View {
                 }
                 Spacer().frame(height: 160)
             }
-            .padding(.horizontal, 18).padding(.top, 6)
+            .padding([.horizontal, .top], 18)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(P.fil)
@@ -429,10 +484,10 @@ struct RangeeTache: View {
 struct Bannieres: View {
     let note: Note
     let edition: Edition
-    @State private var ecartees: Set<Int> = []
     @State private var depot = Depot.shared
 
     var body: some View {
+        EtatArchive(note: note, edition: edition)
         let texte = edition.corps
         let question = Secrets.detecter(texte).first {
             let e = Secrets.empreinte($0.valeur)
@@ -475,8 +530,7 @@ struct Bannieres: View {
         }
         // Amounts on several lines: a total under them? (One question at a time.)
         let _ = depot.version
-        let liste = depot.sansTotal(note.id) ? nil : Totaux.proposer(texte)
-        let comptees = Totaux.comptees(texte)
+        let liste = edition.totalPropose
         if let liste {
             let somme = Totaux.apercu(texte, liste, Langue.anglais)
             Bandeau(couleur: P.accent) {
@@ -489,7 +543,7 @@ struct Bannieres: View {
                     }
                 }
             }
-        } else if let suite = Analyse.suitesDePuces(texte).first(where: { !ecartees.contains($0.lowerBound) && comptees.isDisjoint(with: $0) }) {
+        } else if let suite = edition.pucesProposees {
             Bandeau(couleur: P.succes) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(fe("\(suite.count) points détectés. En faire des tâches?", "\(suite.count) bullet points found. Make them tasks?"))
@@ -499,7 +553,7 @@ struct Bannieres: View {
                             edition.remplacer(Analyse.pucesEnTaches(edition.corps, suite))
                             Depot.shared.annoncer(t("Transformé en tâches"))
                         }
-                        Bouton(libelle: t("Non merci")) { ecartees.insert(suite.lowerBound) }
+                        Bouton(libelle: t("Non merci")) { edition.pucesEcartees.insert(suite.lowerBound) }
                     }
                 }
             }
@@ -546,6 +600,44 @@ struct Vignette: View {
             if let img {
                 cacheImages.setObject(img, forKey: cle)
                 image = img
+            }
+        }
+    }
+}
+
+private struct EtatArchive: View {
+    let note: Note
+    let edition: Edition
+
+    private func archiver(_ regle: String) {
+        edition.enregistrer()
+        Depot.shared.archiver(note.id, regle)
+    }
+
+    private var statut: String? {
+        if note.archivee() { return fe("Note archivée", "Archived note") }
+        if let date = note.echeanceArchive { return fe("Archivage prévu le ", "Scheduled for ") + dateLongue(date) }
+        if note.archive == "done" { return fe("Archivage 24 h après la dernière case cochée", "Archive 24 hours after all tasks are done") }
+        if edition.archiveProposee(note) {
+            return fe("Liste ponctuelle? Archiver 24 h après la dernière case cochée?", "One-time list? Archive 24 hours after all tasks are done?")
+        }
+        return nil
+    }
+
+    var body: some View {
+        if let statut {
+            Bandeau(couleur: P.accent) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(statut).font(P.police(14)).foregroundStyle(P.texte)
+                    if note.archive.isEmpty {
+                        HStack {
+                            Bouton(libelle: fe("Oui", "Yes"), primaire: true) { archiver("done") }
+                            Bouton(libelle: fe("Non merci", "No thanks")) { archiver("off") }
+                        }
+                    } else {
+                        Bouton(libelle: note.archivee() ? t("Restaurer") : fe("Annuler l’archivage", "Cancel schedule")) { archiver("off") }
+                    }
+                }
             }
         }
     }

@@ -168,7 +168,7 @@ pub const TASKS_NOTE_TITLE: &str = "Tâches";
 
 /// The note that receives tasks added without a note.
 pub fn tasks_note(store: &Store) -> Result<Note> {
-    if let Some(n) = store.notes()?.into_iter().find(|n| n.title == TASKS_NOTE_TITLE) {
+    if let Some(n) = store.active_notes()?.into_iter().find(|n| n.title == TASKS_NOTE_TITLE) {
         return Ok(n);
     }
     let mut n = Note::new(TASKS_NOTE_TITLE, "", "");
@@ -184,7 +184,7 @@ fn call(store: &Store, name: &str, a: &Value) -> Result<Value> {
             let tag = s("hashtag").map(|t| t.trim_start_matches('#').to_lowercase());
             let folder = s("dossier");
             let v: Vec<Value> = store
-                .notes()?
+                .active_notes()?
                 .iter()
                 .filter(|n| folder.as_ref().is_none_or(|f| &n.folder == f || n.folder.starts_with(&format!("{f}/"))))
                 .filter(|n| tag.as_ref().is_none_or(|t| analysis::hashtags(&n.body).contains(t)))
@@ -236,7 +236,7 @@ fn call(store: &Store, name: &str, a: &Value) -> Result<Value> {
             let all = a["inclure_faites"] == true;
             let tag = s("hashtag").map(|t| t.trim_start_matches('#').to_lowercase());
             let mut v = Vec::new();
-            for n in store.notes()? {
+            for n in store.active_notes()? {
                 if tag.as_ref().is_some_and(|t| !analysis::hashtags(&n.body).contains(t)) {
                     continue;
                 }
@@ -273,13 +273,13 @@ fn call(store: &Store, name: &str, a: &Value) -> Result<Value> {
         "lister_hashtags" => json!(store.hashtag_counts()?.into_iter().map(|(t, c)| json!({"hashtag": t, "notes": c})).collect::<Vec<_>>()),
         "lister_dossiers" => {
             let mut m: std::collections::BTreeMap<String, usize> = Default::default();
-            for n in store.notes()? {
+            for n in store.active_notes()? {
                 *m.entry(n.folder).or_default() += 1;
             }
             json!(m.into_iter().map(|(f, c)| json!({"dossier": f, "notes": c})).collect::<Vec<_>>())
         }
         "statistiques" => {
-            let notes = store.notes()?;
+            let notes = store.active_notes()?;
             let words: usize = notes.iter().map(|n| analysis::word_count(&n.title) + analysis::word_count(&n.body)).sum();
             let tasks: Vec<_> = notes.iter().flat_map(|n| analysis::tasks(&n.body)).collect();
             json!({"notes": notes.len(), "mots": words, "taches_faites": tasks.iter().filter(|t| t.done).count(), "taches": tasks.len()})

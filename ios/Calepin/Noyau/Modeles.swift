@@ -21,6 +21,7 @@ struct Note: Equatable, Identifiable, Hashable {
     var secretsYes: [String] = []
     /// "Not a password": never asked again.
     var secretsNo: [String] = []
+    var archive = ""
 
     // Same order as Note::wins_over in Rust, including non-normalized UTF-8.
     func prioritaireSur(_ other: Note) -> Bool {
@@ -33,6 +34,7 @@ struct Note: Equatable, Identifiable, Hashable {
         }
         if pinned != other.pinned { return pinned }
         if !source.utf8.elementsEqual(other.source.utf8) { return other.source.utf8.lexicographicallyPrecedes(source.utf8) }
+        if archive != other.archive { return other.archive.utf8.lexicographicallyPrecedes(archive.utf8) }
         for (a, b) in [(secretsYes, other.secretsYes), (secretsNo, other.secretsNo)] {
             for (x, y) in zip(a, b) {
                 if !x.utf8.elementsEqual(y.utf8) { return y.utf8.lexicographicallyPrecedes(x.utf8) }
@@ -86,7 +88,7 @@ enum Json {
         [
             "id": n.id, "title": n.title, "body": n.body, "folder": n.folder,
             "created": NSNumber(value: n.created), "modified": NSNumber(value: n.modified),
-            "deleted": n.deleted, "purged": n.purged, "pinned": n.pinned, "source": n.source,
+            "deleted": n.deleted, "purged": n.purged, "pinned": n.pinned, "source": n.source, "archive": n.archive,
             "secrets": ["yes": n.secretsYes, "no": n.secretsNo],
         ]
     }
@@ -98,7 +100,7 @@ enum Json {
             id: id, title: o["title"] as? String ?? "", body: o["body"] as? String ?? "", folder: o["folder"] as? String ?? "",
             created: c, modified: m, deleted: o["deleted"] as? Bool ?? false, purged: o["purged"] as? Bool ?? false,
             pinned: o["pinned"] as? Bool ?? false, source: o["source"] as? String ?? "",
-            secretsYes: liste(s?["yes"]), secretsNo: liste(s?["no"])
+            secretsYes: liste(s?["yes"]), secretsNo: liste(s?["no"]), archive: o["archive"] as? String ?? ""
         )
     }
 
@@ -155,4 +157,32 @@ struct ErreurCalepin: LocalizedError {
     let message: String
     init(_ m: String) { message = m }
     var errorDescription: String? { message }
+}
+
+// Same wire format as src/archive.rs. Only local saves may start the timer.
+extension Note {
+    var echeanceArchive: Int64? {
+        guard archive.hasPrefix("at:") || archive.hasPrefix("done:"),
+              let ms = Int64(archive.drop(while: { $0 != ":" }).dropFirst()), ms > 0 else { return nil }
+        return ms
+    }
+
+    func archivee(_ now: Int64 = maintenantMs()) -> Bool { echeanceArchive.map { $0 <= now } ?? false }
+
+    mutating func actualiserArchive(_ now: Int64 = maintenantMs()) {
+        if deleted { archive = "off"; return }
+        guard !archivee(now), archive == "done" || archive.hasPrefix("done:") else { return }
+        let liste = Analyse.taches(body)
+        if liste.isEmpty || liste.contains(where: { !$0.faite }) { archive = "done" }
+        else if echeanceArchive == nil { archive = "done:\(now + 86_400_000)" }
+    }
+}
+
+func suggererArchive(_ titre: String, _ corps: String) -> Bool {
+    let debut = titre + " " + corps.prefix { !$0.isNewline }
+    let mots = Set(debut.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted))
+    if !mots.isDisjoint(with: ["weekly", "daily", "recurring", "hebdo", "hebdomadaire", "routine", "quotidien"]) { return false }
+    let nb = Analyse.taches(corps).count
+    return nb > 0 && (!mots.isDisjoint(with: ["épicerie", "epicerie", "courses", "achats", "groceries", "grocery", "shopping"])
+        || (nb >= 2 && corps.components(separatedBy: .newlines).filter { !$0.estBlanc }.count == nb))
 }

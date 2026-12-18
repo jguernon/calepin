@@ -11,6 +11,12 @@ dark look of Jasette (Android's `ui/Theme.kt`, palette `P`).
 - **Editor**: big title, text with hashtags colored; a bullet list typed any
   way offers to become `- [ ]` tasks; a note with tasks gets a Note | Tâches
   switch; pictures (photo picker, no permission) shown under the text.
+- **Archive** a note from the hourglass in the actions menu. Choose now,
+  in 24 hours, in 7 days, or 24 hours after all checkboxes are checked.
+  Restore it to its folder from Archive. Deleted notes have a separate view.
+- **Worth remembering** shows a sparkle when a paired computer has found
+  suggestions matching the current note. The menu also opens this panel.
+  Done and Later (3 hours) are local to the phone.
 - **Totals** (`Totaux.swift`, the port of `src/totals.rs`): several amounts offer
   a total below them, kept up to date while typing.
 - **Text size** (`Taille.swift`): the settings' (tasks follow it), and a note's
@@ -28,7 +34,7 @@ dark look of Jasette (Android's `ui/Theme.kt`, palette `P`).
   of credential lines. Only fingerprints are stored, as on the desktop.
 - **Échéances**: dates read in task text (« demain 17h », « vendredi »,
   « 15 déc »), grouped Overdue / Today / Tomorrow / This week / Later.
-- **Tâches**: every task of every note, À faire / Faites / Toutes, progress
+- **Tâches**: tasks from active notes, À faire / Faites / Toutes, progress
   bar, « Nouvelle tâche… » goes into the « Tâches » note.
 - **Ligne du temps**: notes by month and day as cards, with the **month
   scrubber** on the right edge (`GlissiereMois` in `Ecrans/Vues.swift`, as
@@ -49,6 +55,10 @@ dark look of Jasette (Android's `ui/Theme.kt`, palette `P`).
 apps opens as is (that is how the screenshots get their demo data).
 
 ## Sync
+
+If the server advertises assistant support, the app also pulls encrypted pages
+from `GET /v1/<vault>/assistant?since=<cursor>`. It stores only analyses matching
+the local note ID and text fingerprint. The API key stays on the computer.
 
 Client only, with the user's **Calepin server** (`calepin-serveur`, or
 `calepin mode serveur`): Réglages › Synchro, the server's address (its

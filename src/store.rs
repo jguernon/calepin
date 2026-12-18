@@ -57,6 +57,8 @@ pub struct Note {
     pub source: String,
     #[serde(default)]
     pub secrets: SecretMarks,
+    #[serde(default)]
+    pub archive: String,
 }
 
 impl Note {
@@ -70,6 +72,7 @@ impl Note {
             .then_with(|| self.folder.cmp(&other.folder))
             .then_with(|| self.pinned.cmp(&other.pinned))
             .then_with(|| self.source.cmp(&other.source))
+            .then_with(|| self.archive.cmp(&other.archive))
             .then_with(|| self.secrets.yes.cmp(&other.secrets.yes))
             .then_with(|| self.secrets.no.cmp(&other.secrets.no))
             .is_gt()
@@ -148,7 +151,8 @@ CREATE TABLE IF NOT EXISTS notes(
   deleted INTEGER NOT NULL DEFAULT 0,
   pinned INTEGER NOT NULL DEFAULT 0,
   source TEXT NOT NULL DEFAULT '',
-  secrets TEXT NOT NULL DEFAULT '{}'
+  secrets TEXT NOT NULL DEFAULT '{}',
+  archive TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS notes_modified ON notes(modified);
 CREATE INDEX IF NOT EXISTS notes_source ON notes(source);
@@ -168,6 +172,7 @@ CREATE TABLE IF NOT EXISTS ai_points(
   points TEXT NOT NULL,
   updated INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ai_updated ON ai_points(updated);
 CREATE TABLE IF NOT EXISTS point_marks(key TEXT PRIMARY KEY, state TEXT NOT NULL);
 ";
 
@@ -189,6 +194,7 @@ fn row_note_at(r: &rusqlite::Row, o: usize) -> rusqlite::Result<Note> {
         pinned: r.get::<_, i64>(o + 7)? != 0,
         source: r.get(o + 8)?,
         secrets: serde_json::from_str(&secrets).unwrap_or_default(),
+        archive: r.get(o + 10)?,
     })
 }
 
@@ -210,7 +216,7 @@ fn row_image_at(r: &rusqlite::Row, o: usize) -> rusqlite::Result<ImageInfo> {
     })
 }
 
-const NOTE_COLS: &str = "id,title,body,folder,created,modified,deleted,pinned,source,secrets";
+const NOTE_COLS: &str = "id,title,body,folder,created,modified,deleted,pinned,source,secrets,archive";
 const IMAGE_COLS: &str = "id,note_id,created,modified,deleted,strokes,words";
 
 impl Store {
@@ -230,6 +236,9 @@ impl Store {
         // Local write order, for peers pulling what changed here (sync).
         let _ = conn.execute("ALTER TABLE notes ADD COLUMN rev INTEGER NOT NULL DEFAULT 0", []);
         let _ = conn.execute("ALTER TABLE images ADD COLUMN rev INTEGER NOT NULL DEFAULT 0", []);
+        if !conn.column_exists(None, "notes", "archive")? {
+            conn.execute("ALTER TABLE notes ADD COLUMN archive TEXT NOT NULL DEFAULT ''", [])?;
+        }
         Ok(Store { conn, dir: dir.to_path_buf() })
     }
 
@@ -265,6 +274,13 @@ impl Store {
         Ok(v)
     }
 
+    pub fn active_notes(&self) -> Result<Vec<Note>> {
+        let now = now_ms();
+        let mut notes = self.notes()?;
+        notes.retain(|n| !n.archived(now));
+        Ok(notes)
+    }
+
     pub fn note(&self, id: &str) -> Result<Option<Note>> {
         Ok(self
             .conn
@@ -294,11 +310,11 @@ impl Store {
     fn write_note(&self, n: &Note) -> Result<()> {
         let rev = self.next_rev()?;
         self.conn.execute(
-            "INSERT INTO notes(id,title,body,folder,created,modified,deleted,pinned,source,secrets)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+            "INSERT INTO notes(id,title,body,folder,created,modified,deleted,pinned,source,secrets,archive)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
              ON CONFLICT(id) DO UPDATE SET title=excluded.title, body=excluded.body, folder=excluded.folder,
                created=excluded.created, modified=excluded.modified, deleted=excluded.deleted,
-               pinned=excluded.pinned, source=excluded.source, secrets=excluded.secrets",
+               pinned=excluded.pinned, source=excluded.source, secrets=excluded.secrets, archive=excluded.archive",
             params![
                 n.id,
                 n.title,
@@ -309,7 +325,7 @@ impl Store {
                 if n.purged { 2 } else { n.deleted as i64 },
                 n.pinned as i64,
                 n.source,
-                serde_json::to_string(&n.secrets)?
+                serde_json::to_string(&n.secrets)?, n.archive
             ],
         )?;
         self.conn.execute("UPDATE notes SET rev=?1 WHERE id=?2", params![rev, n.id])?;
@@ -358,7 +374,10 @@ impl Store {
     pub fn save_note(&self, n: &mut Note) -> Result<()> {
         let previous = n.modified;
         n.modified = now_ms().max(previous.checked_add(1).context("timestamp overflow")?);
+        let previous_archive = n.archive.clone();
+        n.update_archive(now_ms());
         if let Err(e) = self.put_note(n) {
+            n.archive = previous_archive;
             n.modified = previous;
             return Err(e);
         }
@@ -381,9 +400,24 @@ impl Store {
         note.title = title;
         note.body = body;
         note.modified = now_ms().max(note.modified.checked_add(1).context("timestamp overflow")?);
+        note.update_archive(now_ms());
         self.write_note(&note)?;
         tx.commit()?;
         Ok(note)
+    }
+
+    /// Change only the rule, preserving concurrent edits to the note.
+    pub fn set_archive(&self, note: &mut Note, rule: String) -> Result<()> {
+        let tx = self.begin_write()?;
+        let mut latest = self.note(&note.id)?.context("missing note")?;
+        anyhow::ensure!(!latest.deleted && latest == *note, "note changed");
+        latest.archive = rule;
+        latest.update_archive(now_ms());
+        latest.modified = now_ms().max(latest.modified.checked_add(1).context("timestamp overflow")?);
+        self.write_note(&latest)?;
+        tx.commit()?;
+        *note = latest;
+        Ok(())
     }
 
     /// Never truncate the original unless every new section was saved.
@@ -398,6 +432,7 @@ impl Store {
         let mut updated = original.clone();
         updated.body = remaining;
         updated.modified = now_ms().max(original.modified.checked_add(1).context("timestamp overflow")?);
+        updated.update_archive(now_ms());
         self.write_note(&updated)?;
         Ok(tx.commit()?)
     }
@@ -497,7 +532,7 @@ impl Store {
     pub fn search(&self, query: &str) -> Result<Vec<Note>> {
         let q = query.to_lowercase();
         Ok(self
-            .notes()?
+            .active_notes()?
             .into_iter()
             .filter(|n| n.title.to_lowercase().contains(&q) || n.body.to_lowercase().contains(&q))
             .collect())
@@ -617,9 +652,38 @@ impl Store {
         Ok(self.conn.query_row("SELECT fingerprint FROM ai_points WHERE note_id=?1", [note_id], |r| r.get(0)).optional()?)
     }
 
+    /// A separate cursor for the assistant cache. The note itself is never
+    /// rewritten when its analysis changes. Include ties from older databases.
+    pub(crate) fn assistant_page(&self, since: i64) -> Result<(i64, Vec<serde_json::Value>)> {
+        let mut st = self.conn.prepare(
+            "SELECT a.updated, a.note_id, a.fingerprint, a.points, n.title, n.body
+             FROM ai_points a JOIN notes n ON a.note_id=n.id
+             WHERE a.updated>?1 AND n.deleted=0 ORDER BY a.updated"
+        )?;
+        let mut rows = st.query([since])?;
+        let mut cursor = since;
+        let mut count = 0;
+        let mut items = Vec::new();
+        while let Some(row) = rows.next()? {
+            let updated = row.get::<_, i64>(0)?;
+            if count >= 32 && updated != cursor { break; }
+            cursor = updated;
+            count += 1;
+            let fp = row.get::<_, String>(2)?;
+            let title = row.get::<_, String>(4)?;
+            let body = row.get::<_, String>(5)?;
+            if fp != crate::secrets::fingerprint(&format!("{title}\n{body}")) { continue; }
+            let points: Vec<crate::remember::Point> = serde_json::from_str(&row.get::<_, String>(3)?)?;
+            items.push(serde_json::json!({
+                "id": row.get::<_, String>(1)?, "fingerprint": fp, "points": points, "updated": updated
+            }));
+        }
+        Ok((cursor, items))
+    }
+
     pub fn set_points(&self, note_id: &str, fingerprint: &str, points: &[crate::remember::Point]) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO ai_points(note_id,fingerprint,points,updated) VALUES(?1,?2,?3,?4)
+            "INSERT INTO ai_points(note_id,fingerprint,points,updated) VALUES(?1,?2,?3,MAX(?4,COALESCE((SELECT MAX(updated) FROM ai_points),0)+1))
              ON CONFLICT(note_id) DO UPDATE SET fingerprint=excluded.fingerprint, points=excluded.points, updated=excluded.updated",
             params![note_id, fingerprint, serde_json::to_string(points)?, now_ms()],
         )?;
@@ -649,7 +713,7 @@ impl Store {
     /// Every hashtag with how many notes use it, most used first.
     pub fn hashtag_counts(&self) -> Result<Vec<(String, usize)>> {
         let mut m: std::collections::HashMap<String, usize> = Default::default();
-        for n in self.notes()? {
+        for n in self.active_notes()? {
             for t in crate::analysis::hashtags(&format!("{}\n{}", n.title, n.body)) {
                 *m.entry(t).or_default() += 1;
             }
@@ -667,6 +731,32 @@ mod tests {
     fn test_store() -> Store {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".cache/tests").join(new_id());
         Store::open(&dir).unwrap()
+    }
+
+    #[test]
+    fn archive_migrates_syncs_and_restores_without_losing_the_folder() -> Result<()> {
+        let s = test_store();
+        let mut n = Note::new("Tâches", "- [ ] Pain #maison", "Courses");
+        s.save_note(&mut n)?;
+        let dir = s.dir().to_owned();
+        s.conn.execute("ALTER TABLE notes DROP COLUMN archive", [])?;
+        drop(s);
+        let s = Store::open(&dir)?;
+        assert_eq!(s.note(&n.id)?, Some(n.clone()));
+        s.set_archive(&mut n, "at:1".into())?;
+        let peer = test_store();
+        assert!(peer.merge_note(&s.note(&n.id)?.unwrap())?);
+        assert!(peer.active_notes()?.is_empty());
+        assert!(peer.hashtag_counts()?.is_empty());
+        assert!(peer.trash()?.is_empty());
+        assert_ne!(crate::mcp::tasks_note(&peer)?.id, n.id);
+        peer.delete_note(&n.id)?;
+        assert_eq!(peer.trash()?.len(), 1);
+        peer.restore_note(&n.id)?;
+        let restored = peer.note(&n.id)?.unwrap();
+        assert!(!restored.deleted && !restored.archived(now_ms()));
+        assert_eq!((restored.body, restored.folder), (n.body, n.folder));
+        Ok(())
     }
 
     #[test]

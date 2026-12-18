@@ -149,6 +149,20 @@ enum Synchro {
             if recs.isEmpty || (rep["more"] as? Bool) != true { break }
         }
         if (bonjour["push"] as? Bool) == true { try await pousserVers(m, c, base, appareil) }
+        // Older servers have no assistant endpoint. An unavailable cache
+        // must never interrupt the normal exchange of notes and pictures.
+        if bonjour["assistant"] as? Bool == true {
+            let cle = "ai_cursor:\(c.idCoffre()):\(appareil)"
+            var curseur = Int64(m.meta(cle) ?? "") ?? 0
+            for _ in 0..<8 {
+                guard let rep = try? await obtenir("\(base)/assistant?since=\(curseur)"),
+                      let blob = rep["blob"] as? String,
+                      let page = try? PageAssistant.ouvrir(c, blob, appareil, curseur),
+                      page.cursor > curseur, let n = try? m.recevoirAnalyses(page, cle) else { break }
+                appliques += n
+                curseur = page.cursor
+            }
+        }
         return appliques
     }
 

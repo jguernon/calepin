@@ -6,6 +6,7 @@ enum Vue: String { case notes, taches, boucles, photos, corbeille, reglages }
 
 /// The note list's filter (the desktop's `Filter`).
 enum Filtre: Equatable {
+    case archive
     case toutes
     case tag(String)
     case dossier(String)
@@ -26,6 +27,7 @@ final class Depot {
     @ObservationIgnored private(set) var m: Magasin!
 
     // ---- data
+    private(set) var archives: [Note] = []
     /// Live notes, pinned first, then most recently modified.
     private(set) var notes: [Note] = []
     private(set) var corbeille: [Note] = []
@@ -74,7 +76,10 @@ final class Depot {
     }
 
     func recharger() {
-        let n = m.notes().sorted { a, b in a.pinned != b.pinned ? a.pinned : a.modified > b.modified }
+        let toutes = m.notes().sorted { a, b in a.pinned != b.pinned ? a.pinned : a.modified > b.modified }
+        let maintenant = maintenantMs()
+        let n = toutes.filter { !$0.archivee(maintenant) }
+        archives = toutes.filter { $0.archivee(maintenant) }
         notes = n
         corbeille = m.corbeille()
         images = Dictionary(grouping: m.toutesImages(), by: \.noteId)
@@ -100,7 +105,7 @@ final class Depot {
 
     func note(_ id: String?) -> Note? {
         guard let id else { return nil }
-        return notes.first { $0.id == id } ?? (brouillon?.id == id ? brouillon : nil)
+        return notes.first { $0.id == id } ?? archives.first { $0.id == id } ?? (brouillon?.id == id ? brouillon : nil)
     }
 
     /// Opens a note (and the Notes screen).
@@ -112,6 +117,7 @@ final class Depot {
     /// A new note, filed in the current folder (or tagged with the current hashtag).
     func nouvelle() {
         var dossier = "", corps = ""
+        if filtre == .archive { filtre = .toutes }
         if case .dossier(let c) = filtre { dossier = c }
         if case .tag(let t) = filtre { corps = "\n\n#\(t)" }
         let n = Note.nouvelle("", corps, dossier)
@@ -119,6 +125,15 @@ final class Depot {
         vue = .notes
         onglet = .notes
         ouverte = n.id
+    }
+
+    func archiver(_ id: String, _ regle: String) {
+        guard var n = m.note(id) ?? (brouillon?.id == id ? brouillon : nil), !n.deleted else { return }
+        n.archive = regle
+        m.enregistrer(n)
+        if brouillon?.id == id { brouillon = nil }
+        recharger()
+        change()
     }
 
     /// Saves the open note's title and text (a draft becomes a note on its first letter).
@@ -297,7 +312,7 @@ final class Depot {
 
     /// A task typed in the Tasks screen: added to the « Tâches » note (made if needed).
     func ajouterTache(_ texte: String) {
-        var n = m.notes().first { $0.title == Depot.noteTaches } ?? Note.nouvelle(Depot.noteTaches)
+        var n = m.notes().first { $0.title == Depot.noteTaches && !$0.archivee() } ?? Note.nouvelle(Depot.noteTaches)
         let corps = !n.body.isEmpty && !n.body.hasSuffix("\n") ? n.body + "\n" : n.body
         n.body = corps + "- [ ] \(texte)"
         m.enregistrer(n)

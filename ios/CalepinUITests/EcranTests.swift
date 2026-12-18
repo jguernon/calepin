@@ -42,29 +42,63 @@ final class EcranTests: XCTestCase {
         photo("total-2-suite")
     }
 
-    /// « Non merci », then a change of mind: the buttons next to the title.
+    func testAssistant() {
+        lancer(["-essaiNouvelle", "Appeler la clinique et réserver une salle", "-essaiAssistant", "YES"])
+        let icone = app.buttons["assistant-raccourci"]
+        attendre(icone)
+        icone.tap()
+        attendre(app.staticTexts["Appeler la clinique"])
+        photo("assistant")
+        app.buttons["Fait"].firstMatch.tap()
+        attendre(app.staticTexts["Réserver une salle"])
+        app.buttons["Plus tard (3 h)"].firstMatch.tap()
+        attendre(app.staticTexts["Rien à afficher pour le moment."])
+        app.buttons["Fermer"].tap()
+        XCTAssertTrue(icone.waitForNonExistence(timeout: 4))
+        app.buttons["Actions de la note"].tap()
+        attendre(app.buttons["À retenir"])
+        app.buttons["À retenir"].tap()
+        attendre(app.staticTexts["Rien à afficher pour le moment."])
+    }
+
+    func testArchive() {
+        lancer(["-essaiNouvelle", "Épicerie¶- [ ] Pain¶- [ ] Lait"])
+        attendre(app.buttons["Archivage"])
+        app.buttons["Archivage"].tap()
+        attendre(app.buttons["Archiver maintenant"])
+        app.buttons["Archiver maintenant"].tap()
+        attendre(app.staticTexts["Note archivée"])
+        app.buttons["Restaurer"].tap()
+        XCTAssertTrue(app.staticTexts["Note archivée"].waitForNonExistence(timeout: 4))
+        app.buttons["Actions de la note"].tap()
+        attendre(app.buttons["Archivage"])
+    }
+
+    /// « Non merci », then a change of mind in the overflow menu.
     func testBoutons() {
         lancer(["-essaiNouvelle", "Loyer 900 $¶Épicerie 120 $¶¶pain¶lait"])
         attendre(app.buttons["Non merci"])
         app.buttons["Non merci"].tap()
         sleep(1)
         photo("boutons-1")
+        app.buttons["Actions de la note"].tap()
+        attendre(app.buttons["Faire le total des montants"])
         app.buttons["Faire le total des montants"].tap()
         sleep(2)
         let total = "Loyer 900 $\nÉpicerie 120 $\n\nTotal = 1\u{a0}020\u{a0}$\n\n"
         XCTAssertEqual(corps.value as? String, total + "pain\nlait")
         photo("boutons-2-total")
         // The cursor waits on the empty line under the amounts: a first checkbox there.
+        app.buttons["Actions de la note"].tap()
+        attendre(app.buttons["En faire une liste de tâches"])
         app.buttons["En faire une liste de tâches"].tap()
         sleep(1)
         app.typeText("Payer Hydro")
         sleep(1)
         XCTAssertEqual(corps.value as? String, total.replacingOccurrences(of: "$\n\nTotal", with: "$\n- [ ] Payer Hydro\n\nTotal") + "pain\nlait")
         photo("boutons-3-liste")
-        // The scissors sit on the same row.
-        let ciseaux = app.buttons["Séparer en notes (ou la sélection)"]
-        XCTAssertTrue(ciseaux.isHittable)
-        XCTAssertEqual(ciseaux.frame.midY, app.buttons["Faire le total des montants"].frame.midY, accuracy: 1)
+        app.buttons["Actions de la note"].tap()
+        attendre(app.buttons["Séparer en notes (ou la sélection)"])
     }
 
     /// Two fingers change the size of this note's text, and it is kept.

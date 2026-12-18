@@ -238,6 +238,28 @@ object Synchro {
             if (recs.length() == 0 || !rep.optBoolean("more", false)) break
         }
         if (bonjour.optBoolean("push", false)) pousserVers(m, c, base, appareil)
+        // Optional extension. A failed assistant request must not block note sync.
+        if (bonjour.optBoolean("assistant")) {
+            runCatching {
+                val cle = "ai_cursor:${c.idCoffre()}:$appareil"
+                val curseur = m.meta(cle)?.toLongOrNull() ?: 0L
+                val blob = obtenir("$base/assistant?since=$curseur").getString("blob")
+                val page = Assistant.ouvrirPage(c, blob, appareil, curseur)
+                val items = page.getJSONArray("items")
+                var changements = 0
+                for (i in 0 until items.length()) {
+                    if (m.recevoirAnalyse(items.getJSONObject(i))) changements++
+                }
+                if (page.getLong("cursor") > curseur) {
+                    m.ecrireMeta(cle, page.getLong("cursor").toString())
+                    relance.set(true)
+                }
+                if (changements > 0) {
+                    android.util.Log.i("CalepinAssistant", "Analyses reçues : $changements")
+                    appliques += changements
+                }
+            }
+        }
         return appliques
     }
 

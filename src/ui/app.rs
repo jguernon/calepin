@@ -20,6 +20,8 @@ use calepin::secrets::{self, Kind};
 use calepin::store::{ImageInfo, Note, Store};
 use calepin::totals;
 
+#[path = "archive.rs"]
+mod archive;
 #[path = "ai.rs"]
 mod ai;
 #[path = "inline.rs"]
@@ -66,6 +68,7 @@ pub enum ListTab {
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Filter {
+    Archive,
     All,
     Tag(String),
     Folder(String),
@@ -103,6 +106,9 @@ pub struct Calepin {
     store: Store,
     data_version: i64,
     notes: Vec<Note>,
+    archived: Vec<Note>,
+    archive_menu: bool,
+    more_tools: bool,
     images: HashMap<String, Vec<ImageInfo>>,
     tags: TagList,
     folders: Vec<(String, usize)>,
@@ -414,6 +420,9 @@ impl Calepin {
             data_version: store.data_version(),
             store,
             notes: vec![],
+            archived: vec![],
+            archive_menu: false,
+            more_tools: false,
             images: HashMap::new(),
             tags,
             folders: vec![],
@@ -496,7 +505,7 @@ impl Calepin {
         };
         this.reload(cx);
         this.score.shown = this.score.words as f64;
-        if this.notes.is_empty() {
+        if this.notes.is_empty() && this.archived.is_empty() {
             this.welcome(window, cx);
         }
         // On a phone, start on the list (not on the note selected for the desktop).
@@ -517,6 +526,8 @@ impl Calepin {
         let reload_started = std::time::Instant::now();
         self.notes = self.store.notes().unwrap_or_default();
         self.notes.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.modified.cmp(&a.modified)));
+        let now = calepin::store::now_ms();
+        (self.archived, self.notes) = std::mem::take(&mut self.notes).into_iter().partition(|n| n.archived(now));
         self.images.clear();
         for i in self.store.all_images().unwrap_or_default() {
             self.images.entry(i.note_id.clone()).or_default().push(i);
@@ -599,7 +610,9 @@ impl Calepin {
                 let alive = this
                     .update_in(cx, |this, window, cx| {
                         let applied = this.sync.as_ref().map_or(0, |n| n.applied_total());
-                        if this.store.data_version() != this.data_version || applied != this.sync_applied {
+                        let now = calepin::store::now_ms();
+                        if this.store.data_version() != this.data_version || applied != this.sync_applied
+                            || this.notes.iter().any(|n| n.archived(now)) {
                             this.sync_applied = applied;
                             this.reload(cx);
                             this.refresh_open_note(window, cx);
@@ -743,12 +756,15 @@ impl Calepin {
     // ---------------------------------------------------------- notes
 
     fn current(&self) -> Option<&Note> {
-        self.selected.as_ref().and_then(|id| self.notes.iter().find(|n| &n.id == id))
+        self.selected.as_ref().and_then(|id| self.notes.iter().chain(&self.archived).find(|n| &n.id == id))
     }
 
     fn open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.save_now(cx) { return; }
-        let Some(n) = self.notes.iter().find(|n| n.id == id).cloned() else { return };
+        let Some(n) = self.notes.iter().chain(&self.archived).find(|n| n.id == id).cloned() else { return };
+        self.archive_menu = false;
+        self.more_tools = false;
+        self.confirm_delete = false;
         self.selected = Some(n.id.clone());
         self.reveal_secrets = false;
         self.opened_at = Instant::now();
@@ -797,6 +813,7 @@ impl Calepin {
 
     fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.save_now(cx) { return; }
+        if self.filter == Filter::Archive { self.filter = Filter::All; }
         let folder = match &self.filter {
             Filter::Folder(f) => f.clone(),
             _ => String::new(),
@@ -893,7 +910,9 @@ impl Calepin {
             // Cancel the pending action (e.g. delete) on the new copy.
             return false;
         }
-        if let Some(slot) = self.notes.iter_mut().find(|x| x.id == id) {
+        if self.archived.iter().any(|x| x.id == id) {
+            self.reload(cx);
+        } else if let Some(slot) = self.notes.iter_mut().find(|x| x.id == id) {
             *slot = n;
         }
         *self.tags.borrow_mut() = self.store.hashtag_counts().unwrap_or_default();
@@ -1121,7 +1140,9 @@ impl Calepin {
         n.secrets.no.retain(|f| f != &fp);
         if is_password { n.secrets.yes.push(fp) } else { n.secrets.no.push(fp) }
         if !self.persist(&mut n, cx) { return; }
-        if let Some(slot) = self.notes.iter_mut().find(|x| x.id == id) {
+        if self.archived.iter().any(|x| x.id == id) {
+            self.reload(cx);
+        } else if let Some(slot) = self.notes.iter_mut().find(|x| x.id == id) {
             *slot = n;
         }
         self.data_version = self.store.data_version();
@@ -1556,6 +1577,7 @@ impl Calepin {
             View::Settings => tr("Réglages", "Settings").into(),
             View::Notes => match &self.filter {
                 Filter::All => "Calepin".into(),
+                Filter::Archive => "Archive".into(),
                 Filter::Tag(t) => format!("#{t}").into(),
                 Filter::Folder(f) => f.clone().into(),
             },
@@ -1608,6 +1630,7 @@ impl Calepin {
                     .text_color(th().text_strong)
                     .child(if in_note { tr("Notes", "Notes").into() } else { title }),
             )
+            .when(in_note, |d| d.child(self.note_tools(false, cx)))
             .into_any_element()
     }
 
@@ -1772,7 +1795,17 @@ impl Calepin {
         }
         rail = rail.child(lists).child(
             div().pb(px(8.)).child(
-                self.nav_item("nav-corbeille", "trash", tr("Corbeille", "Trash").into(), (trash_count > 0).then_some(trash_count), v == View::Trash)
+                self.nav_item("nav-archive", "archive", "Archive".into(), Some(self.archived.len()), v == View::Notes && self.filter == Filter::Archive)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.save_now(cx) { return; }
+                        this.view = View::Notes;
+                        this.filter = Filter::Archive;
+                        this.list_tab = ListTab::Notes;
+                        this.phone_note = false;
+                        cx.notify();
+                    })),
+            ).child(
+                self.nav_item("nav-corbeille", "trash", tr("Notes supprimées", "Deleted notes").into(), (trash_count > 0).then_some(trash_count), v == View::Trash)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !this.save_now(cx) { return; }
                         this.confirm_empty = false;
@@ -1797,10 +1830,10 @@ impl Calepin {
 
     fn filtered(&self, cx: &App) -> Vec<&Note> {
         let q = self.search.read(cx).value().trim().to_lowercase();
-        self.notes
-            .iter()
+        let source = if self.filter == Filter::Archive { &self.archived } else { &self.notes };
+        source.iter()
             .filter(|n| match &self.filter {
-                Filter::All => true,
+                Filter::All | Filter::Archive => true,
                 Filter::Tag(t) => analysis::hashtags(&format!("{}\n{}", n.title, n.body)).contains(t),
                 Filter::Folder(f) => &n.folder == f || n.folder.starts_with(&format!("{f}/")),
             })
@@ -1857,7 +1890,7 @@ impl Calepin {
                     .child(month_label(*y, *m))
                     .into_any_element(),
                 TimelineRow::Card { id, day } => {
-                    let Some(n) = this.notes.iter().find(|n| &n.id == id).cloned() else { return div().into_any_element() };
+                    let Some(n) = this.notes.iter().chain(&this.archived).find(|n| &n.id == id).cloned() else { return div().into_any_element() };
                     div()
                         .w_full()
                         .flex()
@@ -2194,6 +2227,7 @@ impl Calepin {
     fn render_list(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let header = match &self.filter {
             Filter::All => tr("Toutes les notes", "All notes").to_string(),
+            Filter::Archive => "Archive".into(),
             Filter::Tag(t) => format!("#{t}"),
             Filter::Folder(f) => f.clone(),
         };
@@ -2212,7 +2246,7 @@ impl Calepin {
         }
         let ids = self.list_ids.clone();
         let item = cx.processor(move |this: &mut Self, i: usize, _window, cx| -> AnyElement {
-            let Some(n) = ids.get(i).and_then(|id| this.notes.iter().find(|n| &n.id == id)).cloned() else {
+            let Some(n) = ids.get(i).and_then(|id| this.notes.iter().chain(&this.archived).find(|n| &n.id == id)).cloned() else {
                 return div().into_any_element();
             };
             let last = i + 1 == ids.len();
@@ -2392,6 +2426,8 @@ impl Calepin {
         let mut out = Vec::new();
         let Some(note) = self.current().cloned() else { return out };
 
+        out.extend(self.archive_banner(&note, cx));
+
         // Pasted image: offer to scribble.
         if let Some(img_id) = self.pasted_image.clone() {
             out.push(
@@ -2435,7 +2471,7 @@ impl Calepin {
         }
 
         // Amounts on several lines → a total under them.
-        let total = self.insights.total.filter(|_| self.store.meta(&Store::no_total_key(&note.id)).is_none());
+        let total = self.suggested_total(&note);
         if let Some(list) = total {
             let sum = totals::preview(&self.editor_body(cx), list, is_english());
             let id = note.id.clone();
@@ -2459,7 +2495,7 @@ impl Calepin {
 
         // Loose bullets → tasks (one question at a time).
         if total.is_none()
-            && let Some(run) = self.insights.bullets.iter().find(|r| !self.dismissed_bullets.contains(&(note.id.clone(), r.start))).cloned() {
+            && let Some(run) = self.suggested_bullets(&note) {
             let n = run.len();
             let (r1, key) = (run.clone(), (note.id.clone(), run.start));
             out.push(
@@ -2666,7 +2702,6 @@ impl Calepin {
             let parts: Vec<&str> = note.folder.split('/').collect();
             if parts.len() > 2 { format!("…/{}", parts[parts.len() - 2..].join("/")) } else { note.folder.clone() }
         };
-        let pinned = note.pinned;
         let vue = cx.entity().downgrade();
 
         let page = div()
@@ -2675,6 +2710,10 @@ impl Calepin {
             .flex_col()
             .px(px(if compact { 16. } else { 28. }))
             .pt(px(if compact { 12. } else { 18. }))
+            .when(!super::client_frame() && !compact, |d|
+                d.child(div().flex().justify_end().pr(px(sparkle_room.max(0.))).child(self.note_tools(false, cx))))
+            .when(compact && self.more_tools, |d|
+                d.child(div().flex().justify_end().pr(px(sparkle_room.max(0.))).child(self.note_tools(true, cx))))
             .pb(px(10.))
             .gap(px(10.))
             .child(
@@ -2721,73 +2760,7 @@ impl Calepin {
                                 })),
                         )
                     })
-                    // The total, the list and the scissors, whenever one wants them (the banners only ask once).
-                    .when(!confirm, |d| {
-                        let tool = |id: &'static str, name: &'static str, help: &'static str| {
-                            div()
-                                .id(id)
-                                .flex_none()
-                                .p(px(4.))
-                                .rounded(radius(6.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(th().hover))
-                                .tooltip(zoom::tip(help))
-                                .child(icon(name, 15., th().icon))
-                        };
-                        d.child(
-                            tool("faire-total", "sigma", tr("Faire le total des montants", "Add up the amounts"))
-                                .ml(px(6.))
-                                .on_click(cx.listener(|this, _, window, cx| this.total_button(window, cx))),
-                        )
-                        .child(
-                            tool("faire-liste", "list-checks", tr("En faire une liste de tâches", "Turn into a task list"))
-                                .on_click(cx.listener(|this, _, window, cx| this.list_button(window, cx))),
-                        )
-                        .child(
-                            tool("faire-separer", "scissors", tr("Séparer en notes (ou la sélection)", "Split into notes (or the selection)"))
-                                .on_click(cx.listener(|this, _, window, cx| this.split_button(window, cx))),
-                        )
-                    })
                     .when(!compact && !confirm, |d| d.child(self.text_size_buttons(cx)))
-                    // Pin and trash sit by the date, far from the ✨.
-                    .child(
-                        div()
-                            .id("epingler")
-                            .flex_none()
-                            .ml(px(6.))
-                            .p(px(4.))
-                            .rounded(radius(6.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(th().hover))
-                            .child(icon(if pinned { "pin-off" } else { "pin" }, 14., if pinned { th().warn } else { th().icon }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if !this.save_now(cx) { return; }
-                                if let Some(id) = this.selected.clone()
-                                    && let Some(mut n) = this.store.note(&id).ok().flatten()
-                                {
-                                    n.pinned = !n.pinned;
-                                    if !this.persist(&mut n, cx) { return; }
-                                    this.reload(cx);
-                                    this.kick_sync();
-                                }
-                            })),
-                    )
-                    .when(!confirm, |d| {
-                        d.child(
-                            div()
-                                .id("supprimer")
-                                .flex_none()
-                                .p(px(4.))
-                                .rounded(radius(6.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(th().hover))
-                                .child(icon("trash", 14., th().icon))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirm_delete = true;
-                                    cx.notify();
-                                })),
-                        )
-                    })
                     .when(confirm, |d| {
                         d.child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(th().danger).child(tr("Mettre à la corbeille?", "Move to trash?")))
                             .child(button("supprimer-oui", tr("Oui", "Yes"), false).text_color(th().danger).on_click(cx.listener(
@@ -3920,9 +3893,11 @@ impl Render for Calepin {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(th().text)
                             // The white-tile app icon, as Jasette's title bar.
+                            .flex_1()
                             .child(img(title_icon()).size(px(18.)))
                             .child("Calepin"),
-                    ),
+                    ).when(!compact && self.view == View::Notes && self.current().is_some() && self.scribble.is_none() && self.photo_open.is_none(),
+                        |bar| bar.child(self.note_tools(false, cx))),
                 )
                 .child(div().flex_1().min_h(px(0.)).child(app)),
         )

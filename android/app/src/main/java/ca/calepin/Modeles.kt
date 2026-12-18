@@ -27,6 +27,7 @@ data class Note(
     val secretsYes: List<String> = emptyList(),
     /** "Not a password": never asked again. */
     val secretsNo: List<String> = emptyList(),
+    val archive: String = "",
 ) {
     // Same order as Note::wins_over in Rust. UTF-16 order differs for emoji.
     fun prioritaireSur(other: Note): Boolean {
@@ -56,6 +57,7 @@ data class Note(
         if (folder != other.folder) return texte(folder, other.folder) > 0
         if (pinned != other.pinned) return pinned
         if (source != other.source) return texte(source, other.source) > 0
+        if (archive != other.archive) return texte(archive, other.archive) > 0
         if (secretsYes != other.secretsYes) return liste(secretsYes, other.secretsYes) > 0
         return liste(secretsNo, other.secretsNo) > 0
     }
@@ -93,7 +95,7 @@ object Json {
         .put("id", n.id).put("title", n.title).put("body", n.body).put("folder", n.folder)
         .put("created", n.created).put("modified", n.modified)
         .put("deleted", n.deleted).put("purged", n.purged).put("pinned", n.pinned)
-        .put("source", n.source)
+        .put("source", n.source).put("archive", n.archive)
         .put("secrets", JSONObject().put("yes", JSONArray(n.secretsYes)).put("no", JSONArray(n.secretsNo)))
 
     fun note(o: JSONObject): Note {
@@ -108,6 +110,7 @@ object Json {
             deleted = o.optBoolean("deleted", false),
             purged = o.optBoolean("purged", false),
             pinned = o.optBoolean("pinned", false),
+            archive = o.optString("archive", ""),
             source = o.optString("source", ""),
             secretsYes = liste(s?.optJSONArray("yes")),
             secretsNo = liste(s?.optJSONArray("no")),
@@ -145,4 +148,27 @@ object Json {
 
     fun mots(a: List<String>): String = JSONArray(a).toString()
     fun mots(s: String): List<String> = runCatching { liste(JSONArray(s)) }.getOrDefault(emptyList())
+}
+
+// Same wire format as src/archive.rs. Only local saves may start the timer.
+val Note.echeanceArchive: Long?
+    get() = if (archive.startsWith("at:") || archive.startsWith("done:"))
+        archive.substringAfter(':').toLongOrNull()?.takeIf { it > 0 } else null
+
+fun Note.archivee(now: Long = System.currentTimeMillis()) = echeanceArchive?.let { it <= now } == true
+
+fun Note.actualiserArchive(now: Long = System.currentTimeMillis()): Note {
+    if (deleted) return copy(archive = "off")
+    if (archivee(now) || (archive != "done" && !archive.startsWith("done:"))) return this
+    val liste = Analyse.taches(body)
+    if (liste.isEmpty() || liste.any { !it.faite }) return copy(archive = "done")
+    return if (echeanceArchive == null) copy(archive = "done:${now + 86_400_000}") else this
+}
+
+fun suggererArchive(titre: String, corps: String): Boolean {
+    val mots = (titre + " " + corps.substringBefore('\n')).lowercase().split(Regex("[^\\p{L}\\p{N}]+"))
+    if (mots.any { it in listOf("weekly", "daily", "recurring", "hebdo", "hebdomadaire", "routine", "quotidien") }) return false
+    val nb = Analyse.taches(corps).size
+    return nb > 0 && (mots.any { it in listOf("épicerie", "epicerie", "courses", "achats", "groceries", "grocery", "shopping") }
+        || (nb >= 2 && corps.lineSequence().count { it.isNotBlank() } == nb))
 }

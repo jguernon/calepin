@@ -13,6 +13,7 @@ enum class Vue { NOTES, TACHES, BOUCLES, PHOTOS, CORBEILLE, REGLAGES }
 
 /** The note list's filter (the desktop's `Filter`). */
 sealed class Filtre {
+    data object Archive : Filtre()
     data object Toutes : Filtre()
     data class Tag(val nom: String) : Filtre()
     data class Dossier(val chemin: String) : Filtre()
@@ -33,6 +34,8 @@ object Depot {
     private val principal = Handler(Looper.getMainLooper())
 
     // ---- data
+    var archives by mutableStateOf(listOf<Note>())
+        private set
     /** Live notes, pinned first, then most recently modified. */
     var notes by mutableStateOf(listOf<Note>())
         private set
@@ -91,7 +94,9 @@ object Depot {
     }
 
     fun recharger() {
-        val n = m.notes().sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.modified })
+        val maintenant = System.currentTimeMillis()
+        val (rangees, n) = m.notes().sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.modified }).partition { it.archivee(maintenant) }
+        archives = rangees
         notes = n
         corbeille = m.corbeille()
         images = m.toutesImages().groupBy { it.noteId }
@@ -119,7 +124,7 @@ object Depot {
         Synchro.change(m)
     }
 
-    fun note(id: String?): Note? = if (id == null) null else notes.firstOrNull { it.id == id } ?: brouillon?.takeIf { it.id == id }
+    fun note(id: String?): Note? = if (id == null) null else notes.firstOrNull { it.id == id } ?: archives.firstOrNull { it.id == id } ?: brouillon?.takeIf { it.id == id }
 
     /** Opens a note (and the Notes screen). */
     fun ouvrir(id: String) {
@@ -129,6 +134,7 @@ object Depot {
 
     /** A new note, filed in the current folder (or tagged with the current hashtag). */
     fun nouvelle() {
+        if (filtre == Filtre.Archive) filtre = Filtre.Toutes
         val dossier = (filtre as? Filtre.Dossier)?.chemin ?: ""
         val corps = (filtre as? Filtre.Tag)?.let { "\n\n#${it.nom}" } ?: ""
         val n = Note.nouvelle("", corps, dossier)
@@ -139,6 +145,15 @@ object Depot {
     }
 
     /** Saves the open note's title and text (a draft becomes a note on its first letter). */
+    fun archiver(id: String, regle: String) {
+        val n = m.note(id) ?: brouillon?.takeIf { it.id == id } ?: return
+        if (n.deleted) return
+        m.enregistrer(n.copy(archive = regle))
+        if (brouillon?.id == id) brouillon = null
+        recharger()
+        change()
+    }
+
     fun enregistrer(id: String, titre: String, corps: String) {
         val n = m.note(id) ?: brouillon?.takeIf { it.id == id } ?: return
         if (n.title == titre && n.body == corps) return
@@ -280,7 +295,7 @@ object Depot {
 
     /** A task typed in the Tasks screen: added to the « Tâches » note (made if needed). */
     fun ajouterTache(texte: String) {
-        val n = m.notes().firstOrNull { it.title == NOTE_TACHES } ?: Note.nouvelle(NOTE_TACHES)
+        val n = m.notes().firstOrNull { it.title == NOTE_TACHES && !it.archivee() } ?: Note.nouvelle(NOTE_TACHES)
         val corps = if (n.body.isNotEmpty() && !n.body.endsWith('\n')) n.body + "\n" else n.body
         m.enregistrer(n.copy(body = corps + "- [ ] $texte"))
         recharger()

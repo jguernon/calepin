@@ -75,7 +75,7 @@ impl Calepin {
             return;
         }
         let (id, path) = (id.to_string(), self.store.image_original_path(id));
-        let title = self.store.image(&id).ok().flatten().and_then(|i| self.notes.iter().find(|n| n.id == i.note_id).map(|n| n.display_title())).unwrap_or_default();
+        let title = self.store.image(&id).ok().flatten().and_then(|i| self.notes.iter().chain(&self.archived).find(|n| n.id == i.note_id).map(|n| n.display_title())).unwrap_or_default();
         let lang = if calepin::i18n::is_english() { "en" } else { "fr" };
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -227,7 +227,7 @@ impl Calepin {
         let id = self.photo_open.clone()?;
         let info = self.store.image(&id).ok().flatten()?;
         let handle = self.image_handle(&info)?;
-        let note = self.notes.iter().find(|n| n.id == info.note_id).cloned();
+        let note = self.notes.iter().chain(&self.archived).find(|n| n.id == info.note_id).cloned();
         let when = local(info.created).format("%Y-%m-%d %H:%M").to_string();
         let (note_id, id_g, id_ai) = (info.note_id.clone(), id.clone(), id.clone());
         let busy = self.ai_busy.contains(&format!("photo:{id}"));

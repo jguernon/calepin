@@ -305,3 +305,64 @@ final class ZipTests: XCTestCase {
         XCTAssertNil(Analyse.avantRetour(t, 5))
     }
 }
+
+final class ArchiveTests: XCTestCase {
+    func testDelaiEtSynchro() throws {
+        var n = Note.nouvelle("Épicerie", "- [x] Pain")
+        XCTAssertTrue(suggererArchive(n.title, n.body))
+        n.archive = "done"
+        n.actualiserArchive(10)
+        n = try Json.note(Json.note(n))
+        n.actualiserArchive(20)
+        XCTAssertFalse(n.archivee(86_400_009))
+        XCTAssertTrue(n.archivee(86_400_010))
+        n.body = "- [ ] Pain"
+        var expiree = n
+        expiree.actualiserArchive(86_400_011)
+        XCTAssertTrue(expiree.archivee(86_400_011))
+        n.actualiserArchive(30)
+        XCTAssertNil(n.echeanceArchive)
+        n.archive = "at:40"
+        n.actualiserArchive(35)
+        XCTAssertTrue(n.archivee(40))
+        n.deleted = true
+        n.actualiserArchive(50)
+        XCTAssertEqual(n.archive, "off")
+    }
+}
+
+final class AssistantTests: XCTestCase {
+    func testPageChiffreeEtCache() throws {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: d) }
+        let m = try Magasin(dossier: d)
+        var note = m.enregistrer(Note.nouvelle("Test", "Appeler la clinique"))
+        let rev = m.meta("rev")
+        let coffre = Coffre.generer()
+        let item = AnalyseAssistant(id: note.id, fingerprint: AnalyseAssistant.empreinte(note), updated: 20,
+            points: [Suggestion(texte: "Appeler demain", genre: "suivi", echeance: "2026-12-19")])
+        let page = PageAssistant(kind: "assistant", device: "pc", since: 0, cursor: 20, items: [item])
+        let blob = try coffre.sceller(JSONEncoder().encode(page))
+        XCTAssertThrowsError(try PageAssistant.ouvrir(Coffre.generer(), blob, "pc", 0))
+        XCTAssertThrowsError(try PageAssistant.ouvrir(coffre, blob, "autre", 0))
+        XCTAssertThrowsError(try PageAssistant.ouvrir(coffre, blob, "pc", 1))
+        let p = try PageAssistant.ouvrir(coffre, blob, "pc", 0)
+        XCTAssertEqual(try m.recevoirAnalyses(p, "curseur"), 1)
+        XCTAssertEqual(m.meta("curseur"), "20")
+        XCTAssertEqual(m.meta("rev"), rev)
+        XCTAssertEqual(try m.recevoirAnalyses(p, "curseur"), 0)
+        XCTAssertEqual(m.analyse(note.id)?.suggestions(note).first?.texte, "Appeler demain")
+        note.body += "!"
+        XCTAssertTrue(item.suggestions(note).isEmpty)
+        m.enregistrer(note)
+        XCTAssertNil(m.analyse(note.id))
+    }
+
+    func testFaitEtRappel() {
+        XCTAssertTrue(Suggestion.visible(nil, 100))
+        XCTAssertFalse(Suggestion.visible("fait", 100))
+        XCTAssertFalse(Suggestion.visible("plus_tard:101", 100))
+        XCTAssertTrue(Suggestion.visible("plus_tard:101", 101))
+        XCTAssertEqual(Suggestion.rappel, 10_800_000)
+    }
+}

@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.12" date="2026-12-18">
+      <description>
+        <p>Archive notes manually or on a schedule and restore them to their original folder. The toolbar now adapts to the note.</p>
+        <p xml:lang="fr">Archivez vos notes manuellement ou selon un délai et restaurez-les dans leur dossier d’origine. La barre d’outils s’adapte à la note.</p>
+      </description>
+    </release>
     <release version="0.1.10" date="2026-12-17">
       <description>
         <p>Calepin retries failed saves, keeps a draft when another device changes the open note, and saves all sections together when splitting a note.</p>

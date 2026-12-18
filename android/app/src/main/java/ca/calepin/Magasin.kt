@@ -34,9 +34,11 @@ class Magasin(contexte: Context, val dossier: File = File(contexte.filesDir, "ca
         }
 
         override fun onOpen(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS assistant(note_id TEXT PRIMARY KEY, updated INTEGER NOT NULL, resultat TEXT NOT NULL)")
             // Added after the desktop's first release: harmless once present.
             for (s in listOf(
                 "ALTER TABLE images ADD COLUMN words TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE notes ADD COLUMN archive TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE notes ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
                 "ALTER TABLE images ADD COLUMN rev INTEGER NOT NULL DEFAULT 0",
             )) runCatching { db.execSQL(s) }
@@ -58,6 +60,26 @@ class Magasin(contexte: Context, val dossier: File = File(contexte.filesDir, "ca
         db.insertWithOnConflict("meta", null, ContentValues().apply { put("key", cle); put("value", valeur) }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun analyse(id: String): JSONObject? =
+        db.rawQuery("SELECT resultat FROM assistant WHERE note_id=?", arrayOf(id)).use {
+            if (it.moveToFirst()) JSONObject(it.getString(0)) else null
+        }
+
+    fun recevoirAnalyse(resultat: JSONObject): Boolean = synchronized(verrou) {
+        val id = resultat.getString("id")
+        val n = note(id) ?: return false
+        if (!Assistant.correspond(n, resultat)) return false
+        val date = resultat.getLong("updated")
+        val avant = analyse(id)
+        if (avant != null && avant.getLong("updated") >= date) return false
+        db.replaceOrThrow("assistant", null, ContentValues().apply {
+            put("note_id", id)
+            put("updated", date)
+            put("resultat", resultat.toString())
+        })
+        true
+    }
+
     /** A new local revision number (strictly increasing on this device). */
     private fun prochaineRev(): Long {
         val r = (meta("rev")?.toLongOrNull() ?: 0L) + 1
@@ -73,7 +95,7 @@ class Magasin(contexte: Context, val dossier: File = File(contexte.filesDir, "ca
         return Note(
             id = c.getString(o), title = c.getString(o + 1), body = c.getString(o + 2), folder = c.getString(o + 3),
             created = c.getLong(o + 4), modified = c.getLong(o + 5), deleted = del != 0L, purged = del == 2L,
-            pinned = c.getLong(o + 7) != 0L, source = c.getString(o + 8),
+            archive = c.getString(o + 10), pinned = c.getLong(o + 7) != 0L, source = c.getString(o + 8),
             secretsYes = sec?.optJSONArray("yes")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
             secretsNo = sec?.optJSONArray("no")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
         )
@@ -102,10 +124,14 @@ class Magasin(contexte: Context, val dossier: File = File(contexte.filesDir, "ca
                 put("created", n.created); put("modified", n.modified)
                 put("deleted", if (n.purged) 2 else if (n.deleted) 1 else 0)
                 put("pinned", if (n.pinned) 1 else 0); put("source", n.source)
+                put("archive", n.archive)
                 put("secrets", JSONObject().put("yes", JSONArray(n.secretsYes)).put("no", JSONArray(n.secretsNo)).toString())
                 put("rev", rev)
             }
             db.insertWithOnConflict("notes", null, v, SQLiteDatabase.CONFLICT_REPLACE)
+            if (n.deleted || analyse(n.id)?.let { !Assistant.correspond(n, it) } == true) {
+                db.delete("assistant", "note_id=?", arrayOf(n.id))
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -114,7 +140,7 @@ class Magasin(contexte: Context, val dossier: File = File(contexte.filesDir, "ca
 
     /** Saves a local edit: bumps `modified`. Returns the saved note. */
     fun enregistrer(n: Note): Note {
-        val m = n.copy(modified = maxOf(System.currentTimeMillis(), n.modified + 1))
+        val m = n.actualiserArchive().copy(modified = maxOf(System.currentTimeMillis(), n.modified + 1))
         poserNote(m)
         return m
     }
@@ -289,7 +315,7 @@ class Magasin(contexte: Context, val dossier: File = File(contexte.filesDir, "ca
     }
 
     companion object {
-        private const val COLS_NOTE = "id,title,body,folder,created,modified,deleted,pinned,source,secrets"
+        private const val COLS_NOTE = "id,title,body,folder,created,modified,deleted,pinned,source,secrets,archive"
         private const val COLS_IMAGE = "id,note_id,created,modified,deleted,strokes,words"
 
         /** The desktop's schema (store.rs), with the columns it added since. */

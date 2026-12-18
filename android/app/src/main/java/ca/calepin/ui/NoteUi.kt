@@ -81,6 +81,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.graphics.vector.ImageVector
+import ca.calepin.archivee
+import ca.calepin.echeanceArchive
+import ca.calepin.suggererArchive
 import ca.calepin.Analyse
 import ca.calepin.Depot
 import ca.calepin.Langue
@@ -106,6 +112,24 @@ class Edition(n: Note) {
     /** Phone layout: the note's tasks instead of its text. */
     var vueTaches by mutableStateOf(false)
     /** Topics set aside with « Plus tard » (the desktop's split_key): they come back once the topics change. */
+    var pucesEcartees by mutableStateOf(setOf<Int>())
+
+    @Composable
+    fun totalPropose(): Int? = remember(corps.text, Depot.version) {
+        Totaux.proposer(corps.text)?.takeIf { !Depot.sansTotal(id) }
+    }
+
+    @Composable
+    fun pucesProposees(): IntRange? = remember(corps.text, pucesEcartees) {
+        Analyse.suitesDePuces(corps.text).firstOrNull { s ->
+            s.first !in pucesEcartees && s.none { Totaux.compte(corps.text, it) }
+        }
+    }
+
+    @Composable
+    fun archiveProposee(note: Note): Boolean = note.archive.isEmpty() && !note.pinned &&
+        remember(titre, corps.text) { suggererArchive(titre, corps.text) }
+
     var sujetsEcartes by mutableStateOf(setOf<String>())
     /** The split banner waits a little after opening (the cut lines show right away). */
     var banniereSujets by mutableStateOf(false)
@@ -284,17 +308,9 @@ fun BarreNote(note: Note, edition: Edition) {
                     if (edition.revelerCodes) P.averti else P.iconeBarre, taille = 20.dp,
                 ) { edition.revelerCodes = !edition.revelerCodes }
             }
-            IconeBouton(Icones.ajouterImage, t("Ajouter une photo"), P.iconeBarre, taille = 20.dp) {
+            MenusNote(note, edition, ajouterPhoto = {
                 photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            }
-            IconeBouton(
-                if (note.pinned) Icones.desepingler else Icones.epingle, t("Épingler"),
-                if (note.pinned) P.averti else P.iconeBarre, taille = 20.dp,
-            ) {
-                edition.enregistrer()
-                if (Depot.m.note(note.id) != null) Depot.epingler(note.id)
-            }
-            IconeBouton(Icones.corbeille, t("Mettre à la corbeille"), P.iconeBarre, taille = 20.dp) { confirmer = true }
+            }) { confirmer = true }
         },
     )
     if (confirmer) {
@@ -372,6 +388,7 @@ fun EcranNote(note: Note, edition: Edition) {
     val taches = remember(texte) { Analyse.taches(texte) }
     val enTaches = edition.vueTaches && taches.isNotEmpty()
     val defile = rememberScrollState()
+    val marge = 18.dp
     val auDepart = remember(edition) { intArrayOf(edition.taille) }
     Column(
         Modifier.fillMaxSize().background(P.fil)
@@ -389,10 +406,9 @@ fun EcranNote(note: Note, edition: Edition) {
                 fin = { TailleTexte.garder(edition.id, edition.taille) },
             )
             .ombreHaut(defile).verticalScroll(defile)
-            .padding(start = 18.dp, end = 18.dp, top = 6.dp),
+            .padding(start = marge, end = marge, top = marge),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // The big title, then the total, the list and the scissors, whenever one wants them (the banners only ask once).
         Row {
             Box(Modifier.weight(1f)) {
                 if (edition.titre.isEmpty()) {
@@ -411,12 +427,6 @@ fun EcranNote(note: Note, edition: Edition) {
                     cursorBrush = SolidColor(P.accent),
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
-            // Centred on the title's first line, the fingers' 44 dp overflowing it.
-            Row(Modifier.height(34.dp).wrapContentHeight(unbounded = true)) {
-                IconeBouton(Icones.somme, t("Faire le total des montants"), P.iconeBarre, taille = 20.dp) { edition.boutonTotal() }
-                IconeBouton(Icones.taches, t("En faire une liste de tâches"), P.iconeBarre, taille = 20.dp) { edition.boutonListe() }
-                IconeBouton(Icones.ciseaux, t("Séparer en notes (ou la sélection)"), P.iconeBarre, taille = 20.dp) { edition.boutonCiseaux() }
             }
         }
         Bannieres(note, edition)
@@ -476,6 +486,7 @@ fun RangeeTache(tache: Analyse.Tache, auBas: () -> Unit, onClick: () -> Unit) = 
 /** The smart banners (the desktop's `render_banners`): password question, bullets → tasks. */
 @Composable
 private fun Bannieres(note: Note, edition: Edition) {
+    EtatArchive(note, edition)
     val texte = edition.corps.text
     val idents = remember(texte) { Secrets.detecter(texte) }
     val question = idents.firstOrNull {
@@ -527,8 +538,7 @@ private fun Bannieres(note: Note, edition: Edition) {
             }
         }
     }
-    val version = Depot.version
-    val liste = remember(texte, version) { Totaux.proposer(texte)?.takeIf { !Depot.sansTotal(note.id) } }
+    val liste = edition.totalPropose()
     if (liste != null) {
         val somme = Totaux.apercu(texte, liste, Langue.anglais)
         Bandeau(P.accent) {
@@ -546,9 +556,7 @@ private fun Bannieres(note: Note, edition: Edition) {
         // One question at a time.
         return
     }
-    var ecartees by remember(note.id) { mutableStateOf(setOf<Int>()) }
-    val suites = remember(texte) { Analyse.suitesDePuces(texte).filter { s -> s.none { Totaux.compte(texte, it) } } }
-    val suite = suites.firstOrNull { it.first !in ecartees }
+    val suite = edition.pucesProposees()
     if (suite != null) {
         val n = suite.last - suite.first + 1
         Bandeau(P.succes) {
@@ -562,7 +570,7 @@ private fun Bannieres(note: Note, edition: Edition) {
                         edition.remplacer(Analyse.pucesEnTaches(edition.corps.text, suite))
                         Depot.annoncer(t("Transformé en tâches"))
                     }
-                    Bouton(t("Non merci")) { ecartees = ecartees + suite.first }
+                    Bouton(t("Non merci")) { edition.pucesEcartees = edition.pucesEcartees + suite.first }
                 }
             }
         }
@@ -856,5 +864,106 @@ private fun PiluleCopier(x: Float, y: Float, hauteur: Float, largeurMax: Float, 
         Icon(Icones.copier, null, tint = P.icone, modifier = Modifier.size(13.dp))
         Spacer(Modifier.width(5.dp))
         Text(t("Copier"), color = P.texte, fontSize = 12.sp, maxLines = 1)
+    }
+}
+
+private fun Edition.archiver(regle: String) {
+    enregistrer()
+    Depot.archiver(id, regle)
+}
+
+@Composable
+private fun MenusNote(note: Note, edition: Edition, ajouterPhoto: () -> Unit, supprimer: () -> Unit) {
+    var assistant by remember(note.id) { mutableStateOf(false) }
+    RaccourciAssistant(note, edition, assistant) { assistant = it }
+    var menuArchive by remember(note.id) { mutableStateOf(false) }
+    var actions by remember(note.id) { mutableStateOf(false) }
+    val actif = note.echeanceArchive != null || note.archive == "done"
+    val archive = if (Langue.anglais) "Archive settings" else "Archivage"
+    val liste = edition.totalPropose()
+    if (liste != null) {
+        IconeBouton(Icones.somme, t("Ajouter le total"), P.iconeBarre, taille = 20.dp) { edition.ajouterTotal(liste) }
+    } else {
+        edition.pucesProposees()?.let { suite ->
+            IconeBouton(Icones.taches, t("En faire une liste de tâches"), P.iconeBarre, taille = 20.dp) {
+                edition.remplacer(Analyse.pucesEnTaches(edition.corps.text, suite))
+            }
+        }
+    }
+    remember(edition.corps.text, edition.sujetsEcartes) { edition.sujets() }?.let { sujets ->
+        IconeBouton(Icones.ciseaux, t("Séparer"), P.iconeBarre, taille = 20.dp) { edition.separerTout(sujets) }
+    }
+    if (edition.archiveProposee(note)) {
+        IconeBouton(Icones.sablier, archive, P.iconeBarre, taille = 20.dp) { menuArchive = true }
+    }
+    Box {
+        IconeBouton(Icones.actions, if (Langue.anglais) "Note actions" else "Actions de la note", P.iconeBarre, taille = 20.dp) { actions = true }
+        DropdownMenu(expanded = menuArchive, onDismissRequest = { menuArchive = false }) {
+            @Composable fun choix(fr: String, en: String, regle: () -> String) {
+                DropdownMenuItem(text = { Text(if (Langue.anglais) en else fr) }, onClick = {
+                    menuArchive = false
+                    edition.archiver(regle())
+                })
+            }
+            if (note.archivee()) {
+                choix("Restaurer", "Restore") { "off" }
+            } else {
+                choix("Archiver maintenant", "Archive now") { "at:${System.currentTimeMillis()}" }
+                choix("Dans 24 h", "In 24 hours") { "at:${System.currentTimeMillis() + 86_400_000}" }
+                choix("Dans 7 jours", "In 7 days") { "at:${System.currentTimeMillis() + 604_800_000}" }
+                if (!note.archive.startsWith("done") && Analyse.taches(edition.corps.text).isNotEmpty()) {
+                    choix("24 h après la dernière case cochée", "24 hours after all tasks are done") { "done" }
+                }
+                if (actif) choix("Annuler l’archivage", "Cancel schedule") { "off" }
+            }
+        }
+        DropdownMenu(expanded = actions, onDismissRequest = { actions = false }) {
+            @Composable fun action(icone: ImageVector, nom: String, clic: () -> Unit) {
+                DropdownMenuItem(text = { Text(nom) }, leadingIcon = { Icon(icone, null) }, onClick = {
+                    actions = false
+                    clic()
+                })
+            }
+            action(Icones.etincelles, if (Langue.anglais) "Worth remembering" else "À retenir") { assistant = true }
+            action(Icones.sablier, archive) { menuArchive = true }
+            action(Icones.ajouterImage, t("Ajouter une photo"), ajouterPhoto)
+            action(Icones.somme, t("Faire le total des montants")) { edition.boutonTotal() }
+            action(Icones.taches, t("En faire une liste de tâches")) { edition.boutonListe() }
+            action(Icones.ciseaux, t("Séparer en notes (ou la sélection)")) { edition.boutonCiseaux() }
+            action(if (note.pinned) Icones.desepingler else Icones.epingle,
+                if (!note.pinned) t("Épingler") else if (Langue.anglais) "Unpin" else "Désépingler") {
+                edition.enregistrer()
+                if (Depot.m.note(note.id) != null) Depot.epingler(note.id)
+            }
+            action(Icones.corbeille, t("Mettre à la corbeille"), supprimer)
+        }
+    }
+}
+
+@Composable
+private fun EtatArchive(note: Note, edition: Edition) {
+    val date = note.echeanceArchive
+    val statut = when {
+        note.archivee() -> if (Langue.anglais) "Archived note" else "Note archivée"
+        date != null -> (if (Langue.anglais) "Scheduled for " else "Archivage prévu le ") + dateLongue(date)
+        note.archive == "done" -> if (Langue.anglais) "Archive 24 hours after all tasks are done" else "Archivage 24 h après la dernière case cochée"
+        edition.archiveProposee(note) ->
+            if (Langue.anglais) "One-time list? Archive 24 hours after all tasks are done?" else "Liste ponctuelle? Archiver 24 h après la dernière case cochée?"
+        else -> return
+    }
+    Bandeau(P.accent) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(statut, color = P.texte, fontSize = 14.sp)
+            if (note.archive.isEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Bouton(if (Langue.anglais) "Yes" else "Oui", primaire = true) { edition.archiver("done") }
+                    Bouton(if (Langue.anglais) "No thanks" else "Non merci") { edition.archiver("off") }
+                }
+            } else {
+                Bouton(if (note.archivee()) t("Restaurer") else if (Langue.anglais) "Cancel schedule" else "Annuler l’archivage") {
+                    edition.archiver("off")
+                }
+            }
+        }
     }
 }

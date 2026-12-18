@@ -47,6 +47,7 @@ struct EcranListe: View {
 
     private var entete: String {
         switch depot.filtre {
+        case .archive: return "Archive"
         case .toutes: return t("Toutes les notes")
         case .tag(let n): return "#\(n)"
         case .dossier(let c): return c
@@ -55,9 +56,9 @@ struct EcranListe: View {
 
     private func filtrees() -> [Note] {
         let q = depot.recherche.trimmingCharacters(in: .whitespaces).lowercased()
-        return depot.notes.filter { n in
+        return (depot.filtre == .archive ? depot.archives : depot.notes).filter { n in
             switch depot.filtre {
-            case .toutes: return true
+            case .toutes, .archive: return true
             case .tag(let t): return Analyse.hashtags("\(n.title)\n\(n.body)").contains(t)
             case .dossier(let c): return n.folder == c || n.folder.hasPrefix(c + "/")
             }

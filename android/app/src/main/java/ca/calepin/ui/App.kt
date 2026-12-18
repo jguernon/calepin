@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ca.calepin.Analyse
+import ca.calepin.echeanceArchive
 import ca.calepin.Depot
 import ca.calepin.Echeances
 import ca.calepin.Filtre
@@ -74,6 +75,15 @@ import java.time.LocalDateTime
 /** The phone layout of the desktop (src/ui/app.rs, `compact`): one column, the rail in a drawer. */
 @Composable
 fun App() {
+    LaunchedEffect(Depot.notes) {
+        val prochaine = Depot.notes.mapNotNull { it.echeanceArchive }.minOrNull() ?: return@LaunchedEffect
+        while (true) {
+            val reste = prochaine - System.currentTimeMillis()
+            if (reste <= 0) break
+            delay(minOf(reste, 30_000L))
+        }
+        Depot.recharger()
+    }
     val flou = rememberHazeState()
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().sourceFlou(flou, FLOU_FOND, z = 0f).background(P.fond))
@@ -133,6 +143,7 @@ private fun BarrePrincipale() {
         Vue.CORBEILLE -> t("Corbeille")
         Vue.REGLAGES -> t("Réglages")
         Vue.NOTES -> when (val f = Depot.filtre) {
+            Filtre.Archive -> "Archive"
             Filtre.Toutes -> "Calepin"
             is Filtre.Tag -> "#${f.nom}"
             is Filtre.Dossier -> f.chemin
@@ -365,7 +376,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.ContenuTiroir() {
         }
     }
     HorizontalDivider(color = P.traitFin, modifier = Modifier.padding(vertical = 4.dp))
-    ElementTiroir(Icones.corbeille, t("Corbeille"), Depot.corbeille.size.takeIf { it > 0 }, v == Vue.CORBEILLE) { aller(Vue.CORBEILLE) }
+    ElementTiroir(Icones.archive, "Archive", Depot.archives.size, v == Vue.NOTES && Depot.filtre == Filtre.Archive) {
+        aller(Vue.NOTES, Filtre.Archive)
+    }
+    ElementTiroir(Icones.corbeille, if (Langue.anglais) "Deleted notes" else "Notes supprimées", Depot.corbeille.size.takeIf { it > 0 }, v == Vue.CORBEILLE) { aller(Vue.CORBEILLE) }
     ElementTiroir(Icones.reglages, t("Réglages"), null, v == Vue.REGLAGES) { aller(Vue.REGLAGES) }
     Spacer(Modifier.height(8.dp))
 }
@@ -405,6 +419,7 @@ private fun EcranListe(bas: Dp) {
             }
             if (Depot.onglet == Onglet.NOTES) {
                 val entete = when (val f = Depot.filtre) {
+                    Filtre.Archive -> "Archive"
                     Filtre.Toutes -> t("Toutes les notes")
                     is Filtre.Tag -> "#${f.nom}"
                     is Filtre.Dossier -> f.chemin
@@ -435,9 +450,9 @@ private fun EcranListe(bas: Dp) {
 
 private fun filtrees(): List<Note> {
     val q = Depot.recherche.trim().lowercase()
-    return Depot.notes.filter { n ->
+    return (if (Depot.filtre == Filtre.Archive) Depot.archives else Depot.notes).filter { n ->
         when (val f = Depot.filtre) {
-            Filtre.Toutes -> true
+            Filtre.Toutes, Filtre.Archive -> true
             is Filtre.Tag -> f.nom in Analyse.hashtags("${n.title}\n${n.body}")
             is Filtre.Dossier -> n.folder == f.chemin || n.folder.startsWith(f.chemin + "/")
         }
