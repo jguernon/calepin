@@ -331,6 +331,7 @@ struct EcranPartage: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(18)
                 .disabled(occupe && page == nil)
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) { BarreScore() }
             .background(P.fil)
             .foregroundStyle(P.texte)
             .toolbarBackground(.ultraThinMaterial, for: .navigationBar)

@@ -3,6 +3,9 @@ package ca.calepin.ui
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.TextFieldValue
 import ca.calepin.Analyse
 import androidx.compose.foundation.layout.*
@@ -162,7 +165,7 @@ private fun encre(i: Int) = couleur((if (P.clair) listOf(0x1656a6L,0xa2400dL,0x1
 internal fun EcranPartage() {
     val dest = Partages.destination ?: return
     var bloquer by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = { if (!bloquer) Partages.destination = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (!bloquer) Partages.destination = null }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         key(dest) { ContenuPartage(dest) { bloquer = it } }
     }
 }
@@ -337,139 +340,166 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
             dismissButton = { TextButton(onClick = { confirmer = false }) { Text(partageTexte("Annuler", "Cancel")) } })
     }
     val flou = rememberHazeState()
-    val defilement = rememberScrollState()
-    Box(Modifier.fillMaxSize().background(P.fond).systemBarsPadding().imePadding()) {
+    val marge = 18.dp
+    Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         Box(Modifier.fillMaxSize().sourceFlou(flou, FLOU_FOND, z = 0f).background(P.fond))
-        Column {
-            CompositionLocalProvider(LocalFlou provides flou) {
-                Row(Modifier.fillMaxWidth().barreFloutee().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    if (dest == Destination()) Text(partageTexte("Notes partagées", "Shared notes"),
-                        style = MaterialTheme.typography.titleLarge, color = P.texteFort, modifier = Modifier.padding(top = 8.dp))
-                    else TextButton(onClick = { quitter(true) }, enabled = !occupe) { Text(partageTexte("Notes partagées", "Shared notes")) }
-                    TextButton(onClick = { quitter(false) }, enabled = !occupe) { Text(partageTexte("Fermer", "Close")) }
-                }
-            }
-            if (page?.optBoolean("mine") == true) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { scope.launch { agir("invite") } }, enabled = !occupe) {
-                        Icon(Icones.partager, null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(partageTexte("Inviter", "Invite"))
+        CompositionLocalProvider(LocalFlou provides flou) {
+            Scaffold(
+                containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                contentWindowInsets = WindowInsets(0),
+                topBar = {
+                    Row(Modifier.fillMaxWidth().barreFloutee(leger = true).padding(horizontal = marge),
+                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        if (dest == Destination()) Text(partageTexte("Notes partagées", "Shared notes"),
+                            style = MaterialTheme.typography.titleLarge, color = P.texteFort, modifier = Modifier.weight(1f))
+                        else ActionPartage(partageTexte("Notes partagées", "Shared notes"), !occupe) { quitter(true) }
+                        ActionPartage(partageTexte("Fermer", "Close"), !occupe, droite = true) { quitter(false) }
                     }
-                    TextButton(onClick = { confirmer = true }, enabled = !occupe) {
-                        Text(partageTexte("Arrêter le partage", "Stop sharing"), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                val places = page!!.getInt("seats")
-                val prises = page!!.getInt("used")
-                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("$prises / $places " + if (places == 1) partageTexte("place occupée", "seat used") else partageTexte("places occupées", "seats used"),
-                        style = MaterialTheme.typography.bodySmall, color = P.textePale)
-                    if (prises < places) TextButton(enabled = !occupe,
-                        onClick = { scope.launch { agir("invite", nouvelle = true) } }) {
-                        Text(partageTexte("+ Nouvelle place", "+ New seat"))
-                    }
-                }
-                HorizontalDivider(Modifier.padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 16.dp), color = P.traitFin)
-            }
-            Column(Modifier.padding(horizontal = 18.dp).ombreHaut(defilement).verticalScroll(defilement).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (erreur.isNotEmpty()) Text(erreur, color = P.texte)
-                if (disparu) return@Column
-                if (dest == Destination()) {
-                    if (liens.isEmpty()) Text(partageTexte("Partage une note depuis son menu « … ».", "Share a note from its “…” menu."), color = P.texte)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        liens.forEach { item ->
-                            val source = Depot.note(item.source)
-                            val corps = Partages.apercus[item.invite].orEmpty()
-                            val apercu = remember(item.invite, item.titre, corps) { Note.nouvelle(item.titre, corps) }
-                            val auteur = if (item.source.isEmpty()) item.nom else partageTexte("moi", "me")
-                            CarteNote(source ?: apercu, partage = partageTexte("Partagée par ", "Shared by ") + auteur,
-                                dateVisible = source != null) { Partages.destination = Destination(invite = item.invite) }
+                },
+                bottomBar = { BarreScore() },
+            ) { barres ->
+                // The scroll viewport extends behind both bars. Only its content is inset.
+                Column(
+                    Modifier.fillMaxSize().sourceFlou(flou, FLOU_LISTE)
+                        .verticalScroll(rememberScrollState()).padding(barres)
+                        .padding(start = marge, end = marge, bottom = 32.dp),
+                ) {
+                    if (page?.optBoolean("mine") == true) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            ActionPartage(partageTexte("Inviter", "Invite"), !occupe, partager = true) {
+                                scope.launch { agir("invite") }
+                            }
+                            ActionPartage(partageTexte("Arrêter le partage", "Stop sharing"), !occupe,
+                                droite = true, danger = true) { confirmer = true }
                         }
+                        val places = page!!.getInt("seats")
+                        val prises = page!!.getInt("used")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("$prises / $places " + if (places == 1) partageTexte("place occupée", "seat used") else partageTexte("places occupées", "seats used"),
+                                style = MaterialTheme.typography.bodySmall, color = P.textePale)
+                            if (prises < places) ActionPartage(partageTexte("+ Nouvelle place", "+ New seat"), !occupe, droite = true) {
+                                scope.launch { agir("invite", nouvelle = true) }
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 16.dp), color = P.traitFin)
                     }
-                } else if (page == null && lien != null && Partages.nomSynchro.isNotBlank() && erreur.isEmpty()) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = P.accent)
-                } else if (page == null) {
-                    if (Partages.nomSynchro.isBlank() || erreur.isNotEmpty()) OutlinedTextField(nom, { if (it.length <= 40) nom = it }, singleLine = true,
-                        label = { Text(partageTexte("Ton nom", "Your name")) })
-                    if (dest.note != null) {
-                        Text(dest.note.titreAffiche, color = P.texteFort, style = MaterialTheme.typography.headlineSmall)
-                        Text(partageTexte("Le titre et le texte seront copiés sur calepinnote.net. Une place par lien, attribuée à la première personne qui l’ouvre. Les photos restent privées.",
-                            "The title and text will be copied to calepinnote.net. Each link admits the first person who opens it. Photos stay private."), color = P.texte)
-                        bouton("Visionner", "View") { agir("create", "read") }
-                        bouton("Collaborer · ajouter sans effacer", "Collaborate · add without deleting") { agir("create", "write") }
-                    } else bouton("Ouvrir la note", "Open note") { agir("read") }
-                } else page?.let { n ->
-                    val mine = n.getBoolean("mine")
-                    if (mine && lien != null && Depot.note(lien.source) != null)
-                        TextButton(enabled = !occupe, onClick = { quitter(false, lien.source) }) {
-                            Text(partageTexte("Original privé", "Private original"))
-                        }
-                    val contributions = n.getJSONArray("posts")
-                    val posts = List(contributions.length()) { contributions.getJSONObject(it) }
-                    Text(n.getString("title"), style = MaterialTheme.typography.headlineMedium, color = P.texteFort)
-                    Text("● " + n.getString("name") + partageTexte(" · propriétaire", " · owner"), color = encre(0))
-                    posts.distinctBy { it.getInt("color") }.filter { it.getInt("color") > 0 }.forEach {
-                        Text("● " + it.getString("name"), color = encre(it.getInt("color")))
-                    }
-                    HorizontalDivider(color = P.traitFin)
-                    val actif = posts.indexOfFirst { it.getInt("id") == n.optInt("active", -1) }
-                    val avant = if (actif < 0) posts.size else actif
-                    val taches = buildList {
-                        fun ajouter(post: Int, couleur: Int, texte: String) {
-                            Analyse.taches(texte).forEach { add(Triple(post, couleur, it)) }
-                        }
-                        ajouter(0, 0, n.getString("body"))
-                        posts.forEachIndexed { i, p ->
-                            ajouter(p.getInt("id"), p.getInt("color"), if (i == actif) texte else p.getString("text"))
-                        }
-                        if (actif < 0) ajouter(-1, if (mine) 0 else 1, texte)
-                    }
-                    if (taches.isNotEmpty()) {
-                        val faites = taches.count { it.third.faite }
-                        Segments {
-                            Segment(Icones.carnet, "Note", !enTaches) { enTaches = false }
-                            Segment(Icones.taches, partageTexte("Tâches ", "Tasks ") + "$faites/${taches.size}", enTaches) { enTaches = true }
-                        }
-                        if (enTaches) {
-                            taches.forEach { (post, couleur, tache) ->
-                                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                                    Spacer(Modifier.width(2.dp).fillMaxHeight().background(encre(couleur)))
-                                    ContenuTache(tache, !modifie && !occupe && post >= 0 && (mine || n.getString("mode") == "write")) {
-                                        scope.launch { agir("task", id = post, tache = tache) }
-                                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (erreur.isNotEmpty()) Text(erreur, color = P.texte)
+                        if (disparu) return@Column
+                        if (dest == Destination()) {
+                            if (liens.isEmpty()) Text(partageTexte("Partage une note depuis son menu « … ».", "Share a note from its “…” menu."), color = P.texte)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                liens.forEach { item ->
+                                    val source = Depot.note(item.source)
+                                    val corps = Partages.apercus[item.invite].orEmpty()
+                                    val apercu = remember(item.invite, item.titre, corps) { Note.nouvelle(item.titre, corps) }
+                                    val auteur = if (item.source.isEmpty()) item.nom else partageTexte("moi", "me")
+                                    CarteNote(source ?: apercu, partage = partageTexte("Partagée par ", "Shared by ") + auteur,
+                                        dateVisible = source != null) { Partages.destination = Destination(invite = item.invite) }
                                 }
                             }
-                            return@let
-                        }
-                    }
-                    val style = MaterialTheme.typography.bodyLarge
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(n.getString("body"), color = encre(0), style = style)
-                        posts.take(avant).forEach { Text(it.getString("text"), color = encre(it.getInt("color")), style = style) }
-                        if (mine || n.getString("mode") == "write") {
-                            val couleur = encre(posts.getOrNull(actif)?.getInt("color") ?: if (mine) 0 else
-                                1 + posts.map { it.getInt("color") }.filter { it != 0 }.distinct().size)
-                            Box {
-                                if (texte.isEmpty()) Text(partageTexte("Écris ici…", "Write here…"), color = P.textePale, style = style)
-                                ChampNote(champ, TailleTexte.de(lien?.source.orEmpty()), couleur,
-                                    Modifier.fillMaxWidth().heightIn(min = if (actif < 0 || actif == posts.lastIndex) 320.dp else 24.dp)) { v ->
-                                    if (v.text.length <= 4000) {
-                                        if (texte != v.text) {
-                                            modifie = true
-                                            stock.edit().putString(cleBrouillon,
-                                                JSONObject().put("session", session).put("text", v.text).toString()).apply()
+                        } else if (page == null && lien != null && Partages.nomSynchro.isNotBlank() && erreur.isEmpty()) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = P.accent)
+                        } else if (page == null) {
+                            if (Partages.nomSynchro.isBlank() || erreur.isNotEmpty()) OutlinedTextField(nom, { if (it.length <= 40) nom = it }, singleLine = true,
+                                label = { Text(partageTexte("Ton nom", "Your name")) })
+                            if (dest.note != null) {
+                                Text(dest.note.titreAffiche, color = P.texteFort, style = MaterialTheme.typography.headlineSmall)
+                                Text(partageTexte("Le titre et le texte seront copiés sur calepinnote.net. Une place par lien, attribuée à la première personne qui l’ouvre. Les photos restent privées.",
+                                    "The title and text will be copied to calepinnote.net. Each link admits the first person who opens it. Photos stay private."), color = P.texte)
+                                bouton("Visionner", "View") { agir("create", "read") }
+                                bouton("Collaborer · ajouter sans effacer", "Collaborate · add without deleting") { agir("create", "write") }
+                            } else bouton("Ouvrir la note", "Open note") { agir("read") }
+                        } else page?.let { n ->
+                            val mine = n.getBoolean("mine")
+                            if (mine && lien != null && Depot.note(lien.source) != null)
+                                ActionPartage(partageTexte("Original privé", "Private original"), !occupe) {
+                                    quitter(false, lien.source)
+                                }
+                            val contributions = n.getJSONArray("posts")
+                            val posts = List(contributions.length()) { contributions.getJSONObject(it) }
+                            Text(n.getString("title"), style = MaterialTheme.typography.headlineMedium, color = P.texteFort)
+                            Text("● " + n.getString("name") + partageTexte(" · propriétaire", " · owner"), color = encre(0))
+                            posts.distinctBy { it.getInt("color") }.filter { it.getInt("color") > 0 }.forEach {
+                                Text("● " + it.getString("name"), color = encre(it.getInt("color")))
+                            }
+                            HorizontalDivider(color = P.traitFin)
+                            val actif = posts.indexOfFirst { it.getInt("id") == n.optInt("active", -1) }
+                            val avant = if (actif < 0) posts.size else actif
+                            val taches = buildList {
+                                fun ajouter(post: Int, couleur: Int, texte: String) {
+                                    Analyse.taches(texte).forEach { add(Triple(post, couleur, it)) }
+                                }
+                                ajouter(0, 0, n.getString("body"))
+                                posts.forEachIndexed { i, p ->
+                                    ajouter(p.getInt("id"), p.getInt("color"), if (i == actif) texte else p.getString("text"))
+                                }
+                                if (actif < 0) ajouter(-1, if (mine) 0 else 1, texte)
+                            }
+                            if (taches.isNotEmpty()) {
+                                val faites = taches.count { it.third.faite }
+                                Segments {
+                                    Segment(Icones.carnet, "Note", !enTaches) { enTaches = false }
+                                    Segment(Icones.taches, partageTexte("Tâches ", "Tasks ") + "$faites/${taches.size}", enTaches) { enTaches = true }
+                                }
+                                if (enTaches) {
+                                    taches.forEach { (post, couleur, tache) ->
+                                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                                            Spacer(Modifier.width(2.dp).fillMaxHeight().background(encre(couleur)))
+                                            ContenuTache(tache, !modifie && !occupe && post >= 0 && (mine || n.getString("mode") == "write")) {
+                                                scope.launch { agir("task", id = post, tache = tache) }
+                                            }
                                         }
-                                        champ = v
                                     }
+                                    return@let
                                 }
                             }
-                        } else Text(partageTexte("Lecture seule", "Read only"), color = P.textePale)
-                        posts.drop(avant + 1).forEach { Text(it.getString("text"), color = encre(it.getInt("color")), style = style) }
+                            val style = MaterialTheme.typography.bodyLarge
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(n.getString("body"), color = encre(0), style = style)
+                                posts.take(avant).forEach { Text(it.getString("text"), color = encre(it.getInt("color")), style = style) }
+                                if (mine || n.getString("mode") == "write") {
+                                    val couleur = encre(posts.getOrNull(actif)?.getInt("color") ?: if (mine) 0 else
+                                        1 + posts.map { it.getInt("color") }.filter { it != 0 }.distinct().size)
+                                    Box {
+                                        if (texte.isEmpty()) Text(partageTexte("Écris ici…", "Write here…"), color = P.textePale, style = style)
+                                        ChampNote(champ, TailleTexte.de(lien?.source.orEmpty()), couleur,
+                                            Modifier.fillMaxWidth().heightIn(min = if (actif < 0 || actif == posts.lastIndex) 320.dp else 24.dp)) { v ->
+                                            if (v.text.length <= 4000) {
+                                                if (texte != v.text) {
+                                                    modifie = true
+                                                    stock.edit().putString(cleBrouillon,
+                                                        JSONObject().put("session", session).put("text", v.text).toString()).apply()
+                                                }
+                                                champ = v
+                                            }
+                                        }
+                                    }
+                                } else Text(partageTexte("Lecture seule", "Read only"), color = P.textePale)
+                                posts.drop(avant + 1).forEach { Text(it.getString("text"), color = encre(it.getInt("color")), style = style) }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/** Align visible content to the note margins while keeping a full touch target. */
+@Composable
+private fun ActionPartage(libelle: String, actif: Boolean, droite: Boolean = false,
+                          partager: Boolean = false, danger: Boolean = false, action: () -> Unit) {
+    val couleur = if (danger) MaterialTheme.colorScheme.error else P.accent
+    Row(Modifier.clickable(enabled = actif, role = Role.Button, onClick = action)
+        .sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+        horizontalArrangement = if (droite) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically) {
+        if (partager) {
+            Icon(Icones.partager, null, tint = couleur, modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(libelle, color = couleur, style = MaterialTheme.typography.labelLarge)
     }
 }

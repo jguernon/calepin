@@ -85,22 +85,22 @@ private fun voileBarre(opacite: Float): Color = lerp(P.menu, P.accent, 0.05f).co
  * The bars' style: 24 dp blur, little grain, the theme's veil on top.
  * Below Android 12 (API 31), Haze doesn't blur: a semi-opaque background instead.
  */
-private val stylesBarre = mutableMapOf<Theme, HazeBlurStyle>()
-private val STYLE_BARRE: HazeBlurStyle get() = stylesBarre.getOrPut(Apparence.theme) {
+private val stylesBarre = mutableMapOf<Pair<Theme, Boolean>, HazeBlurStyle>()
+private fun styleBarre(leger: Boolean) = stylesBarre.getOrPut(Apparence.theme to leger) {
     HazeBlurStyle {
-        blurRadius(24.dp)
+        blurRadius(if (leger) 14.dp else 24.dp)
         noiseFactor(0.05f)
-        colorEffects(listOf(HazeColorEffect.tint(voileBarre(0.68f))))
+        colorEffects(listOf(HazeColorEffect.tint(voileBarre(if (leger) 0.48f else 0.68f))))
         fallbackColorEffect(HazeColorEffect.tint(voileBarre(0.94f)))
     }
 }
 
 /** A blurred floating bar or panel: the blur of the content behind it ([opaque] without state). */
 @Composable
-fun Modifier.barreFloutee(selection: HazeSourceSelection = SELECTION_LISTE, opaque: Color = P.liste): Modifier {
+fun Modifier.barreFloutee(selection: HazeSourceSelection = SELECTION_LISTE, opaque: Color = P.liste, leger: Boolean = false): Modifier {
     val etat = LocalFlou.current
     if (etat == null || P.ega) return if (opaque.alpha > 0f) background(opaque) else this
-    return hazeBlur(HazeInput.Sources(etat, selection), STYLE_BARRE)
+    return hazeBlur(HazeInput.Sources(etat, selection), styleBarre(leger))
 }
 
 /** The drawer's frosted glass: the bar's blur, a little more opaque (text on top must stay readable). */

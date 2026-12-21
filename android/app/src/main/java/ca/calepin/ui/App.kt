@@ -192,7 +192,7 @@ fun Confirmation(titre: String, texte: String, action: String, fermer: () -> Uni
 
 /** The desktop's bottom bar: words (rolling like an odometer, « +N » on a gain), tasks, toast, sync. */
 @Composable
-private fun BarreScore() {
+internal fun BarreScore() {
     val notes = Depot.notes
     val mots = remember(notes) { notes.sumOf { Analyse.mots(it.title) + Analyse.mots(it.body) } }
     val taches = remember(notes) { notes.flatMap { Analyse.taches(it.body) } }
