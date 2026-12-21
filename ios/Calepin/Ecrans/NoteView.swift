@@ -416,6 +416,17 @@ struct EcranNote: View {
                         edition.banniereSujets = true
                     }
                 }
+                if Partages.shared.partagee(note.id) {
+                    Button {
+                        edition.enregistrer()
+                        Partages.shared.consulter(note.id)
+                    } label: {
+                        Label(fe("Partagée par moi", "Shared by me"), systemImage: "person.2.fill")
+                            .font(P.police(13, weight: .semibold)).foregroundStyle(P.texteFort, P.accent)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .background(P.accent.opacity(0.12), in: Forme(r: 8))
+                    }
+                }
                 Bannieres(note: note, edition: edition)
                 if !taches.isEmpty {
                     let faites = taches.filter(\.faite).count

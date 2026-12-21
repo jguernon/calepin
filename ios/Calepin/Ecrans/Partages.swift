@@ -62,6 +62,10 @@ final class Partages {
         return id
     }()
 
+    var nombre: Int { liens.count }
+    func partagee(_ id: String) -> Bool { liens.contains { $0.source == id } }
+    func consulter(_ id: String) { afficher(invite: liens.first { $0.source == id }?.invite) }
+
     func afficher(note: Note? = nil, invite: String? = nil) {
         destination = CiblePartage(note: note, invite: invite)
     }
@@ -197,7 +201,7 @@ struct EcranPartage: View {
             }
             .background(P.fil)
             .foregroundStyle(P.texte)
-            .navigationTitle(fe("Partagé", "Shared"))
+            .navigationTitle(fe("Notes partagées", "Shared notes"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

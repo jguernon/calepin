@@ -376,3 +376,24 @@ final class InvitationTests: XCTestCase {
         XCTAssertNil(invitation("https://calepinnote.net/n/#" + cle + "/"))
     }
 }
+
+final class IndicateursPartageTests: XCTestCase {
+    @MainActor func testLiensCreesRecusEtRetires() async throws {
+        let prefs = UserDefaults.standard
+        let avant = prefs.data(forKey: "share_links")
+        defer { prefs.set(avant, forKey: "share_links") }
+        let cree = ["source":"original", "name":"Alice", "invite":"public", "key":"local", "title":"Liste"]
+        let recu = ["source":"", "name":"Bob", "invite":"recu", "key":"recu", "title":"Liste"]
+        prefs.set(try JSONEncoder().encode([cree, recu]), forKey: "share_links")
+        let etat = Partages()
+        XCTAssertEqual(etat.nombre, 2)
+        XCTAssertTrue(etat.partagee("original"))
+        XCTAssertFalse(etat.partagee("autre"))
+        etat.consulter("original")
+        XCTAssertEqual(etat.destination?.invite, "public")
+        prefs.set(try JSONEncoder().encode([recu]), forKey: "share_links")
+        let apres = Partages()
+        XCTAssertEqual(apres.nombre, 1)
+        XCTAssertFalse(apres.partagee("original"))
+    }
+}

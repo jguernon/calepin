@@ -110,6 +110,10 @@ struct CarteNote: View {
         Button { depot.ouvrir(n.id) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
+                    if Partages.shared.partagee(n.id) {
+                        Image(systemName: "person.2.fill").font(P.police(13)).foregroundStyle(P.accent)
+                            .accessibilityLabel(fe("Note partagée", "Shared note"))
+                    }
                     if n.pinned {
                         Image(systemName: Icone.epingle).font(P.police(11)).foregroundStyle(P.averti)
                     }

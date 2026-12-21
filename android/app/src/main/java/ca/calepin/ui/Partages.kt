@@ -37,6 +37,18 @@ internal fun clePartage(url: String): String? {
 internal data class Destination(val note: Note? = null, val invite: String? = null)
 internal object Partages {
     var destination by mutableStateOf<Destination?>(null)
+    internal var liens by mutableStateOf(emptyList<Lien>())
+        private set
+    val nombre get() = liens.size
+
+    fun charger(ctx: Context) {
+        val a = JSONArray(ctx.stock().getString("liens", "[]")!!)
+        liens = List(a.length()) { Lien.lire(a.getJSONObject(it)) }
+    }
+    fun partagee(id: String) = liens.any { it.source == id }
+    fun consulter(id: String) {
+        destination = Destination(invite = liens.firstOrNull { it.source == id }?.invite)
+    }
     fun liste() { destination = Destination() }
     fun creer(note: Note) { destination = Destination(note = note) }
     fun ouvrir(url: String) {
@@ -59,7 +71,7 @@ internal fun NomPartage() {
         modifier = Modifier.fillMaxWidth())
 }
 
-private data class Lien(val invite: String, val key: String, val source: String, val nom: String, val titre: String) {
+internal data class Lien(val invite: String, val key: String, val source: String, val nom: String, val titre: String) {
     fun json() = JSONObject().put("invite", invite).put("key", key).put("source", source)
         .put("name", nom).put("title", titre)
     companion object {
@@ -110,10 +122,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
     val auteur = remember {
         stock.getString("auteur", null) ?: uuid().also { stock.edit().putString("auteur", it).apply() }
     }
-    val liens = remember {
-        val a = JSONArray(stock.getString("liens", "[]")!!)
-        List(a.length()) { Lien.lire(a.getJSONObject(it)) }
-    }
+    val liens = Partages.liens
     val lien = dest.invite?.let { code -> liens.find { it.invite == code } ?: Lien(code, code, "", "", "") }
     var page by remember { mutableStateOf<JSONObject?>(null) }
     var erreur by remember { mutableStateOf("") }
@@ -129,6 +138,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
         l?.let { items.put(it.json()) }
         liens.filter { it.invite != dest.invite }.forEach { items.put(it.json()) }
         stock.edit().putString("liens", items.toString()).apply()
+        Partages.charger(ctx)
     }
 
     suspend fun agir(op: String, mode: String = "", id: Int = 0) {
@@ -197,7 +207,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
     }
     Column(Modifier.fillMaxSize().background(P.fond).systemBarsPadding().imePadding().padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { Partages.liste() }, enabled = !occupe) { Text(partageTexte("Partagé", "Shared")) }
+            TextButton(onClick = { Partages.liste() }, enabled = !occupe) { Text(partageTexte("Notes partagées", "Shared notes")) }
             TextButton(onClick = { Partages.destination = null }, enabled = !occupe) { Text(partageTexte("Fermer", "Close")) }
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

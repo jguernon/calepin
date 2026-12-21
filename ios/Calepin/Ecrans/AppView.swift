@@ -271,6 +271,10 @@ struct Tiroir: View {
             ElementTiroir(icone: Icone.taches, libelle: t("Tâches"), compte: ouvertes, actif: v == .taches) { aller(.taches) }
             ElementTiroir(icone: Icone.boucles, libelle: t("Boucles ouvertes"), compte: Boucles.recentes(depot.notes).count, actif: v == .boucles) { aller(.boucles) }
             ElementTiroir(icone: Icone.photos, libelle: t("Photos"), compte: nbPhotos, actif: v == .photos) { aller(.photos) }
+            ElementTiroir(icone: "person.2", libelle: fe("Notes partagées", "Shared notes"), compte: Partages.shared.nombre, actif: false) {
+                depot.tiroir = false
+                Partages.shared.afficher()
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if !depot.dossiers.isEmpty {
@@ -296,10 +300,6 @@ struct Tiroir: View {
             }
             .scrollIndicators(.hidden)
             Rectangle().fill(P.traitFin).frame(height: 1).padding(.vertical, 4)
-            ElementTiroir(icone: "person.2", libelle: fe("Partagé", "Shared"), compte: nil, actif: false) {
-                depot.tiroir = false
-                Partages.shared.afficher()
-            }
             ElementTiroir(icone: "archivebox", libelle: "Archive", compte: depot.archives.count,
                           actif: v == .notes && depot.filtre == .archive) { aller(.notes, .archive) }
             ElementTiroir(icone: Icone.corbeille, libelle: fe("Notes supprimées", "Deleted notes"), compte: depot.corbeille.isEmpty ? nil : depot.corbeille.count,

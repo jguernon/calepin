@@ -17,6 +17,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         Depot.demarrer(this)
+        ca.calepin.ui.Partages.charger(this)
         if (savedInstanceState == null) aller(intent)
         setContent { CalepinTheme { App() } }
     }

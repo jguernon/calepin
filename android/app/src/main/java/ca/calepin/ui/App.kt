@@ -358,6 +358,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.ContenuTiroir() {
     val recentes = remember(Depot.notes) { Boucles.recentes(Depot.notes).size }
     ElementTiroir(Icones.boucles, t("Boucles ouvertes"), recentes, v == Vue.BOUCLES) { aller(Vue.BOUCLES) }
     ElementTiroir(Icones.photos, t("Photos"), nbPhotos, v == Vue.PHOTOS) { aller(Vue.PHOTOS) }
+    ElementTiroir(Icones.partager, partageTexte("Notes partagées", "Shared notes"), Partages.nombre, false) {
+        Depot.tiroir = false
+        Partages.liste()
+    }
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
         if (Depot.dossiers.isNotEmpty()) {
             TitreSection(t("Dossiers"))
@@ -377,10 +381,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.ContenuTiroir() {
         }
     }
     HorizontalDivider(color = P.traitFin, modifier = Modifier.padding(vertical = 4.dp))
-    ElementTiroir(Icones.partager, partageTexte("Partagé", "Shared"), null, false) {
-        Depot.tiroir = false
-        Partages.liste()
-    }
     ElementTiroir(Icones.archive, "Archive", Depot.archives.size, v == Vue.NOTES && Depot.filtre == Filtre.Archive) {
         aller(Vue.NOTES, Filtre.Archive)
     }

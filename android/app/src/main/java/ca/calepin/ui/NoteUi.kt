@@ -429,6 +429,18 @@ fun EcranNote(note: Note, edition: Edition) {
                 )
             }
         }
+        if (Partages.partagee(note.id)) {
+            Row(
+                Modifier.clip(forme(8.dp)).background(P.accent.copy(alpha = 0.12f))
+                    .clickable { edition.enregistrer(); Partages.consulter(note.id) }
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icones.partager, null, tint = P.accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(partageTexte("Partagée par moi", "Shared by me"), color = P.texteFort, fontSize = 13.sp)
+            }
+        }
         Bannieres(note, edition)
         if (taches.isNotEmpty()) {
             val faites = taches.count { it.faite }

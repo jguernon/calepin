@@ -263,6 +263,10 @@ fun CarteNote(n: Note, petite: Boolean = false) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (Partages.partagee(n.id)) {
+                Icon(Icones.partager, partageTexte("Note partagée", "Shared note"), tint = P.accent, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+            }
             if (n.pinned) {
                 Icon(Icones.epingle, null, tint = P.averti, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(6.dp))

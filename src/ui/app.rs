@@ -617,7 +617,11 @@ impl Calepin {
                         this.poll_share(window, cx);
                         let applied = this.sync.as_ref().map_or(0, |n| n.applied_total());
                         let now = calepin::store::now_ms();
-                        if this.store.data_version() != this.data_version || applied != this.sync_applied
+                        let external_change = this.store.data_version() != this.data_version;
+                        if external_change {
+                            this.sharing.refresh(&this.store);
+                        }
+                        if external_change || applied != this.sync_applied
                             || this.notes.iter().any(|n| n.archived(now)) {
                             this.sync_applied = applied;
                             this.reload(cx);
@@ -1580,7 +1584,7 @@ impl Calepin {
             View::Loops => tr("Boucles ouvertes", "Open loops").into(),
             View::Photos => tr("Photos", "Photos").into(),
             View::Trash => tr("Corbeille", "Trash").into(),
-            View::Shared => tr("Partagé", "Shared").into(),
+            View::Shared => tr("Notes partagées", "Shared notes").into(),
             View::Settings => tr("Réglages", "Settings").into(),
             View::Notes => match &self.filter {
                 Filter::All => "Calepin".into(),
@@ -1761,6 +1765,10 @@ impl Calepin {
                         this.view = View::Photos;
                         cx.notify();
                     })),
+            )
+            .child(
+                self.nav_item("nav-shared", "share-2", tr("Notes partagées", "Shared notes").into(), Some(self.sharing.count()), v == View::Shared)
+                    .on_click(cx.listener(|this, _, w, cx| this.share_screen(None, None, w, cx))),
             );
 
         let mut lists = div().id("rail-listes").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().gap(px(2.)).pt(px(14.));
@@ -1802,9 +1810,6 @@ impl Calepin {
         }
         rail = rail.child(lists).child(
             div().pb(px(8.)).child(
-                self.nav_item("nav-shared", "share-2", tr("Partagé", "Shared").into(), None, v == View::Shared)
-                    .on_click(cx.listener(|this, _, w, cx| this.share_screen(None, None, w, cx))),
-            ).child(
                 self.nav_item("nav-archive", "archive", "Archive".into(), Some(self.archived.len()), v == View::Notes && self.filter == Filter::Archive)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !this.save_now(cx) { return; }
@@ -2115,6 +2120,7 @@ impl Calepin {
                             .flex()
                             .items_center()
                             .gap(px(6.))
+                            .when(self.sharing.for_note(&n.id).is_some(), |d| d.child(icon("share-2", 14., th().accent)))
                             .when(n.pinned, |d| d.child(icon("pin", 12., th().warn)))
                             .child(
                                 div()
@@ -2436,6 +2442,21 @@ impl Calepin {
         let mut out = Vec::new();
         let Some(note) = self.current().cloned() else { return out };
 
+        if let Some(link) = self.sharing.for_note(&note.id).cloned() {
+            out.push(
+                div().flex().child(
+                    div().id("shared-note").flex().items_center().gap(px(7.))
+                        .px(px(10.)).py(px(6.)).rounded(radius(8.))
+                        .bg(alpha(th().accent, 0.12)).hover(|d| d.bg(alpha(th().accent, 0.22)))
+                        .cursor_pointer().text_size(px(13.)).text_color(th().text_strong)
+                        .child(icon("share-2", 15., th().accent))
+                        .child(tr("Partagée par moi", "Shared by me"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.share_screen(None, Some(link.clone()), window, cx)
+                        })),
+                ).into_any_element(),
+            );
+        }
         out.extend(self.archive_banner(&note, cx));
 
         // Pasted image: offer to scribble.

@@ -84,6 +84,20 @@ impl Sharing {
             pending: None,
         }
     }
+    pub(super) fn count(&self) -> usize {
+        self.links.len()
+    }
+
+    pub(super) fn for_note(&self, id: &str) -> Option<&Link> {
+        self.links
+            .iter()
+            .find(|link| !link.source.is_empty() && link.source == id)
+    }
+
+    pub(super) fn refresh(&mut self, store: &Store) {
+        self.links = Self::load(store);
+    }
+
     fn load(store: &Store) -> Vec<Link> {
         store
             .shared_links()
@@ -393,7 +407,7 @@ impl Calepin {
             .flex_col()
             .gap_3()
             .text_color(th().text);
-        let nav = button("share-list", tr("Partagé", "Shared"), false)
+        let nav = button("share-list", tr("Notes partagées", "Shared notes"), false)
             .on_click(cx.listener(|this, _, w, cx| this.share_screen(None, None, w, cx)));
         panel = panel.child(div().flex().gap_3().child(nav).child(
             button("share-close", tr("Mes notes", "My notes"), false).on_click(cx.listener(
@@ -612,4 +626,27 @@ fn invitation() {
     );
     assert!(parse(&format!("https://example.org/n/#{key}")).is_none());
     assert!(parse(&format!("{BASE}{key}/")).is_none());
+}
+
+#[test]
+fn linked_copies_survive_reopening_and_disappear_on_revocation() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    {
+        let store = Store::open(&dir).unwrap();
+        let other = Store::open(&dir).unwrap();
+        for (invite, source) in [("mine", "original"), ("received", "")] {
+            let link = json!({"key":"key","invite":invite,"source":source,"name":"Bob","title":"Same title"});
+            store
+                .set_meta(&format!("share_link:{invite}"), &link.to_string())
+                .unwrap();
+        }
+        let links = Sharing::load(&other);
+        assert_eq!(links.len(), 2);
+        assert_eq!(links.iter().filter(|l| l.source == "original").count(), 1);
+        store.forget_share("mine").unwrap();
+        let remaining = Sharing::load(&other);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].invite, "received");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
