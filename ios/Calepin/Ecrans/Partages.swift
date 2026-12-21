@@ -333,6 +333,8 @@ struct EcranPartage: View {
             }
             .background(P.fil)
             .foregroundStyle(P.texte)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .navigationTitle(fe("Notes partagées", "Shared notes"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -434,13 +436,14 @@ struct EcranPartage: View {
                     }
             }
             HStack {
-                Text("\(n.used ?? 0) / \(n.seats ?? 1) " + fe("places occupées", "seats used")).font(.caption)
+                Text("\(n.used ?? 0) / \(n.seats ?? 1) " + ((n.seats ?? 1) == 1 ? fe("place occupée", "seat used") : fe("places occupées", "seats used"))).font(.caption)
                 Spacer()
                 if (n.used ?? 0) < (n.seats ?? 1) {
                     Button(fe("+ Nouvelle place", "+ New seat")) { Task { await agir("invite", nouvelle: true) } }
                         .disabled(occupe)
                 }
             }
+            Divider().padding(.bottom, 4)
         }
         Text(n.title).font(.title.bold())
         Text("● " + n.name + fe(" · propriétaire", " · owner")).foregroundStyle(encre(0))

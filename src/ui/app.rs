@@ -1612,9 +1612,20 @@ impl Calepin {
             .gap(px(6.))
             .h(px(52.))
             .px(px(8.))
-            .bg(th().rail)
-            .border_b_1()
-            .border_color(th().rule)
+            .id("phone-header")
+            .map(|bar| if self.view == View::Shared {
+                bar.occlude().absolute().top_0().left_0().right_0()
+                    .bg(gpui::linear_gradient(180.,
+                        gpui::linear_color_stop(alpha(th().surface, 0.97), 0.),
+                        gpui::linear_color_stop(alpha(th().surface, 0.86), 1.)))
+                    .child(div().absolute().top(px(52.)).left(px(-8.)).right(px(-8.)).h(px(12.))
+                        .bg(gpui::linear_gradient(180.,
+                            gpui::linear_color_stop(alpha(th().surface, 0.80), 0.),
+                            gpui::linear_color_stop(alpha(th().surface, 0.), 1.))))
+                    .shadow(shadow_lg())
+            } else {
+                bar.bg(th().rail).border_b_1().border_color(th().rule)
+            })
             .child(if in_note {
                 square("retour", "chevron-left")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3825,7 +3836,9 @@ impl Render for Calepin {
         if std::env::var_os("CALEPIN_DEBUG_RENDERS").is_some() {
             eprintln!("render {:?} in {:?}", self.view, started.elapsed());
         }
-        let top_bar = compact.then(|| self.render_phone_bar(cx));
+        let floating = compact && self.view == View::Shared;
+        let top_bar = (compact && !floating).then(|| self.render_phone_bar(cx));
+        let shared_bar = floating.then(|| self.render_phone_bar(cx));
         let app = div()
             .id("calepin")
             .key_context("Calepin")
@@ -3856,6 +3869,7 @@ impl Render for Calepin {
                     .min_h(px(0.))
                     .child(div().relative().size_full().overflow_hidden().bg(th().main).child(main).children(viewer))
                     .when(!(self.view == View::Notes && self.phone_note && self.selected.is_some()), |d| d.child(self.render_glass_plus(cx)))
+                    .children(shared_bar)
                     .when_some(rail, |d, rail| {
                         d.child(
                             div()

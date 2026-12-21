@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.20" date="2026-12-21">
+      <description>
+        <p>Straight author color bars beside shared tasks.</p>
+        <p xml:lang="fr">Barres de couleur droites à gauche des tâches partagées.</p>
+      </description>
+    </release>
     <release version="0.1.19" date="2026-12-21">
       <description>
         <p>Switch between Note and Tasks in shared notes, including contributions from other participants.</p>

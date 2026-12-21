@@ -765,7 +765,7 @@ impl Calepin {
             .flex_col()
             .gap(px(10.))
             .px(px(14.))
-            .pt(px(14.))
+            .pt(px(if self.compact { 66. } else { 14. }))
             .pb(px(10.))
             .child(
                 div()
@@ -953,7 +953,7 @@ impl Calepin {
             .overflow_y_scroll()
             .bg(th().main)
             .px(px(if self.compact { 16. } else { 28. }))
-            .pt(px(if self.compact { 12. } else { 18. }))
+            .pt(px(if self.compact { 64. } else { 18. }))
             .pb(px(110.))
             .flex()
             .flex_col()
@@ -1131,14 +1131,19 @@ impl Calepin {
                             .gap_2()
                             .text_sm()
                             .text_color(th().text_pale)
+                            .pb(px(14.))
+                            .mb(px(5.))
+                            .border_b_1()
+                            .border_color(th().rule)
                             .child(format!(
                                 "{} / {} {}",
                                 page.used,
                                 page.seats,
-                                tr(
-                                    "places occupées · un lien par personne",
-                                    "seats used · one link per person"
-                                )
+                                if page.seats == 1 {
+                                    tr("place occupée · un lien par personne", "seat used · one link per person")
+                                } else {
+                                    tr("places occupées · un lien par personne", "seats used · one link per person")
+                                }
                             ))
                             .when(page.seats > page.used, |row| {
                                 row.child(
@@ -1232,19 +1237,19 @@ impl Calepin {
                     panel = panel.child(self.note_switch((done, tasks.len()), cx));
                     if s.tasks {
                         for (i, (post, index, t)) in tasks.into_iter().enumerate() {
-                            let row = task_row(("shared-task", i), &t, self.task_scale())
-                                .border_l_2()
-                                .border_color(color(index));
+                            let row = task_row(("shared-task", i), &t, self.task_scale());
                             let req =
                                 json!({"post":post,"line":t.line,"done":!t.done,"label":t.text});
-                            panel = panel.child(row.when(
+                            let row = row.when(
                                 (page.mine || page.mode == "write") && !s.dirty && !s.busy,
                                 |r| {
                                     r.on_click(cx.listener(move |this, _, _, cx| {
                                         this.share_request("task", req.clone(), cx)
                                     }))
                                 },
-                            ));
+                            );
+                            // Keep the author stripe independent of the row’s hover radius.
+                            panel = panel.child(div().border_l_2().border_color(color(index)).child(row));
                         }
                         return panel.into_any_element();
                     }

@@ -1,6 +1,6 @@
 [package]
 name = "calepin"
-version = "0.1.19"
+version = "0.1.20"
 authors = ["Jonathan Guernon"]
 edition = "2024"
 description = "Calepin : notes et tâches, avec connecteur MCP, synchro par code et look sombre de Jasette (Rust + GPUI)"
