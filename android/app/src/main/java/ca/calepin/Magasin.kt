@@ -23,6 +23,7 @@ import java.util.UUID
  * peers use to pull what changed here.
  */
 class Magasin(contexte: Context, val dossier: File = File(contexte.filesDir, "calepin")) {
+    internal val contexteApp = contexte.applicationContext
 
     private val aide = object : SQLiteOpenHelper(contexte, File(dossier.also { File(it, "images").mkdirs() }, "calepin.db").path, null, 1) {
         override fun onConfigure(db: SQLiteDatabase) {

@@ -149,6 +149,11 @@ enum Synchro {
             if recs.isEmpty || (rep["more"] as? Bool) != true { break }
         }
         if (bonjour["push"] as? Bool) == true { try await pousserVers(m, c, base, appareil) }
+        if let blob = bonjour["shares"] as? String,
+           let retour = try? await Partages.shared.recevoir(c, blob),
+           bonjour["push"] as? Bool == true {
+            _ = try? await envoyer("\(base)/shares", ["blob": retour])
+        }
         // Older servers have no assistant endpoint. An unavailable cache
         // must never interrupt the normal exchange of notes and pictures.
         if bonjour["assistant"] as? Bool == true {

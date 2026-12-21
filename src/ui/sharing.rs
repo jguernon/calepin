@@ -1,5 +1,5 @@
 use super::*;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 const BASE: &str = "https://calepinnote.net/n/#";
@@ -14,14 +14,7 @@ fn parse(url: &str) -> Option<String> {
     .then(|| key.into())
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Link {
-    key: String,
-    invite: String,
-    source: String,
-    name: String,
-    title: String,
-}
+pub(super) use calepin::share_sync::Link;
 #[derive(Deserialize)]
 struct Post {
     id: usize,
@@ -51,6 +44,7 @@ pub(super) struct Sharing {
     error: String,
     confirm: bool,
     author: String,
+    saved_name: String,
     pending: Option<(String, String)>,
 }
 impl Sharing {
@@ -74,6 +68,7 @@ impl Sharing {
             url,
             draft,
             author,
+            saved_name: store.meta("share_name").unwrap_or_default(),
             current: None,
             source: None,
             page: None,
@@ -109,11 +104,7 @@ impl Sharing {
 
     fn remember(&mut self, store: &Store) {
         let link = self.current.as_ref().unwrap();
-        let key = format!("share_link:{}", link.invite);
-        if store
-            .set_meta(&key, &serde_json::to_string(link).unwrap())
-            .is_err()
-        {
+        if store.save_share(link, true).is_err() {
             self.error = tr("Échec de sauvegarde des liens", "Could not save links").into();
         }
     }
@@ -185,6 +176,19 @@ impl Calepin {
         }
     }
     pub(super) fn poll_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.store.meta("share_name").unwrap_or_default();
+        let s = &mut self.sharing;
+        if name != s.saved_name {
+            let untouched = s.name.read(cx).value().trim() == s.saved_name;
+            s.saved_name = name.clone();
+            if untouched {
+                s.name.update(cx, |input,cx| input.set_value(name.clone(),window,cx));
+                if self.view == View::Shared && s.current.is_some() && s.page.is_none()
+                    && !name.is_empty() && !s.busy && s.error.is_empty() {
+                    self.share_request("read", json!({}), cx);
+                }
+            }
+        }
         if !self.sharing.busy
             && let Some(url) = crate::INVITATION.lock().unwrap().take()
         {
@@ -214,8 +218,8 @@ impl Calepin {
             cx.notify();
             return;
         }
-        if (op != "read" || self.store.meta("share_name").is_none())
-            && self.store.set_meta("share_name", &name).is_err()
+        if (op != "read" || s.page.is_none())
+            && self.store.save_share_name(&name).is_err()
             || self.store.set_meta("share_author", &s.author).is_err()
         {
             self.toast("Erreur de sauvegarde");
@@ -383,7 +387,7 @@ impl Calepin {
                     |this, _, _, cx| {
                         let value = this.sharing.name.read(cx).value().trim().to_string();
                         if value.chars().count() <= 40
-                            && this.store.set_meta("share_name", &value).is_ok()
+                            && this.store.save_share_name(&value).is_ok()
                         {
                             this.toast(tr("Nom enregistré", "Name saved"))
                         } else {

@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.15" date="2026-12-21">
+      <description>
+        <p>Sync shared notes and their access rights between paired devices.</p>
+        <p xml:lang="fr">Les notes partagées et leurs droits d’accès suivent vos appareils jumelés.</p>
+      </description>
+    </release>
     <release version="0.1.14" date="2026-12-21">
       <description>
         <p>Find Shared notes below Photos and open a shared copy directly from its original note.</p>

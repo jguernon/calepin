@@ -273,8 +273,55 @@ impl Store {
         Ok(q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    // Read both values in one snapshot. Legacy names precede explicit edits.
+    pub fn share_profile(&self) -> Result<(i64, String)> {
+        let (named, name): (Option<String>, String) = self.conn.query_row(
+            "SELECT (SELECT value FROM meta WHERE key='share_named'),
+                coalesce((SELECT value FROM meta WHERE key='share_name'),'')", [],
+            |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok((named.and_then(|s| s.parse().ok()).unwrap_or(i64::from(!name.is_empty())), name))
+    }
+
+    pub fn merge_share_profile(&self, named: i64, name: &str) -> Result<()> {
+        let (stamp, old) = self.share_profile()?;
+        if (stamp, old.as_str()) >= (named, name) { return Ok(()); }
+        let tx = self.conn.unchecked_transaction()?;
+        let (stamp, old) = self.share_profile()?;
+        if (stamp, old.as_str()) < (named, name) {
+            self.set_meta("share_name", name)?;
+            self.set_meta("share_named", &named.to_string())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn save_share_name(&self, name: &str) -> Result<()> {
+        if self.share_profile()?.1 != name { self.merge_share_profile(now_ms(), name)?; }
+        Ok(())
+    }
+
+    pub fn revoked_shares(&self) -> Result<std::collections::HashSet<String>> {
+        let mut q = self.conn.prepare("SELECT value FROM meta WHERE key GLOB 'share_revoked:*'")?;
+        Ok(q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn save_share(&self, link: &crate::share_sync::Link, refresh: bool) -> Result<()> {
+        // A stale window or network reply must never demote the owner or undo a revocation.
+        self.conn.execute(
+            "INSERT INTO meta(key,value) SELECT ?1,?2 WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key=?3)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value
+             WHERE (json_extract(meta.value,'$.key')=?4 AND ?5)
+                OR (json_extract(meta.value,'$.key')=?6 AND ?4<>?6)",
+            params![format!("share_link:{}",link.invite),serde_json::to_string(link)?,
+                format!("share_revoked:{}",link.invite),link.key,refresh,link.invite])?;
+        Ok(())
+    }
+
     pub fn forget_share(&self, invite: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.set_meta(&format!("share_revoked:{invite}"), invite)?;
         self.conn.execute("DELETE FROM meta WHERE key=?1", [format!("share_link:{invite}")])?;
+        tx.commit()?;
         Ok(())
     }
 

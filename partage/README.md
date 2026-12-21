@@ -2,7 +2,7 @@
 
 Dans le menu « … » d’une note, choisir **Partager**, puis **Visionner** ou **Collaborer**. Le titre et le texte sont copiés sur calepinnote.net. Les images et les données de synchronisation restent en dehors de la copie. Vérifier le texte et retirer les informations confidentielles avant l’envoi.
 
-Chaque création produit une copie indépendante. **Notes partagées** garde sur cet appareil les liens créés et reçus. « Actualiser depuis ma note » remplace le titre et le texte de la copie sans toucher aux ajouts. Les ajouts restent dans la copie. Pour les effacer ou supprimer la copie du serveur, utiliser le même appareil avant de désinstaller Calepin. Le lien peut être retransmis. Les noms sont déclaratifs.
+Chaque création produit une copie indépendante. **Notes partagées** garde les liens créés et reçus. La synchronisation privée transmet le nom de partage, les liens et les clés d’accès aux appareils du même coffre, y compris les droits de propriétaire. Ne jumeler que des appareils de confiance. « Actualiser depuis ma note » remplace le titre et le texte de la copie sans toucher aux ajouts. Les ajouts restent dans la copie. Pour les effacer ou supprimer la copie du serveur, utiliser un des appareils du propriétaire avant de désinstaller Calepin. Le lien peut être retransmis. Les noms sont déclaratifs.
 
 ## Service
 

@@ -378,6 +378,35 @@ final class InvitationTests: XCTestCase {
 }
 
 final class IndicateursPartageTests: XCTestCase {
+    @MainActor func testSynchroPartage() throws {
+        let prefs = UserDefaults.standard
+        let avant = prefs.data(forKey: "share_links")
+        let nom = prefs.string(forKey: "share_name")
+        let date = prefs.object(forKey: "share_named")
+        defer { prefs.set(nom, forKey: "share_name"); prefs.set(date, forKey: "share_named") }
+        prefs.removeObject(forKey: "share_name")
+        prefs.removeObject(forKey: "share_named")
+        let retires = prefs.stringArray(forKey: "share_revoked")
+        defer { prefs.set(avant, forKey: "share_links"); prefs.set(retires, forKey: "share_revoked") }
+        prefs.removeObject(forKey: "share_links")
+        prefs.removeObject(forKey: "share_revoked")
+        let c = Coffre.generer()
+        let etat = Partages()
+        let id = String(repeating: "a", count: 43)
+        let lien = ["source":"original", "name":"Alice", "invite":id, "key":String(repeating:"b", count:43), "title":"Test"]
+        func paquet(_ liens: [[String:String]], _ retires: [String]) throws -> String {
+            try c.sceller(JSONSerialization.data(withJSONObject: ["kind":"shares-v1","links":liens,"revoked":retires,"name":"Émile","named":1]))
+        }
+        let original = try paquet([lien], [])
+        XCTAssertNil(try etat.recevoir(c, original))
+        XCTAssertTrue(etat.partagee("original"))
+        XCTAssertEqual(prefs.string(forKey: "share_name"), "Émile")
+        XCTAssertNotNil(try etat.recevoir(c, paquet([], [])))
+        XCTAssertNil(try etat.recevoir(c, paquet([], [id])))
+        XCTAssertNotNil(try etat.recevoir(c, original))
+        XCTAssertEqual(etat.nombre, 0)
+    }
+
     @MainActor func testLiensCreesRecusEtRetires() async throws {
         let prefs = UserDefaults.standard
         let avant = prefs.data(forKey: "share_links")

@@ -1,5 +1,6 @@
 package ca.calepin
 
+import ca.calepin.ui.Partages
 import android.content.Context
 import android.net.wifi.WifiManager
 import org.json.JSONArray
@@ -123,7 +124,8 @@ object Synchro {
             val c = coffre(m) ?: return repondre(it, 404, JSONObject().put("error", "no vault"))
             val prefixe = "/v1/${c.idCoffre()}/"
             when (if (chemin.startsWith(prefixe)) chemin.substring(prefixe.length) else null) {
-                "hello" -> repondre(it, 200, JSONObject().put("device", idAppareil(m)))
+                "hello" -> repondre(it, 200, JSONObject().put("device", idAppareil(m))
+                    .put("shares", runCatching { Partages.instantane(m.contexteApp, c) }.getOrNull()))
                 "changes" -> {
                     val depuis = requete.split('&').firstNotNullOfOrNull { kv -> kv.removePrefix("since=").takeIf { kv.startsWith("since=") } }?.toLongOrNull() ?: 0L
                     try {
@@ -238,6 +240,11 @@ object Synchro {
             if (recs.length() == 0 || !rep.optBoolean("more", false)) break
         }
         if (bonjour.optBoolean("push", false)) pousserVers(m, c, base, appareil)
+        if (bonjour.has("shares")) runCatching {
+            val retour = Partages.recevoir(m.contexteApp, c, bonjour.getString("shares"))
+            if (retour != null && bonjour.optBoolean("push"))
+                envoyer("$base/shares", JSONObject().put("blob", retour))
+        }
         // Optional extension. A failed assistant request must not block note sync.
         if (bonjour.optBoolean("assistant")) {
             runCatching {

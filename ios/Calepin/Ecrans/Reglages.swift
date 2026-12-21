@@ -85,7 +85,7 @@ struct EcranReglages: View {
             VStack(alignment: .leading, spacing: 0) {
                 // ---- language
                 TitreGroupe(texte: fe("Nom de partage", "Sharing name"))
-                Groupe { ChampTexte(texte: $nomPartage, indication: fe("Ton nom", "Your name")) }
+                Groupe { ChampTexte(texte: Binding(get: { nomPartage }, set: { Partages.nommer(String($0.prefix(40))) }), indication: fe("Ton nom", "Your name")) }
                 TitreGroupe(texte: t("Langue"))
                 Groupe {
                     ChoixRangee(icone: Icone.langues, titre: t("Automatique"), detail: t("La langue du téléphone"), actif: langue.choix == "auto") { langue.choisir("auto") }

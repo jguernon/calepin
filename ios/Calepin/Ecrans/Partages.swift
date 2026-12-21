@@ -25,6 +25,14 @@ private struct Lien: Codable, Identifiable {
     var title: String
 }
 
+private struct Registre: Codable {
+    var kind = "shares-v1"
+    var links: [Lien]
+    var revoked: Set<String>
+    var name: String?
+    var named: Int64?
+}
+
 private struct Ajout: Decodable, Identifiable {
     let id: Int
     let name: String
@@ -48,6 +56,12 @@ private struct Copie: Decodable {
 @MainActor @Observable
 final class Partages {
     static let shared = Partages()
+    static func nommer(_ nom: String) {
+        let prefs = UserDefaults.standard
+        guard prefs.string(forKey: "share_name") != nom else { return }
+        prefs.set(nom, forKey: "share_name")
+        prefs.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: "share_named")
+    }
     var destination: CiblePartage?
     fileprivate var liens: [Lien] = {
         guard let d = UserDefaults.standard.data(forKey: "share_links") else { return [] }
@@ -70,9 +84,55 @@ final class Partages {
         destination = CiblePartage(note: note, invite: invite)
     }
 
+    private var retires = Set(UserDefaults.standard.stringArray(forKey: "share_revoked") ?? []) {
+        didSet { UserDefaults.standard.set(Array(retires), forKey: "share_revoked") }
+    }
+
+    fileprivate func retirer(_ invite: String) {
+        guard liens.contains(where: { $0.invite == invite }) else { return }
+        retires.insert(invite)
+        liens.removeAll { $0.invite == invite }
+    }
+
+    // Read and merge on the main actor so a concurrent local edit is never lost.
+    func recevoir(_ c: Coffre, _ blob: String) throws -> String? {
+        let distant = try JSONDecoder().decode(Registre.self, from: c.ouvrir(blob))
+        func valide(_ s: String) -> Bool { invitation(basePartage + s) != nil }
+        guard distant.kind == "shares-v1", distant.revoked.allSatisfy(valide),
+              distant.links.allSatisfy({ valide($0.invite) && valide($0.key)
+                  && ($0.key == $0.invite) == $0.source.isEmpty }) else { return nil }
+        let prefs = UserDefaults.standard
+        var nom = prefs.string(forKey: "share_name") ?? ""
+        var date = (prefs.object(forKey: "share_named") as? NSNumber)?.int64Value ?? (nom.isEmpty ? 0 : 1)
+        let autre = distant.name ?? ""
+        let stamp = distant.named ?? 0
+        if stamp > 0 && autre.unicodeScalars.count <= 40 && autre.rangeOfCharacter(from: .controlCharacters) == nil
+            && (stamp > date || (stamp == date && nom.utf8.lexicographicallyPrecedes(autre.utf8))) {
+            nom = autre
+            date = stamp
+            prefs.set(nom, forKey: "share_name")
+            prefs.set(date, forKey: "share_named")
+        }
+        if !distant.revoked.isSubset(of: retires) { retires.formUnion(distant.revoked) }
+        var resultat = liens.filter { !retires.contains($0.invite) }
+        var change = resultat.count != liens.count
+        for l in distant.links where !retires.contains(l.invite) {
+            if let i = resultat.firstIndex(where: { $0.invite == l.invite }) {
+                if resultat[i].key == l.invite && l.key != l.invite { resultat[i] = l; change = true }
+            } else { resultat.append(l); change = true }
+        }
+        if change { liens = resultat }
+        guard date > stamp || nom != autre || !retires.isSubset(of: distant.revoked) || liens.contains(where: { l in
+            !distant.links.contains { $0.invite == l.invite && (l.key == l.invite || $0.key == l.key) }
+        }) else { return nil }
+        return try c.sceller(JSONEncoder().encode(Registre(links: liens, revoked: retires, name: nom, named: date)))
+    }
+
     fileprivate func retenir(_ lien: Lien) {
+        guard !retires.contains(lien.invite) else { return }
         if let i = liens.firstIndex(where: { $0.id == lien.id }) {
-            if liens[i].title != lien.title || liens[i].name != lien.name { liens[i] = lien }
+            if liens[i].key != lien.invite && lien.key == lien.invite { return }
+            if liens[i].key != lien.key || liens[i].title != lien.title || liens[i].name != lien.name { liens[i] = lien }
         } else { liens.insert(lien, at: 0) }
     }
 }
@@ -90,6 +150,7 @@ private struct Acces: Decodable { let invite: String; let key: String }
 struct EcranPartage: View {
     let cible: CiblePartage
     @State private var partages = Partages.shared
+    @AppStorage("share_name") private var nomEnregistre = ""
     @State private var nom = UserDefaults.standard.string(forKey: "share_name") ?? ""
     @State private var inviteCree: String?
     @State private var page: Copie?
@@ -120,7 +181,7 @@ struct EcranPartage: View {
         guard auteur.count <= 40 else { erreur = fe("Nom trop long", "Name too long"); return }
         occupe = true
         defer { occupe = false }
-        if op != "read" || page == nil { UserDefaults.standard.set(auteur, forKey: "share_name") }
+        if op != "read" || page == nil { Partages.nommer(auteur) }
         var req: [String: Any] = ["op":op]
         if op != "read" { req["name"] = auteur }
         req["key"] = lien?.key
@@ -151,7 +212,7 @@ struct EcranPartage: View {
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode
             if code == 404 {
-                if let invite = lien?.invite { partages.liens.removeAll { $0.invite == invite } }
+                if let invite = lien?.invite { partages.retirer(invite) }
                 disparu = true
                 page = nil
                 erreur = fe("Lien invalide ou partage arrêté.", "Invalid link or sharing stopped.")
@@ -169,7 +230,7 @@ struct EcranPartage: View {
                 envoyer = true
             } else if var l = lien {
                 if op == "revoke" {
-                    partages.liens.removeAll { $0.invite == l.invite }
+                    partages.retirer(l.invite)
                     partages.afficher()
                     return
                 }
@@ -215,6 +276,12 @@ struct EcranPartage: View {
             }
             .sheet(isPresented: $envoyer) {
                 if let lien, let url = URL(string: basePartage + lien.invite) { FeuilleLien(url: url) }
+            }
+        }
+        .onChange(of: nomEnregistre) { ancien, nouveau in
+            if nom == ancien {
+                nom = nouveau
+                if lien != nil && page == nil && !nouveau.isEmpty { Task { await agir("read") } }
             }
         }
         .interactiveDismissDisabled(occupe)

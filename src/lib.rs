@@ -15,4 +15,5 @@ pub mod server_mode;
 pub mod snap;
 pub mod store;
 pub mod sync;
+pub mod share_sync;
 pub mod totals;

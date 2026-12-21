@@ -39,12 +39,54 @@ internal object Partages {
     var destination by mutableStateOf<Destination?>(null)
     internal var liens by mutableStateOf(emptyList<Lien>())
         private set
+    var nomSynchro by mutableStateOf("")
+        private set
+
+    @Synchronized fun nommer(ctx: Context, nom: String) {
+        if (nom == ctx.stock().getString("nom", "")) return
+        ctx.stock().edit().putString("nom", nom).putLong("named", System.currentTimeMillis()).apply()
+        nomSynchro = nom
+    }
     val nombre get() = liens.size
 
-    fun charger(ctx: Context) {
+    @Synchronized fun charger(ctx: Context) {
+        nomSynchro = ctx.stock().getString("nom", "").orEmpty()
         val a = JSONArray(ctx.stock().getString("liens", "[]")!!)
         liens = List(a.length()) { Lien.lire(a.getJSONObject(it)) }
     }
+    private fun registre(ctx: Context): Registre {
+        charger(ctx)
+        return Registre(liens, ctx.stock().getStringSet("retires", emptySet()).orEmpty(),
+            nomSynchro, ctx.stock().getLong("named", if (nomSynchro.isBlank()) 0L else 1L))
+    }
+
+    private fun sauver(ctx: Context, r: Registre) {
+        ctx.stock().edit().putString("liens", r.tableau().toString())
+            .putStringSet("retires", r.retires).putString("nom", r.nom).putLong("named", r.date).apply()
+        nomSynchro = r.nom
+        liens = r.liens
+    }
+
+    @Synchronized fun memoriser(ctx: Context, l: Lien?, invite: String?) {
+        val local = registre(ctx)
+        if (l == null) {
+            if (invite != null && liens.any { it.invite == invite })
+                sauver(ctx, local.fusion(Registre(emptyList(), setOf(invite))))
+        } else {
+            sauver(ctx, Registre(listOf(l), emptySet()).fusion(local))
+        }
+    }
+
+    @Synchronized fun instantane(ctx: Context, c: ca.calepin.Coffre) = registre(ctx).sceller(c)
+
+    @Synchronized fun recevoir(ctx: Context, c: ca.calepin.Coffre, blob: String): String? {
+        val distant = Registre.ouvrir(c, blob)
+        val local = registre(ctx)
+        val resultat = local.fusion(distant)
+        if (resultat != local) sauver(ctx, resultat)
+        return if (distant.fusion(resultat) != distant) resultat.sceller(c) else null
+    }
+
     fun partagee(id: String) = liens.any { it.source == id }
     fun consulter(id: String) {
         destination = Destination(invite = liens.firstOrNull { it.source == id }?.invite)
@@ -60,12 +102,15 @@ private fun Context.stock() = getSharedPreferences("partages", Context.MODE_PRIV
 
 @Composable
 internal fun NomPartage() {
-    val stock = LocalContext.current.stock()
-    var nom by remember { mutableStateOf(stock.getString("nom", "").orEmpty()) }
+    val ctx = LocalContext.current
+    var nom by remember { mutableStateOf(Partages.nomSynchro) }
+    LaunchedEffect(Partages.nomSynchro) {
+        if (nom.trim() != Partages.nomSynchro) nom = Partages.nomSynchro
+    }
     OutlinedTextField(nom, {
         if (it.length <= 40) {
             nom = it
-            stock.edit().putString("nom", nom.trim()).apply()
+            Partages.nommer(ctx, nom.trim())
         }
     }, label = { Text(partageTexte("Nom de partage", "Sharing name")) }, singleLine = true,
         modifier = Modifier.fillMaxWidth())
@@ -126,7 +171,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
     val lien = dest.invite?.let { code -> liens.find { it.invite == code } ?: Lien(code, code, "", "", "") }
     var page by remember { mutableStateOf<JSONObject?>(null) }
     var erreur by remember { mutableStateOf("") }
-    var nom by remember { mutableStateOf(stock.getString("nom", "").orEmpty()) }
+    var nom by remember(Partages.nomSynchro) { mutableStateOf(Partages.nomSynchro) }
     var texte by remember { mutableStateOf("") }
     var nonce by remember { mutableStateOf(uuid()) }
     var occupe by remember { mutableStateOf(false) }
@@ -134,11 +179,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
     var disparu by remember { mutableStateOf(false) }
 
     fun memoriser(l: Lien?) {
-        val items = JSONArray()
-        l?.let { items.put(it.json()) }
-        liens.filter { it.invite != dest.invite }.forEach { items.put(it.json()) }
-        stock.edit().putString("liens", items.toString()).apply()
-        Partages.charger(ctx)
+        Partages.memoriser(ctx, l, dest.invite)
     }
 
     suspend fun agir(op: String, mode: String = "", id: Int = 0) {
@@ -146,7 +187,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
         occupe = true
         if (op != "read") bloquer(true)
         try {
-            if (op != "read" || page == null) stock.edit().putString("nom", nom.trim()).apply()
+            if (op != "read" || page == null) Partages.nommer(ctx, nom.trim())
             val req = JSONObject().put("op", op).put("key", lien?.key)
             if (op != "read") req.put("name", nom.trim())
             when (op) {
@@ -193,7 +234,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
             }
         } finally { occupe = false; bloquer(false) }
     }
-    LaunchedEffect(dest) {
+    LaunchedEffect(dest, Partages.nomSynchro) {
         if (lien != null && nom.isNotBlank()) agir("read")
         while (lien != null && !disparu) {
             delay(6000)

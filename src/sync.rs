@@ -277,13 +277,20 @@ fn serve(dir: PathBuf) -> Option<u16> {
             };
             let base = format!("/v1/{}/", v.vault_id());
             match path.strip_prefix(&base) {
-                Some("hello") => respond(req, 200, json!({"device": device_id(&store), "push": true, "assistant": true})),
+                Some("hello") => respond(req, 200, json!({"device": device_id(&store), "push": true, "assistant": true, "shares": crate::share_sync::snapshot(&store, &v).ok()})),
                 Some("assistant") => {
                     let since = query.strip_prefix("since=").and_then(|s| s.parse().ok()).unwrap_or(0);
                     match assistant_blob(&store, &v, since) {
                         Ok(blob) => respond(req, 200, json!({"blob": blob})),
                         Err(_) => respond(req, 500, json!({"error": "assistant"})),
                     }
+                }
+                Some("shares") => {
+                    let mut req = req;
+                    let body = std::io::Read::take(req.as_reader(), PAGE_BYTES as u64);
+                    let result = serde_json::from_reader::<_, serde_json::Value>(body).ok()
+                        .and_then(|r| crate::share_sync::merge(&store, &v, r["blob"].as_str()?).ok());
+                    respond(req, if result.is_some() { 200 } else { 400 }, json!({}));
                 }
                 Some("push") => {
                     let mut req = req;
@@ -483,6 +490,13 @@ fn pull_from(store: &Store, v: &Vault, addr: &str, me: &str) -> Result<usize> {
     // Then leave it what changed here since the last push.
     if hello["push"] == true {
         push_to(store, v, &base, &device)?;
+    }
+    // Also exchange capabilities when neither peer has edited a note.
+    if let Some(blob) = hello["shares"].as_str()
+        && let Ok(Some(reply)) = crate::share_sync::merge(store, v, blob)
+        && hello["push"] == true
+    {
+        let _ = a.post(&format!("{base}/shares")).send_json(json!({"blob":reply}));
     }
     // iOS only contacts its configured server, not LAN peers. Cache a matching
     // analysis there without making a cloud request or changing note revisions.
@@ -917,6 +931,29 @@ mod tests {
         // The laptop, later, gets it from the server.
         assert_eq!(sync_round(&lap, &[at.clone()]).unwrap().applied, 1);
         assert_eq!(lap.note(&n.id).unwrap().unwrap().body, "écrite dans le métro");
+        // Backfill an existing phone share without changing any note revision.
+        let invite = "a".repeat(43);
+        let owner = crate::share_sync::Link { key:"b".repeat(43), invite:invite.clone(),
+            source:n.id.clone(), name:"Test".into(), title:n.title.clone() };
+        let guest = crate::share_sync::Link { key:invite.clone(), source:String::new(), ..owner.clone() };
+        lap.save_share(&guest, true).unwrap();
+        tel.save_share(&owner, true).unwrap();
+        tel.set_meta("share_name", "Émile").unwrap();
+        let blob = crate::share_sync::snapshot(&tel,&v).unwrap();
+        assert!(!blob.contains(&owner.key));
+        assert!(crate::share_sync::merge(&srv,&Vault::generate(),&blob).is_err());
+        for dev in [&lap,&tel,&lap] { sync_round(dev, &[at.clone()]).unwrap(); }
+        lap.save_share(&guest, true).unwrap();
+        assert_eq!(lap.shared_links().unwrap(), tel.shared_links().unwrap());
+        assert_eq!(lap.share_profile().unwrap(), (1, "Émile".into()));
+        lap.save_share_name("Alice").unwrap();
+        lap.forget_share(&invite).unwrap();
+        for dev in [&lap,&tel,&lap] { sync_round(dev, &[at.clone()]).unwrap(); }
+        crate::share_sync::merge(&srv,&v,&blob).unwrap();
+        for dev in [&tel,&srv,&lap] {
+            assert!(dev.shared_links().unwrap().is_empty());
+            assert_eq!(dev.share_profile().unwrap().1, "Alice");
+        }
         // And an edit on the laptop comes back to the phone the same way.
         let mut m = lap.note(&n.id).unwrap().unwrap();
         m.body = "corrigée sur le portable".into();
