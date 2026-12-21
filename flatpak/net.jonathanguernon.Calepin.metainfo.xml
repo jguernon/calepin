@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.18" date="2026-12-21">
+      <description>
+        <p>Shared notes now use the same list as your other notes.</p>
+        <p xml:lang="fr">Les notes partagées reprennent la présentation de vos autres notes.</p>
+      </description>
+    </release>
     <release version="0.1.17" date="2026-12-21">
       <description>
         <p>The stop sharing dialog now follows the app theme and fits narrow windows.</p>

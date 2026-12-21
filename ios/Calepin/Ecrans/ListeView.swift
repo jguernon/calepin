@@ -99,6 +99,9 @@ struct RangeeNote: View {
 struct CarteNote: View {
     let n: Note
     var petite = false
+    var partage: String? = nil
+    var dateVisible = true
+    var ouvrir: (() -> Void)? = nil
     @State private var depot = Depot.shared
 
     var body: some View {
@@ -107,10 +110,12 @@ struct CarteNote: View {
         let faites = taches.filter(\.faite).count
         let photos = (depot.images[n.id] ?? []).filter { !$0.deleted }
         let cote: CGFloat = petite ? 34 : 40
-        Button { depot.ouvrir(n.id) } label: {
+        Button {
+            if let ouvrir { ouvrir() } else { depot.ouvrir(n.id) }
+        } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    if Partages.shared.partagee(n.id) {
+                    if partage != nil || Partages.shared.partagee(n.id) {
                         Image(systemName: "person.2.fill").font(P.police(13)).foregroundStyle(P.accent)
                             .accessibilityLabel(fe("Note partagée", "Shared note"))
                     }
@@ -120,8 +125,11 @@ struct CarteNote: View {
                     Text(n.titreAffiche.isEmpty ? t("Nouvelle note") : n.titreAffiche)
                         .font(P.police(petite ? 15 : 16, weight: .semibold)).foregroundStyle(P.texteFort).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(petite ? heure(n.modified) : dateCourte(n.modified)).font(P.police(12)).foregroundStyle(P.textePale)
+                    if dateVisible {
+                        Text(petite ? heure(n.modified) : dateCourte(n.modified)).font(P.police(12)).foregroundStyle(P.textePale)
+                    }
                 }
+                if let partage { Text(partage).font(P.police(12)).foregroundStyle(P.textePale).lineLimit(1) }
                 if !apercu.isEmpty {
                     Text(apercu).font(P.police(petite ? 13 : 14)).foregroundStyle(P.apercu).lineLimit(1)
                 }

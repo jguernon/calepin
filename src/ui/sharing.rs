@@ -46,6 +46,8 @@ pub(super) struct Sharing {
     page: Option<Page>,
     name: Entity<InputState>,
     url: Entity<InputState>,
+    search: Entity<InputState>,
+    show_link: bool,
     draft: Entity<TextareaState>,
     busy: bool,
     last: Instant,
@@ -54,7 +56,7 @@ pub(super) struct Sharing {
     author: String,
     saved_name: String,
     dirty: bool,
-    return_to_list: bool,
+    next_screen: Option<(Option<String>, Option<Link>)>,
 }
 impl Sharing {
     pub(super) fn new(store: &Store, window: &mut Window, cx: &mut Context<Calepin>) -> Self {
@@ -65,6 +67,28 @@ impl Sharing {
         });
         let url =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://calepinnote.net/n/#…"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Rechercher", "Search")));
+        cx.subscribe_in(
+            &search,
+            window,
+            |_: &mut Calepin, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &url,
+            window,
+            |this: &mut Calepin, url, ev: &InputEvent, w, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) && this.sharing.show_link {
+                    this.open_share(&url.read(cx).value().to_string(), w, cx);
+                }
+            },
+        )
+        .detach();
         let draft = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(5, 80)
@@ -97,6 +121,8 @@ impl Sharing {
             links,
             name,
             url,
+            search,
+            show_link: false,
             draft,
             author,
             saved_name: store.meta("share_name").unwrap_or_default(),
@@ -108,9 +134,15 @@ impl Sharing {
             error: String::new(),
             session: String::new(),
             dirty: false,
-            return_to_list: false,
+            next_screen: None,
         }
     }
+    pub(super) fn is_open(&self, link: &Link) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|l| l.invite == link.invite)
+    }
+
     pub(super) fn count(&self) -> usize {
         self.links.len()
     }
@@ -268,13 +300,25 @@ impl Calepin {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A click in the adjacent list can arrive while the last keystrokes
+        // are still being saved, or during an automatic refresh.
+        if self.view == View::Shared
+            && self.sharing.page.is_some()
+            && (self.sharing.busy || self.sharing.dirty && self.sharing.error.is_empty())
+        {
+            self.sharing.next_screen = Some((source, link));
+            if !self.sharing.busy {
+                self.share_request("write", json!({}), cx);
+            }
+            return;
+        }
         if self.sharing.busy || !self.save_now(cx) {
             return;
         }
         if let Some(sync) = &self.sync {
             sync.sync_now();
         }
-        self.sharing.return_to_list = false;
+        self.sharing.next_screen = None;
         self.sharing.links = Sharing::load(&self.store);
         if let Some(target) = &link {
             link = self
@@ -290,6 +334,8 @@ impl Calepin {
         self.drawer = false;
         self.more_tools = false;
         let s = &mut self.sharing;
+        s.show_link = false;
+        s.url.update(cx, |u, cx| u.set_value("", window, cx));
         s.current = link;
         s.page = None;
         s.source = source;
@@ -579,9 +625,11 @@ impl Calepin {
                         .into()
                     }
                 }
-                let s = &this.sharing;
-                if s.return_to_list && !s.dirty && s.error.is_empty() && this.view == View::Shared {
-                    this.share_screen(None, None, window, cx);
+                let s = &mut this.sharing;
+                if !s.error.is_empty() || this.view != View::Shared {
+                    s.next_screen = None;
+                } else if !s.dirty && let Some((source, link)) = s.next_screen.take() {
+                    this.share_screen(source, link, window, cx);
                 }
                 cx.notify();
             });
@@ -610,37 +658,227 @@ impl Calepin {
                 )),
             )
     }
-    pub(super) fn render_sharing(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn shared_list(&mut self, split: bool, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.sharing;
+        let query = s.search.read(cx).value().trim().to_lowercase();
+        let mut header = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .px(px(14.))
+            .pt(px(14.))
+            .pb(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .when(!self.compact, |row| {
+                        row.child(
+                            div()
+                                .pl(px(12.))
+                                .text_size(px(17.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(th().text_strong)
+                                .child(tr("Notes partagées", "Shared notes")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("share-link-toggle")
+                            .cursor_pointer()
+                            .rounded(radius(8.))
+                            .px_2()
+                            .py_1()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_color(th().accent)
+                            .text_size(px(13.))
+                            .hover(|d| d.bg(th().hover))
+                            .child(icon(
+                                if s.show_link { "x" } else { "link-2" },
+                                15.,
+                                th().accent,
+                            ))
+                            .child(if s.show_link {
+                                tr("Annuler", "Cancel")
+                            } else {
+                                tr("Ouvrir un lien", "Open link")
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let s = &mut this.sharing;
+                                s.show_link = !s.show_link;
+                                if s.show_link {
+                                    s.url.update(cx, |input, cx| input.focus(window, cx));
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        if s.show_link {
+            header =
+                header.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            field()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .child(Input::new(&s.url).appearance(false)),
+                        )
+                        .child(button("open-link", tr("Ouvrir", "Open"), true).on_click(
+                            cx.listener(|this, _, w, cx| {
+                                let url = this.sharing.url.read(cx).value().to_string();
+                                this.open_share(&url, w, cx);
+                            }),
+                        )),
+                );
+        } else {
+            header = header.child(
+                field()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("search", 14., th().text_pale))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(Input::new(&s.search).appearance(false)),
+                    ),
+            );
+        }
+        let links = s.links.clone();
+        let mut rows = div()
+            .id("shared-cards")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .px(px(14.))
+            .pb(px(UNDER_BAR));
+        let mut count = 0;
+        self.row_rects.borrow_mut().clear();
+        for (i, link) in links.into_iter().enumerate() {
+            let note = self
+                .notes
+                .iter()
+                .chain(&self.archived)
+                .find(|n| n.id == link.source)
+                .cloned()
+                .unwrap_or_else(|| Note {
+                    title: link.title.clone(),
+                    ..Default::default()
+                });
+            if !query.is_empty()
+                && !self.sharing.show_link
+                && ![&note.title, &note.body, &link.name]
+                    .into_iter()
+                    .any(|part| part.to_lowercase().contains(&query))
+            {
+                continue;
+            }
+            count += 1;
+            rows = rows.child(self.note_row(i, &note, 0., Some(link), cx));
+        }
+        if count == 0 {
+            rows = rows.child(
+                div()
+                    .p_3()
+                    .text_size(px(13.))
+                    .text_color(th().text_pale)
+                    .child(if self.sharing.links.is_empty() {
+                        tr(
+                            "Partage une note depuis son menu « … ».",
+                            "Share a note from its “…” menu.",
+                        )
+                    } else {
+                        tr("Aucune note", "No notes")
+                    }),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .bg(th().main)
+            .map(|d| {
+                if split {
+                    d.w(px(330.))
+                        .flex_none()
+                        .shadow(crate::ui::theme::pane_rule())
+                } else {
+                    d.w_full()
+                }
+            })
+            .child(header)
+            .child(rows)
+            .into_any_element()
+    }
+
+    pub(super) fn render_sharing(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let split = window.viewport_size().width >= px(910.) && self.sharing.source.is_none();
+        let list_only = self.sharing.current.is_none() && self.sharing.source.is_none();
+        if !split && list_only {
+            return self.shared_list(false, cx);
+        }
+        let mut layout = div().size_full().flex();
+        if split {
+            layout = layout.child(self.shared_list(true, cx));
+        }
+        let detail = if list_only {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(th().text_pale)
+                .child(tr("Choisis une note partagée", "Choose a shared note"))
+                .into_any_element()
+        } else {
+            self.shared_detail(split, cx)
+        };
+        layout
+            .child(div().flex_1().min_w(px(0.)).h_full().child(detail))
+            .into_any_element()
+    }
+
+    fn shared_detail(&self, split: bool, cx: &mut Context<Self>) -> AnyElement {
         let s = &self.sharing;
         let mut panel = div()
             .id("shares")
             .size_full()
             .overflow_y_scroll()
             .bg(th().main)
-            .p_6()
+            .px(px(if self.compact { 16. } else { 28. }))
+            .pt(px(if self.compact { 12. } else { 18. }))
             .pb(px(110.))
             .flex()
             .flex_col()
             .gap_3()
             .text_color(th().text);
-        let nav = button("share-list", tr("Notes partagées", "Shared notes"), false).on_click(
-            cx.listener(|this, _, w, cx| {
-                if this.sharing.dirty && this.sharing.error.is_empty() {
-                    this.sharing.return_to_list = true;
-                    this.share_request("write", json!({}), cx);
-                } else {
-                    this.share_screen(None, None, w, cx);
-                }
-            }),
-        );
-        panel = panel.child(div().flex().gap_3().child(nav).child(
-            button("share-close", tr("Mes notes", "My notes"), false).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.view = View::Notes;
-                    cx.notify()
-                },
-            )),
-        ));
+        if !split {
+            panel = panel.child(
+                div().flex().child(
+                    div()
+                        .id("share-back")
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .text_color(th().accent)
+                        .text_size(px(14.))
+                        .child(icon("chevron-left", 17., th().accent))
+                        .child(tr("Notes partagées", "Shared notes"))
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.share_screen(None, None, w, cx);
+                        })),
+                ),
+            );
+        }
         if s.busy && s.page.is_none() {
             panel = panel.child(tr("Connexion…", "Connecting…"));
         }
@@ -683,6 +921,23 @@ impl Calepin {
                 if page.mine {
                     let url = format!("{BASE}{}", link.invite);
                     let target = link.invite.clone();
+                    let tool =
+                        |id: &'static str, glyph: &'static str, label: &'static str, tint| {
+                            div()
+                                .id(id)
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .px_2()
+                                .py_1()
+                                .text_size(px(13.))
+                                .text_color(tint)
+                                .cursor_pointer()
+                                .rounded(radius(7.))
+                                .hover(|d| d.bg(th().hover))
+                                .child(icon(glyph, 15., tint))
+                                .child(label)
+                        };
                     panel = panel.child(
                         div()
                             .flex()
@@ -690,10 +945,11 @@ impl Calepin {
                             .gap_3()
                             .when(!page.first_used, |row| {
                                 row.child(
-                                    button(
+                                    tool(
                                         "share-copy",
-                                        tr("Copier le premier lien", "Copy first link"),
-                                        false,
+                                        "link-2",
+                                        tr("Copier le lien", "Copy link"),
+                                        th().text,
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -707,18 +963,25 @@ impl Calepin {
                                 )
                             })
                             .child(
-                                button(
+                                tool(
                                     "share-more",
-                                    tr("Inviter une personne", "Invite one person"),
-                                    false,
+                                    "user-plus",
+                                    tr("Inviter", "Invite"),
+                                    th().accent,
                                 )
                                 .on_click(cx.listener(
                                     |this, _, _, cx| this.share_request("invite", json!({}), cx),
                                 )),
                             )
                             .child(
-                                button("revoke", tr("Arrêter le partage", "Stop sharing"), false)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                tool(
+                                    "revoke",
+                                    "unlink",
+                                    tr("Arrêter le partage", "Stop sharing"),
+                                    th().danger,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
                                         if this.sharing.busy {
                                             this.toast(tr("Enregistrement en cours", "Saving"));
                                             return;
@@ -757,7 +1020,8 @@ impl Calepin {
                                             }
                                         })
                                         .detach();
-                                    })),
+                                    },
+                                )),
                             ),
                     );
                     panel = panel.child(div().text_sm().text_color(th().text_pale).child(format!(
@@ -772,20 +1036,28 @@ impl Calepin {
                 }
                 panel = panel.child(
                     div()
-                        .text_xl()
+                        .text_size(px(26.))
+                        .line_height(px(36.))
+                        .text_color(th().text_strong)
                         .font_weight(FontWeight::BOLD)
                         .child(page.title.clone()),
                 );
                 if !page.mine && page.mode == "read" {
                     panel = panel.child(tr("Lecture seule", "Read only"));
                 }
-                let mut legend = div().flex().flex_wrap().gap_3().child(
-                    div().text_color(color(0)).child(format!(
+                let mut legend = div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .text_size(px(13.))
+                    .pb_3()
+                    .border_b_1()
+                    .border_color(th().rule)
+                    .child(div().text_color(color(0)).child(format!(
                         "● {} · {}",
                         page.name,
                         tr("propriétaire", "owner")
-                    )),
-                );
+                    )));
                 let mut seen = HashSet::from([0]);
                 for p in &page.posts {
                     if seen.insert(p.color) {
@@ -813,6 +1085,8 @@ impl Calepin {
                         .bordered(false)
                         .w_full()
                         .p_0()
+                        .text_size(px(15.))
+                        .line_height(px(24.))
                         .text_color(color(index))
                 };
                 for p in &page.posts {
@@ -831,44 +1105,6 @@ impl Calepin {
                     button("share-join", tr("Ouvrir la note", "Open note"), true).on_click(
                         cx.listener(|this, _, _, cx| this.share_request("read", json!({}), cx)),
                     ),
-                );
-            }
-        } else {
-            panel = panel.child(field().child(Input::new(&s.url))).child(
-                button("share-open", tr("Ouvrir le lien", "Open link"), false).on_click(
-                    cx.listener(|this, _, w, cx| {
-                        let url = this.sharing.url.read(cx).value().to_string();
-                        this.open_share(&url, w, cx)
-                    }),
-                ),
-            );
-            if s.links.is_empty() {
-                panel = panel.child(tr(
-                    "Partage une note depuis son menu « … ».",
-                    "Share a note from its “…” menu.",
-                ));
-            }
-            for (i, l) in s.links.iter().enumerate() {
-                let link = l.clone();
-                let by = if l.source.is_empty() {
-                    l.name.clone()
-                } else {
-                    tr("moi", "me").to_string()
-                };
-                let title = if l.title.is_empty() {
-                    tr("Sans titre", "Untitled")
-                } else {
-                    &l.title
-                };
-                panel = panel.child(
-                    button(
-                        ("share", i),
-                        format!("{title} · {} {by}", tr("par", "by")),
-                        false,
-                    )
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.share_screen(None, Some(link.clone()), w, cx)
-                    })),
                 );
             }
         }

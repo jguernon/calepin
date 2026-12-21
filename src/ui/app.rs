@@ -1922,7 +1922,7 @@ impl Calepin {
                                     .child(day_label(day)),
                             )
                         })
-                        .child(this.note_row(ix, &n, 1., cx))
+                        .child(this.note_row(ix, &n, 1., None, cx))
                         .into_any_element()
                 }
             };
@@ -2083,8 +2083,11 @@ impl Calepin {
     }
 
     /// One note of the list.
-    fn note_row(&mut self, i: usize, n: &Note, tl: f32, cx: &mut Context<Self>) -> impl IntoElement {
-            let active = self.selected.as_deref() == Some(n.id.as_str());
+    fn note_row(&mut self, i: usize, n: &Note, tl: f32, shared: Option<sharing::Link>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+            let active = match &shared {
+                Some(link) => self.sharing.is_open(link),
+                None => self.selected.as_deref() == Some(n.id.as_str()),
+            };
             let id = n.id.clone();
             // The first line of real text (not the title again, not the tasks: counted apart).
             let preview = analysis::preview_line(&n.title, &n.body);
@@ -2120,7 +2123,7 @@ impl Calepin {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .when(self.sharing.for_note(&n.id).is_some(), |d| d.child(icon("share-2", 14., th().accent)))
+                            .when(shared.is_some() || self.sharing.for_note(&n.id).is_some(), |d| d.child(icon("share-2", 14., th().accent)))
                             .when(n.pinned, |d| d.child(icon("pin", 12., th().warn)))
                             .child(
                                 div()
@@ -2138,12 +2141,18 @@ impl Calepin {
                                     }),
                             )
                             // On the timeline the day is above: the hour is enough.
-                            .child(div().text_size(px(12.)).text_color(th().text_pale).child(if tl > 0.5 {
+                            .child(div().text_size(px(12.)).text_color(th().text_pale).child(if n.modified==0 {String::new()} else if tl > 0.5 {
                                 local(n.modified).format("%H:%M").to_string()
                             } else {
                                 short_date(n.modified)
                             })),
                     )
+                    .when_some(shared.as_ref(), |d, link| {
+                        let by = if link.source.is_empty() { &link.name } else { tr("moi", "me") };
+                        d.child(div().text_size(px(12.)).text_color(th().text_pale)
+                            .overflow_hidden().text_ellipsis().whitespace_nowrap()
+                            .child(format!("{} {by}",tr("Partagée par","Shared by"))))
+                    })
                     .when(!preview.is_empty(), |d| {
                         d.child(
                             div()
@@ -2236,7 +2245,13 @@ impl Calepin {
                                 })
                         )
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| this.open(&id, window, cx))),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(l) = &shared {
+                            if !this.sharing.is_open(l) {
+                                this.share_screen(None,Some(l.clone()),window,cx);
+                            }
+                        } else { this.open(&id,window,cx); }
+                    })),
         )
     }
 
@@ -2266,7 +2281,7 @@ impl Calepin {
                 return div().into_any_element();
             };
             let last = i + 1 == ids.len();
-            div().when(last, |d| d.pb(px(UNDER_BAR))).child(this.note_row(i, &n, 0., cx)).into_any_element()
+            div().when(last, |d| d.pb(px(UNDER_BAR))).child(this.note_row(i, &n, 0., None, cx)).into_any_element()
         });
         let rects = self.row_rects.clone();
         let mut list = div()
@@ -3789,7 +3804,7 @@ impl Render for Calepin {
             View::Loops => self.render_loops(cx),
             View::Photos => self.render_photos(cx),
             View::Trash => self.render_trash(cx),
-            View::Shared => self.render_sharing(cx),
+            View::Shared => self.render_sharing(window,cx),
             View::Settings => self.render_settings(cx),
             View::Notes if compact && self.phone_note && self.selected.is_some() => div().size_full().pb(px(UNDER_BAR)).child(self.render_editor(window, cx)).into_any_element(),
             View::Notes if compact => self.render_list(cx).into_any_element(),

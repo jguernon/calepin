@@ -314,7 +314,9 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
     }
     Column(Modifier.fillMaxSize().background(P.fond).systemBarsPadding().imePadding().padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { quitter(true) }, enabled = !occupe) { Text(partageTexte("Notes partagées", "Shared notes")) }
+            if (dest == Destination()) Text(partageTexte("Notes partagées", "Shared notes"),
+                style = MaterialTheme.typography.titleLarge, color = P.texteFort, modifier = Modifier.padding(top = 8.dp))
+            else TextButton(onClick = { quitter(true) }, enabled = !occupe) { Text(partageTexte("Notes partagées", "Shared notes")) }
             TextButton(onClick = { quitter(false) }, enabled = !occupe) { Text(partageTexte("Fermer", "Close")) }
         }
         if (page?.optBoolean("mine") == true) {
@@ -338,10 +340,13 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
             if (disparu) return@Column
             if (dest == Destination()) {
                 if (liens.isEmpty()) Text(partageTexte("Partage une note depuis son menu « … ».", "Share a note from its “…” menu."), color = P.texte)
-                liens.forEach { item ->
-                    val by = if (item.source.isEmpty()) item.nom else partageTexte("moi", "me")
-                    TextButton(onClick = { Partages.destination = Destination(invite = item.invite) }) {
-                        Text(item.titre.ifBlank { partageTexte("Sans titre", "Untitled") } + partageTexte(" · par ", " · by ") + by)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    liens.forEach { item ->
+                        val source = Depot.note(item.source)
+                        val apercu = remember(item.invite, item.titre) { Note.nouvelle(item.titre) }
+                        val auteur = if (item.source.isEmpty()) item.nom else partageTexte("moi", "me")
+                        CarteNote(source ?: apercu, partage = partageTexte("Partagée par ", "Shared by ") + auteur,
+                            dateVisible = source != null) { Partages.destination = Destination(invite = item.invite) }
                     }
                 }
             } else if (page == null) {

@@ -358,16 +358,14 @@ struct EcranPartage: View {
         if partages.liens.isEmpty {
             Text(fe("Partage une note depuis son menu « … ».", "Share a note from its “…” menu."))
         }
-        ForEach(partages.liens) { l in
-            Button {
-                partages.afficher(invite: l.invite)
-            } label: {
-                VStack(alignment: .leading) {
-                    Text(l.title.isEmpty ? fe("Sans titre", "Untitled") : l.title).bold()
-                    Text(fe("Par ", "By ") + (l.source.isEmpty ? l.name : fe("moi", "me"))).foregroundStyle(P.textePale)
-                }
+        VStack(spacing: 6) {
+            ForEach(partages.liens) { l in
+                let source = Depot.shared.note(l.source)
+                let auteur = l.source.isEmpty ? l.name : fe("moi", "me")
+                CarteNote(n: source ?? Note.nouvelle(l.title),
+                          partage: fe("Partagée par ", "Shared by ") + auteur,
+                          dateVisible: source != nil, ouvrir: { partages.afficher(invite: l.invite) })
             }
-            Divider()
         }
     }
 

@@ -251,19 +251,20 @@ fun EcranLigneDuTemps(montrees: List<Note>, bas: Dp) {
  * a little smaller, with the hour (the day is above it).
  */
 @Composable
-fun CarteNote(n: Note, petite: Boolean = false) {
+fun CarteNote(n: Note, petite: Boolean = false, partage: String? = null, dateVisible: Boolean = true,
+    ouvrir: () -> Unit = { Depot.ouvrir(n.id) }) {
     val apercu = remember(n.title, n.body, n.secretsYes) { Secrets.masquer(Analyse.apercuLigne(n.titreAffiche, n.body), n.secretsYes) }
     val taches = remember(n.body) { Analyse.taches(n.body) }
     val faites = taches.count { it.faite }
     val photos = Depot.images[n.id].orEmpty().filter { !it.deleted }
     val cote = if (petite) 34.dp else 40.dp
     Column(
-        Modifier.fillMaxWidth().clip(forme(10.dp)).background(P.liste).clickable { Depot.ouvrir(n.id) }
+        Modifier.fillMaxWidth().clip(forme(10.dp)).background(P.liste).clickable(onClick = ouvrir)
             .padding(horizontal = if (petite) 10.dp else 12.dp, vertical = if (petite) 8.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (Partages.partagee(n.id)) {
+            if (partage != null || Partages.partagee(n.id)) {
                 Icon(Icones.partager, partageTexte("Note partagée", "Shared note"), tint = P.accent, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(6.dp))
             }
@@ -276,8 +277,9 @@ fun CarteNote(n: Note, petite: Boolean = false) {
                 fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            Text(if (petite) heure(n.modified) else dateCourte(n.modified), color = P.textePale, fontSize = 12.sp)
+            if (dateVisible) Text(if (petite) heure(n.modified) else dateCourte(n.modified), color = P.textePale, fontSize = 12.sp)
         }
+        if (partage != null) Text(partage, color = P.textePale, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (apercu.isNotEmpty()) {
             Text(apercu, color = P.apercu, fontSize = if (petite) 13.sp else 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
