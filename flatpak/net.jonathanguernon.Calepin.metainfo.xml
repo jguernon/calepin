@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.16" date="2026-12-21">
+      <description>
+        <p>Write directly in shared notes. Author names appear only in the color legend.</p>
+        <p xml:lang="fr">Écrivez directement dans les notes partagées. Les noms apparaissent uniquement dans la légende des couleurs.</p>
+      </description>
+    </release>
     <release version="0.1.15" date="2026-12-21">
       <description>
         <p>Sync shared notes and their access rights between paired devices.</p>

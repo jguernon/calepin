@@ -937,6 +937,9 @@ mod tests {
             source:n.id.clone(), name:"Test".into(), title:n.title.clone() };
         let guest = crate::share_sync::Link { key:invite.clone(), source:String::new(), ..owner.clone() };
         lap.save_share(&guest, true).unwrap();
+        let claimed = crate::share_sync::Link { key:"c".repeat(43), ..guest.clone() };
+        lap.save_share(&claimed, true).unwrap();
+        assert_eq!(lap.shared_links().unwrap(), vec![serde_json::to_string(&claimed).unwrap()]);
         tel.save_share(&owner, true).unwrap();
         tel.set_meta("share_name", "Émile").unwrap();
         let blob = crate::share_sync::snapshot(&tel,&v).unwrap();

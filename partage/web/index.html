@@ -5,8 +5,8 @@
 <title>Calepin · Note partagée</title>
 <link rel="icon" href="/img/calepin.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/img/calepin-256.png">
-<link rel="stylesheet" href="/style.css?v=blue-1">
-<script defer src="/app.js"></script>
+<link rel="stylesheet" href="/style.css?v=inline-1">
+<script defer src="/app.js?v=inline-1"></script>
 <header><strong><img src="/img/calepin-256.png" alt="" width="30" height="30">Calepin</strong><a id="open" hidden>Ouvrir dans Calepin ↗</a></header>
 <main>
 <section id="welcome">
@@ -16,19 +16,16 @@
   <label for="name">Ton nom dans la note</label>
   <input required maxlength="40" id="name" autocomplete="nickname" placeholder="Prénom ou pseudo">
   <button>Afficher la note</button>
-  <p>Ton nom reste sur cet appareil et accompagne tes ajouts. Toute personne ayant le lien peut les lire.</p>
+  <p>Ce lien donne une seule place. En ouvrant la note ici, tu réserves cette place dans ce navigateur. Un cookie conserve ton accès pendant un an. Garde le lien pour revenir. Pour la lire dans Calepin, ouvre d’abord le lien dans l’application.</p>
  </form>
 </section>
 <article hidden>
- <small id="mode"></small>
+ <div class="bar"><small id="mode"></small><button id="rename">Changer de nom</button></div>
  <h1 id="title"></h1>
  <div id="legend"></div>
  <div id="content"></div>
- <form id="add" hidden>
-  <textarea id="draft" required rows="3" maxlength="4000" placeholder="Écris un ajout…" aria-label="Nouvel ajout"></textarea>
-  <button>Ajouter</button><span>Seul le propriétaire peut effacer.</span>
- </form>
- <button id="rename">Changer de nom</button>
+ <textarea hidden id="draft" rows="1" maxlength="4000" placeholder="Écris ici…" aria-label="Texte partagé"></textarea>
+ <div id="after"></div>
 </article>
 <p id="error" role="alert"></p>
 <footer><a id="download">Télécharger Calepin</a><a href="/privacy.html">Confidentialité</a></footer>

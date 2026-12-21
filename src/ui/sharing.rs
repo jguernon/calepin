@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::input::{Textarea, TextareaState};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -30,6 +31,13 @@ struct Page {
     mine: bool,
     mode: String,
     posts: Vec<Post>,
+    active: Option<usize>,
+    #[serde(default)]
+    used: usize,
+    #[serde(default)]
+    seats: usize,
+    #[serde(default)]
+    first_used: bool,
 }
 pub(super) struct Sharing {
     links: Vec<Link>,
@@ -38,14 +46,15 @@ pub(super) struct Sharing {
     page: Option<Page>,
     name: Entity<InputState>,
     url: Entity<InputState>,
-    draft: Entity<InputState>,
+    draft: Entity<TextareaState>,
     busy: bool,
     last: Instant,
     error: String,
-    confirm: bool,
+    session: String,
     author: String,
     saved_name: String,
-    pending: Option<(String, String)>,
+    dirty: bool,
+    return_to_list: bool,
 }
 impl Sharing {
     pub(super) fn new(store: &Store, window: &mut Window, cx: &mut Context<Calepin>) -> Self {
@@ -57,8 +66,30 @@ impl Sharing {
         let url =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://calepinnote.net/n/#…"));
         let draft = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr("Écris un ajout…", "Add to the note…"))
+            TextareaState::new(window, cx)
+                .auto_grow(5, 80)
+                .placeholder(tr("Écris ici…", "Write here…"))
         });
+        cx.subscribe_in(
+            &draft,
+            window,
+            |this: &mut Calepin, draft, event: &InputEvent, _, cx| {
+                let s = &mut this.sharing;
+                if matches!(event, InputEvent::Change)
+                    && s.page.as_ref().is_some_and(|p| p.mine || p.mode == "write")
+                    && let Some(link) = &s.current
+                {
+                    s.dirty = true;
+                    let text = draft.read(cx).value().to_string();
+                    let _ = this.store.set_meta(
+                        &format!("share_draft:{}", link.invite),
+                        &json!([s.session, text]).to_string(),
+                    );
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         let author = store
             .meta("share_author")
             .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
@@ -75,8 +106,9 @@ impl Sharing {
             busy: false,
             last: Instant::now(),
             error: String::new(),
-            confirm: false,
-            pending: None,
+            session: String::new(),
+            dirty: false,
+            return_to_list: false,
         }
     }
     pub(super) fn count(&self) -> usize {
@@ -130,6 +162,7 @@ impl Calepin {
         if self.sharing.busy || !self.save_now(cx) {
             return;
         }
+        self.sharing.return_to_list = false;
         self.sharing.links = Sharing::load(&self.store);
         if let Some(target) = &link {
             link = self
@@ -148,9 +181,16 @@ impl Calepin {
         s.page = None;
         s.source = source;
         s.error.clear();
-        s.confirm = false;
-        s.pending = None;
-        s.draft.update(cx, |d, cx| d.set_value("", window, cx));
+        let pending = s
+            .current
+            .as_ref()
+            .and_then(|l| self.store.meta(&format!("share_draft:{}", l.invite)))
+            .and_then(|v| serde_json::from_str::<(String, String)>(&v).ok());
+        s.dirty = pending.is_some();
+        let (session, text) =
+            pending.unwrap_or_else(|| (uuid::Uuid::new_v4().to_string(), String::new()));
+        s.session = session;
+        s.draft.update(cx, |d, cx| d.set_value(text, window, cx));
         if s.current.is_some() && !s.name.read(cx).value().trim().is_empty() {
             self.share_request("read", json!({}), cx);
         }
@@ -182,9 +222,15 @@ impl Calepin {
             let untouched = s.name.read(cx).value().trim() == s.saved_name;
             s.saved_name = name.clone();
             if untouched {
-                s.name.update(cx, |input,cx| input.set_value(name.clone(),window,cx));
-                if self.view == View::Shared && s.current.is_some() && s.page.is_none()
-                    && !name.is_empty() && !s.busy && s.error.is_empty() {
+                s.name
+                    .update(cx, |input, cx| input.set_value(name.clone(), window, cx));
+                if self.view == View::Shared
+                    && s.current.is_some()
+                    && s.page.is_none()
+                    && !name.is_empty()
+                    && !s.busy
+                    && s.error.is_empty()
+                {
                     self.share_request("read", json!({}), cx);
                 }
             }
@@ -195,7 +241,13 @@ impl Calepin {
             self.open_share(&url, window, cx);
         }
         let s = &self.sharing;
-        if self.view == View::Shared
+        if s.dirty
+            && !s.busy
+            && s.page.as_ref().is_some_and(|p| p.mine || p.mode == "write")
+            && (s.error.is_empty() || s.last.elapsed().as_secs() >= 6)
+        {
+            self.share_request("write", json!({}), cx);
+        } else if self.view == View::Shared
             && s.page.is_some()
             && !s.busy
             && s.last.elapsed().as_secs() >= 6
@@ -218,20 +270,37 @@ impl Calepin {
             cx.notify();
             return;
         }
-        if (op != "read" || s.page.is_none())
-            && self.store.save_share_name(&name).is_err()
+        if (op != "read" || s.page.is_none()) && self.store.save_share_name(&name).is_err()
             || self.store.set_meta("share_author", &s.author).is_err()
         {
             self.toast("Erreur de sauvegarde");
             cx.notify();
             return;
         }
-        if op != "read" {
-            req["name"] = json!(name);
-        }
+        req["name"] = json!(name);
         req["op"] = json!(op);
-        if let Some(link) = &s.current {
-            req["key"] = json!(link.key);
+        if let Some(link) = &mut s.current {
+            if link.source.is_empty() {
+                if link.key == link.invite {
+                    let id = format!("seat:{}", link.invite);
+                    let proof = self.store.meta(&id).unwrap_or_else(|| {
+                        format!(
+                            "{}{}",
+                            uuid::Uuid::new_v4().simple(),
+                            uuid::Uuid::new_v4().simple()
+                        )[..43]
+                            .to_string()
+                    });
+                    if self.store.set_meta(&id, &proof).is_err() {
+                        return;
+                    }
+                    link.key = proof;
+                }
+                req["key"] = json!(link.invite);
+                req["proof"] = json!(link.key);
+            } else {
+                req["key"] = json!(link.key);
+            }
         }
         if op == "create" || op == "update" {
             let source = s
@@ -261,17 +330,12 @@ impl Calepin {
             req["title"] = json!(n.title);
             req["body"] = json!(n.body);
         }
-        if op == "append" {
-            let text = s.draft.read(cx).value().to_string();
-            if text.trim().is_empty() {
-                return;
-            }
-            if !s.pending.as_ref().is_some_and(|p| p.0 == text) {
-                s.pending = Some((text.clone(), uuid::Uuid::new_v4().to_string()))
-            }
-            req["nonce"] = json!(s.pending.as_ref().unwrap().1);
-            req["text"] = json!(text);
+        if matches!(op, "read" | "write") {
+            req["session"] = json!(s.session);
             req["author"] = json!(s.author);
+        }
+        if op == "write" {
+            req["text"] = json!(s.draft.read(cx).value().to_string());
         }
         s.busy = true;
         cx.notify();
@@ -317,37 +381,55 @@ impl Calepin {
                         s.remember(&this.store);
                         this.share_request("read", json!({}), cx);
                     }
+                    Ok((data,_)) if op == "invite" => {
+                        if let Some(code) = data["invite"].as_str() {
+                            cx.write_to_clipboard(ClipboardItem::new_string(format!("{BASE}{code}")));
+                            if let Some(p) = &mut s.page { p.seats += 1; }
+                            this.toast(tr("Nouvelle invitation copiée · 1 place", "New invitation copied · 1 seat"));
+                        }
+                    }
                     Ok(_) if op == "revoke" => {
                         let link = s.current.take().unwrap();
                         let _ = this.store.forget_share(&link.invite);
                         s.links = Sharing::load(&this.store);
+                        s.dirty = false;
                         s.page = None;
                     }
                     Ok((data, req)) => {
                         if let Ok(page) = serde_json::from_value::<Page>(data) {
-                            if op == "append" {
-                                if Some(s.draft.read(cx).value().as_ref()) == req["text"].as_str() {
-                                    s.draft.update(cx, |d, cx| d.set_value("", window, cx));
+                            if op == "write"
+                                && Some(s.draft.read(cx).value().as_ref()) == req["text"].as_str()
+                            {
+                                s.dirty = false;
+                                if let Some(l) = &s.current {
+                                    let _ = this
+                                        .store
+                                        .set_meta(&format!("share_draft:{}", l.invite), "");
                                 }
-                                s.pending = None;
                             }
                             let link = s.current.as_mut().unwrap();
-                            if link.name != page.name || link.title != page.title {
+                            if link.name != page.name || link.title != page.title || !s.links.iter().any(|l| l.key==link.key) {
                                 link.name = page.name.clone();
                                 link.title = page.title.clone();
                                 let changed = link.clone();
-                                s.links.retain(|l| l.key != changed.key);
+                                s.links.retain(|l| l.invite != changed.invite);
                                 s.links.insert(0, changed);
                                 s.remember(&this.store);
                             }
                             s.page = Some(page);
                         }
                     }
+                    Err(409) => {
+                        s.page = None;
+                        s.error = tr("Cette invitation est déjà utilisée. Demande un nouveau lien au propriétaire.",
+                            "This invitation has already been used. Ask the owner for a new link.").into();
+                    }
                     Err(404) => {
                         if let Some(old) = s.current.take() {
                             let _ = this.store.forget_share(&old.invite);
                             s.links = Sharing::load(&this.store);
                         }
+                        s.dirty = false;
                         s.page = None;
                         s.error = tr(
                             "Partage arrêté ou lien invalide",
@@ -370,6 +452,10 @@ impl Calepin {
                         .into()
                     }
                 }
+                let s = &this.sharing;
+                if s.return_to_list && !s.dirty && s.error.is_empty() && this.view == View::Shared {
+                    this.share_screen(None, None, window, cx);
+                }
                 cx.notify();
             });
         })
@@ -386,8 +472,7 @@ impl Calepin {
                 button("share-save", tr("Enregistrer", "Save"), false).on_click(cx.listener(
                     |this, _, _, cx| {
                         let value = this.sharing.name.read(cx).value().trim().to_string();
-                        if value.chars().count() <= 40
-                            && this.store.save_share_name(&value).is_ok()
+                        if value.chars().count() <= 40 && this.store.save_share_name(&value).is_ok()
                         {
                             this.toast(tr("Nom enregistré", "Name saved"))
                         } else {
@@ -411,8 +496,16 @@ impl Calepin {
             .flex_col()
             .gap_3()
             .text_color(th().text);
-        let nav = button("share-list", tr("Notes partagées", "Shared notes"), false)
-            .on_click(cx.listener(|this, _, w, cx| this.share_screen(None, None, w, cx)));
+        let nav = button("share-list", tr("Notes partagées", "Shared notes"), false).on_click(
+            cx.listener(|this, _, w, cx| {
+                if this.sharing.dirty && this.sharing.error.is_empty() {
+                    this.sharing.return_to_list = true;
+                    this.share_request("write", json!({}), cx);
+                } else {
+                    this.share_screen(None, None, w, cx);
+                }
+            }),
+        );
         panel = panel.child(div().flex().gap_3().child(nav).child(
             button("share-close", tr("Mes notes", "My notes"), false).on_click(cx.listener(
                 |this, _, _, cx| {
@@ -440,7 +533,7 @@ impl Calepin {
                 .find(|n| &n.id == id)
             {
                 panel=panel.child(div().text_xl().child(n.display_title()))
-                .child(tr("Une copie du titre et du texte sera hébergée sur calepinnote.net. Toute personne ayant le lien pourra la lire. Les photos restent privées.","A copy of the title and text will be hosted on calepinnote.net. Anyone with the link can read it. Photos stay private."));
+                .child(tr("Une copie du titre et du texte sera hébergée sur calepinnote.net. Une place par lien, attribuée à la première personne qui l’ouvre. Les photos restent privées.","A copy of the title and text will be hosted on calepinnote.net. Each link admits the first person who opens it. Photos stay private."));
                 for (mode, label) in [
                     ("read", tr("Visionner", "View")),
                     (
@@ -460,31 +553,55 @@ impl Calepin {
             }
         } else if let Some(link) = &s.current {
             if let Some(page) = &s.page {
-                let url = format!("{BASE}{}", link.invite);
-                panel = panel
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::BOLD)
-                            .child(page.title.clone()),
-                    )
-                    .child(div().text_sm().text_color(th().text_pale).child(
-                        if page.mode == "read" {
-                            tr("Lecture seule", "Read only")
-                        } else {
-                            tr("Collaboration", "Collaboration")
-                        },
-                    ));
                 if page.mine {
-                    panel = panel.child(div().text_sm().child(url.clone())).child(
-                        button("share-copy", tr("Copier le lien", "Copy link"), false).on_click(
-                            cx.listener(move |this, _, _, cx| {
+                    let url = format!("{BASE}{}", link.invite);
+                    let target = link.invite.clone();
+                    panel = panel.child(div().flex().flex_wrap().gap_3()
+                        .when(!page.first_used, |row| row.child(button("share-copy", tr("Copier le premier lien","Copy first link"),false)
+                            .on_click(cx.listener(move |this,_,_,cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-                                this.toast(tr("Lien copié", "Link copied"));
-                                cx.notify()
-                            }),
-                        ),
-                    );
+                                this.toast(tr("Lien copié","Link copied"));
+                                cx.notify();
+                            }))))
+                        .child(button("share-more",tr("Inviter une personne","Invite one person"),false)
+                            .on_click(cx.listener(|this,_,_,cx| this.share_request("invite",json!({}),cx))))
+                        .child(button("revoke", tr("Arrêter le partage","Stop sharing"),false)
+                            .on_click(cx.listener(move |this,_,window,cx| {
+                                if this.sharing.busy { this.toast(tr("Enregistrement en cours", "Saving")); return; }
+                                let target = target.clone();
+                                let answer = window.prompt(gpui::PromptLevel::Warning,
+                                    tr("Arrêter le partage ?", "Stop sharing?"),
+                                    Some(tr("Le lien, la copie et les contributions seront supprimés. La note originale sera conservée.",
+                                            "The link, copy and contributions will be deleted. The original note will be kept.")),
+                                    &[tr("Annuler","Cancel"),tr("Arrêter le partage","Stop sharing")],cx);
+                                cx.spawn(async move |this,cx| {
+                                    if answer.await == Ok(1) {
+                                        let _ = this.update(cx, |this,cx| {
+                                            if this.sharing.current.as_ref().is_some_and(|l| l.invite==target) {
+                                                this.share_request("revoke",json!({}),cx);
+                                            }
+                                        });
+                                    }
+                                }).detach();
+                            }))));
+                    panel = panel.child(div().text_sm().text_color(th().text_pale).child(format!(
+                        "{} / {} {}",
+                        page.used,
+                        page.seats,
+                        tr(
+                            "places occupées · un lien par personne",
+                            "seats used · one link per person"
+                        )
+                    )));
+                }
+                panel = panel.child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .child(page.title.clone()),
+                );
+                if !page.mine && page.mode == "read" {
+                    panel = panel.child(tr("Lecture seule", "Read only"));
                 }
                 let mut legend = div().flex().flex_wrap().gap_3().child(
                     div().text_color(color(0)).child(format!(
@@ -503,72 +620,35 @@ impl Calepin {
                         )
                     }
                 }
+                if s.dirty {
+                    legend = legend.child(
+                        div()
+                            .text_color(th().text_pale)
+                            .child(tr("Enregistrement…", "Saving…")),
+                    );
+                }
                 panel = panel
                     .child(legend)
                     .child(div().text_color(color(0)).child(page.body.clone()));
+                let mut editing = false;
+                let editor = |index| {
+                    Textarea::new(&s.draft)
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full()
+                        .p_0()
+                        .text_color(color(index))
+                };
                 for p in &page.posts {
-                    let id = p.id;
-                    panel = panel.child(
-                        div()
-                            .text_color(color(p.color))
-                            .child(format!("{}\n{}", p.name, p.text)),
-                    );
-                    if page.mine {
-                        panel = panel.child(
-                            button(
-                                ("remove-post", id),
-                                tr("Retirer cet ajout", "Remove contribution"),
-                                false,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.share_request("remove", json!({"id":id}), cx)
-                                },
-                            )),
-                        )
+                    if Some(p.id) == page.active {
+                        editing = true;
+                        panel = panel.child(editor(p.color));
+                    } else {
+                        panel = panel.child(div().text_color(color(p.color)).child(p.text.clone()));
                     }
                 }
-                if page.mine || page.mode == "write" {
-                    panel = panel.child(field().child(Input::new(&s.draft))).child(
-                        button("append", tr("Ajouter", "Add"), true).on_click(cx.listener(
-                            |this, _, _, cx| this.share_request("append", json!({}), cx),
-                        )),
-                    );
-                }
-                if page.mine {
-                    panel = panel
-                        .child(
-                            button(
-                                "share-update",
-                                tr("Actualiser depuis ma note", "Update from my note"),
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.share_request("update", json!({}), cx)
-                            })),
-                        )
-                        .child(
-                            button(
-                                "revoke",
-                                if s.confirm {
-                                    tr(
-                                        "Confirmer la suppression de la copie",
-                                        "Confirm deleting the copy",
-                                    )
-                                } else {
-                                    tr("Arrêter le partage", "Stop sharing")
-                                },
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.sharing.confirm {
-                                    this.share_request("revoke", json!({}), cx)
-                                } else {
-                                    this.sharing.confirm = true;
-                                    cx.notify()
-                                }
-                            })),
-                        );
+                if !editing && (page.mine || page.mode == "write") {
+                    panel = panel.child(editor(if page.mine { 0 } else { seen.len() }));
                 }
             } else {
                 panel = panel.child(

@@ -64,7 +64,7 @@ pub fn merge(store: &Store, v: &Vault, blob: &str) -> Result<Option<String>> {
             && remote.revoked.iter().all(|s| valid(s))
             && remote.links.iter().all(|l| valid(&l.key)
                 && valid(&l.invite)
-                && (l.key == l.invite) == l.source.is_empty()),
+                && (l.source.is_empty() || l.key != l.invite)),
         "invalid shares"
     );
     if remote.named > 0
@@ -84,10 +84,12 @@ pub fn merge(store: &Store, v: &Vault, blob: &str) -> Result<Option<String>> {
     let need_push = (local.named, &local.name) > (remote.named, &remote.name)
         || !local.revoked.is_subset(&remote.revoked)
         || local.links.iter().any(|l| {
-            !remote
-                .links
-                .iter()
-                .any(|r| r.invite == l.invite && (l.key == l.invite || r.key == l.key))
+            !remote.links.iter().any(|r| {
+                r.invite == l.invite
+                    && (l.key == l.invite
+                        || r.key == l.key
+                        || (l.source.is_empty() && !r.source.is_empty()))
+            })
         });
     Ok(if need_push {
         Some(local.seal(v)?)

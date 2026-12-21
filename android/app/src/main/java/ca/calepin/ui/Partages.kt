@@ -3,6 +3,8 @@ package ca.calepin.ui
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -172,8 +174,11 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
     var page by remember { mutableStateOf<JSONObject?>(null) }
     var erreur by remember { mutableStateOf("") }
     var nom by remember(Partages.nomSynchro) { mutableStateOf(Partages.nomSynchro) }
-    var texte by remember { mutableStateOf("") }
-    var nonce by remember { mutableStateOf(uuid()) }
+    val cleBrouillon = "draft:" + dest.invite
+    val brouillon = remember { stock.getString(cleBrouillon, null)?.let { JSONObject(it) } }
+    var texte by remember { mutableStateOf(brouillon?.getString("text").orEmpty()) }
+    val session = remember { brouillon?.getString("session") ?: uuid() }
+    var modifie by remember { mutableStateOf(brouillon != null) }
     var occupe by remember { mutableStateOf(false) }
     var confirmer by remember { mutableStateOf(false) }
     var disparu by remember { mutableStateOf(false) }
@@ -189,14 +194,23 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
         try {
             if (op != "read" || page == null) Partages.nommer(ctx, nom.trim())
             val req = JSONObject().put("op", op).put("key", lien?.key)
-            if (op != "read") req.put("name", nom.trim())
+            req.put("name", nom.trim())
+            if (lien != null && lien.source.isEmpty()) {
+                val id = "seat:" + lien.invite
+                val preuve = if (lien.key != lien.invite) lien.key else stock.getString(id, null)
+                    ?: (uuid() + uuid()).take(43).also { stock.edit().putString(id, it).apply() }
+                req.put("key", lien.invite).put("proof", preuve)
+            }
             when (op) {
                 "create", "update" -> {
                     val n = dest.note ?: Depot.note(lien?.source) ?: throw Rejet(410)
                     if (Secrets.detecter(n.body).any { it.genre == Secrets.Genre.MOT_DE_PASSE && Secrets.empreinte(it.valeur) in n.secretsYes }) throw Rejet(403)
                     req.put("title", n.title).put("body", n.body).put("mode", mode)
                 }
-                "append" -> req.put("nonce", nonce).put("author", auteur).put("text", texte)
+                "read", "write" -> {
+                    req.put("session", session).put("author", auteur)
+                    if (op == "write") req.put("text", texte)
+                }
                 "remove" -> req.put("id", id)
             }
             val res = appel(req)
@@ -209,18 +223,35 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                     Partages.destination = Destination(invite = nouveau.invite)
                     ctx.envoyer(nouveau.invite)
                 }
-                "revoke" -> { memoriser(null); Partages.liste() }
+                "invite" -> {
+                    ctx.envoyer(res.getString("invite"))
+                    page = page?.let { JSONObject(it.toString()).put("seats", it.optInt("seats",1) + 1) }
+                }
+                "revoke" -> {
+                    stock.edit().remove(cleBrouillon).apply()
+                    memoriser(null)
+                    Partages.liste()
+                }
                 else -> {
-                    val actuel = lien!!.copy(nom = res.getString("name"), titre = res.getString("title"))
+                    val actuel = lien!!.copy(key = req.optString("proof", lien.key), nom = res.getString("name"), titre = res.getString("title"))
                     if (page == null || page?.optString("title") != actuel.titre || page?.optString("name") != actuel.nom)
                         memoriser(actuel)
                     page = res
-                    if (op == "append" && nonce == req.optString("nonce")) { texte = ""; nonce = uuid() }
+                    if (op == "write" && texte == req.optString("text")) {
+                        modifie = false
+                        stock.edit().remove(cleBrouillon).apply()
+                    }
                 }
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             erreur = when ((e as? Rejet)?.status) {
+                409 -> {
+                    disparu = true
+                    page = null
+                    partageTexte("Cette invitation est déjà utilisée. Demande un nouveau lien au propriétaire.",
+                        "This invitation has already been used. Ask the owner for a new link.")
+                }
                 404 -> {
                     disparu = true
                     page = null
@@ -236,9 +267,17 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
     }
     LaunchedEffect(dest, Partages.nomSynchro) {
         if (lien != null && nom.isNotBlank()) agir("read")
+        var tours = 0
         while (lien != null && !disparu) {
-            delay(6000)
-            if (page != null) agir("read")
+            delay(1000)
+            if (modifie && page != null && !confirmer) {
+                agir("write")
+                if (erreur.isNotEmpty()) delay(5000)
+                tours = 0
+            } else if (++tours >= 6 && page != null && !confirmer) {
+                agir("read")
+                tours = 0
+            }
         }
     }
     @Composable fun bouton(fr: String, en: String, action: suspend () -> Unit) {
@@ -246,10 +285,46 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
             Text(partageTexte(fr, en))
         }
     }
+    fun quitter(liste: Boolean) {
+        scope.launch {
+            if (modifie && page != null && erreur.isEmpty()) agir("write")
+            if (!modifie || erreur.isNotEmpty() || disparu) {
+                if (liste) Partages.liste() else Partages.destination = null
+            }
+        }
+    }
+    if (confirmer && page?.optBoolean("mine") == true) {
+        AlertDialog(onDismissRequest = { confirmer = false },
+            title = { Text(partageTexte("Arrêter le partage ?", "Stop sharing?")) },
+            text = { Text(partageTexte("Le lien, la copie et les contributions seront supprimés. La note originale sera conservée.",
+                "The link, copy and contributions will be deleted. The original note will be kept.")) },
+            confirmButton = {
+                TextButton(onClick = { confirmer = false; scope.launch { agir("revoke") } }) {
+                    Text(partageTexte("Arrêter le partage", "Stop sharing"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmer = false }) { Text(partageTexte("Annuler", "Cancel")) } })
+    }
     Column(Modifier.fillMaxSize().background(P.fond).systemBarsPadding().imePadding().padding(horizontal = 18.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { Partages.liste() }, enabled = !occupe) { Text(partageTexte("Notes partagées", "Shared notes")) }
-            TextButton(onClick = { Partages.destination = null }, enabled = !occupe) { Text(partageTexte("Fermer", "Close")) }
+            TextButton(onClick = { quitter(true) }, enabled = !occupe) { Text(partageTexte("Notes partagées", "Shared notes")) }
+            TextButton(onClick = { quitter(false) }, enabled = !occupe) { Text(partageTexte("Fermer", "Close")) }
+        }
+        if (page?.optBoolean("mine") == true) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                if (page?.optBoolean("first_used") != true) IconButton(onClick = { ctx.envoyer(lien!!.invite) }) {
+                    Icon(Icones.partager, partageTexte("Partager le lien", "Share link"), tint = P.accent)
+                }
+                TextButton(onClick = { scope.launch { agir("invite") } }, enabled = !occupe) {
+                    Text(partageTexte("Inviter", "Invite"))
+                }
+                TextButton(onClick = { confirmer = true }, enabled = !occupe) {
+                    Text(partageTexte("Arrêter le partage", "Stop sharing"), color = MaterialTheme.colorScheme.error)
+                }
+            }
+            Text("${page?.optInt("used")} / ${page?.optInt("seats", 1)} " +
+                partageTexte("places occupées · un lien par personne", "seats used · one link per person"),
+                style = MaterialTheme.typography.bodySmall, color = P.textePale)
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (erreur.isNotEmpty()) Text(erreur, color = P.texte)
@@ -267,8 +342,8 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                     label = { Text(partageTexte("Ton nom", "Your name")) })
                 if (dest.note != null) {
                     Text(dest.note.titreAffiche, color = P.texteFort, style = MaterialTheme.typography.headlineSmall)
-                    Text(partageTexte("Le titre et le texte seront copiés sur calepinnote.net. Toute personne ayant le lien pourra les lire. Les photos restent privées.",
-                        "The title and text will be copied to calepinnote.net. Anyone with the link can read them. Photos stay private."), color = P.texte)
+                    Text(partageTexte("Le titre et le texte seront copiés sur calepinnote.net. Une place par lien, attribuée à la première personne qui l’ouvre. Les photos restent privées.",
+                        "The title and text will be copied to calepinnote.net. Each link admits the first person who opens it. Photos stay private."), color = P.texte)
                     bouton("Visionner", "View") { agir("create", "read") }
                     bouton("Collaborer · ajouter sans effacer", "Collaborate · add without deleting") { agir("create", "write") }
                 } else bouton("Ouvrir la note", "Open note") { agir("read") }
@@ -282,21 +357,32 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                     Text("● " + it.getString("name"), color = encre(it.getInt("color")))
                 }
                 HorizontalDivider(color = P.traitFin)
-                Text(n.getString("body"), color = encre(0))
-                posts.forEach { post ->
-                    Text(post.getString("name") + "\n" + post.getString("text"), color = encre(post.getInt("color")))
-                    if (mine) bouton("Retirer cet ajout", "Remove contribution") { agir("remove", id = post.getInt("id")) }
-                }
-                if (mine || n.getString("mode") == "write") {
-                    OutlinedTextField(texte, { if (it.length <= 4000) { texte = it; nonce = uuid() } },
-                        label = { Text(partageTexte("Ton ajout", "Your contribution")) }, modifier = Modifier.fillMaxWidth())
-                    bouton("Ajouter", "Add") { if (texte.isNotBlank()) agir("append") }
-                } else Text(partageTexte("Lecture seule", "Read only"), color = P.textePale)
-                if (mine) {
-                    bouton("Partager le lien", "Share link") { ctx.envoyer(lien!!.invite) }
-                    bouton("Actualiser depuis ma note", "Update from my note") { agir("update") }
-                    if (confirmer) bouton("Confirmer la suppression de la copie", "Confirm deleting the copy") { agir("revoke") }
-                    else bouton("Arrêter le partage", "Stop sharing") { confirmer = true }
+                val actif = posts.indexOfFirst { it.getInt("id") == n.optInt("active", -1) }
+                val avant = if (actif < 0) posts.size else actif
+                val style = MaterialTheme.typography.bodyLarge
+                Column(Modifier.fillMaxWidth()) {
+                    Text(n.getString("body"), color = encre(0), style = style)
+                    posts.take(avant).forEach { Text(it.getString("text"), color = encre(it.getInt("color")), style = style) }
+                    if (mine || n.getString("mode") == "write") {
+                        val couleur = encre(posts.getOrNull(actif)?.getInt("color") ?: if (mine) 0 else
+                            1 + posts.map { it.getInt("color") }.filter { it != 0 }.distinct().size)
+                        BasicTextField(value = texte, onValueChange = { valeur ->
+                            if (valeur.length <= 4000) {
+                                texte = valeur
+                                modifie = true
+                                stock.edit().putString(cleBrouillon,
+                                    JSONObject().put("session", session).put("text", valeur).toString()).apply()
+                            }
+                        }, textStyle = style.copy(color = couleur), cursorBrush = SolidColor(P.accent),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = if (actif < 0 || actif == posts.lastIndex) 120.dp else 24.dp),
+                            decorationBox = { champ ->
+                                Box {
+                                    if (texte.isEmpty()) Text(partageTexte("Écris ici…", "Write here…"), color = P.textePale, style = style)
+                                    champ()
+                                }
+                            })
+                    } else Text(partageTexte("Lecture seule", "Read only"), color = P.textePale)
+                    posts.drop(avant + 1).forEach { Text(it.getString("text"), color = encre(it.getInt("color")), style = style) }
                 }
             }
         }

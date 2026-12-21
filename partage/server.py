@@ -1,5 +1,7 @@
 """Calepin's public copy service. Bind to loopback behind the TLS proxy."""
 import hashlib
+import hmac
+from http.cookies import SimpleCookie, CookieError
 import json
 import os
 import re
@@ -22,6 +24,12 @@ CREATE TABLE IF NOT EXISTS posts (
  nonce TEXT NOT NULL, UNIQUE(note, author, nonce)
 );
 CREATE INDEX IF NOT EXISTS by_note ON posts(note, id);
+CREATE TABLE IF NOT EXISTS seats (
+ invitation TEXT PRIMARY KEY, note INTEGER NOT NULL REFERENCES notes ON DELETE CASCADE,
+ holder TEXT
+);
+CREATE INDEX IF NOT EXISTS seats_by_note ON seats(note);
+INSERT OR IGNORE INTO seats(invitation, note) SELECT guest, id FROM notes;
 """
 
 
@@ -71,19 +79,67 @@ def handle(db, req):
         key, invite = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         db.execute("INSERT INTO notes(owner,guest,name,title,body,mode) VALUES(?,?,?,?,?,?)",
                    (token({"k": key}, "k"), token({"k": invite}, "k"), *snapshot(req), mode))
+        db.execute("INSERT INTO seats(invitation,note) SELECT guest,id FROM notes WHERE owner=?",
+                   (token({"k":key}, "k"),))
         return {"key": key, "invite": invite}
 
     key = token(req, "key")
-    row = db.execute("SELECT id,owner,name,title,body,mode FROM notes WHERE owner=? OR guest=?",
-                     (key, key)).fetchone()
+    row = db.execute("SELECT id,owner,name,title,body,mode FROM notes WHERE owner=?", (key,)).fetchone()
+    mine = row is not None
+    if not mine:
+        seat = db.execute("SELECT note,holder FROM seats WHERE invitation=?", (key,)).fetchone()
+        if not seat:
+            raise Error(404)
+        if op not in ("read", "append", "write"):
+            raise Error(403)
+        if not req.get("proof"):
+            raise Error(426)
+        holder = token(req, "proof")
+        if holder == key:
+            raise Error(403)
+        if seat[1] is None:
+            if op != "read":
+                raise Error(403)
+            # BEGIN IMMEDIATE serializes the first two readers. A failed request rolls back.
+            author_name(req)
+            db.execute("UPDATE seats SET holder=? WHERE invitation=? AND holder IS NULL", (holder, key))
+        elif not secrets.compare_digest(holder, seat[1]):
+            raise Error(409)
+        row = db.execute("SELECT id,owner,name,title,body,mode FROM notes WHERE id=?", (seat[0],)).fetchone()
     if not row:
         raise Error(404)
     note, owner, name, title, body, mode = row
-    mine = secrets.compare_digest(owner, key)
-    if op == "append":
+    if op == "invite" and mine:
+        invitation = secrets.token_urlsafe(32)
+        db.execute("INSERT INTO seats(invitation,note) VALUES (?,?)", (token({"i":invitation},"i"),note))
+        return {"invite":invitation}
+    # A random editing session can only revise its own paragraph. Never expose
+    # its capability to readers or accept a public post id as authorization.
+    active = None
+    if op == "write" or (op == "read" and "session" in req):
+        author = owner if mine else holder
+        session = "edit:" + token(req, "session")
+        if op == "write":
+            if not mine and mode != "write":
+                raise Error(403)
+            label = name if mine else author_name(req)
+            text = field(req, "text", 4000, optional=True)
+            args = (note, author, session)
+            if not text.strip():
+                db.execute("DELETE FROM posts WHERE note=? AND author=? AND nonce=?", args)
+            elif not db.execute("UPDATE posts SET content=?, name=? WHERE note=? AND author=? AND nonce=?",
+                                (text, label, *args)).rowcount:
+                if db.execute("SELECT COUNT(*) FROM posts WHERE note=?", (note,)).fetchone()[0] >= 250:
+                    raise Error(507)
+                db.execute("INSERT INTO posts(note,author,name,content,nonce) VALUES(?,?,?,?,?)",
+                           (note, author, label, text, session))
+        match = db.execute("SELECT id FROM posts WHERE note=? AND author=? AND nonce=?",
+                           (note, author, session)).fetchone()
+        active = match[0] if match else None
+    elif op == "append":
         if not mine and mode != "write":
             raise Error(403)
-        author = owner if mine else token(req, "author")
+        author = owner if mine else holder
         label = name if mine else author_name(req)
         text = field(req, "text", 4000)
         nonce = field(req, "nonce", 64)
@@ -111,7 +167,12 @@ def handle(db, req):
             "SELECT id,author,name,content FROM posts WHERE note=? ORDER BY id", (note,)):
         index = authors.setdefault(author, len(authors))
         posts.append(dict(id=pid, color=index, name=label if index else name, text=text))
-    return dict(mine=mine, mode=mode, name=name, title=title, body=body, posts=posts)
+    result = dict(mine=mine, active=active, mode=mode, name=name, title=title, body=body, posts=posts)
+    if mine:
+        total, used = db.execute("SELECT COUNT(*), COUNT(holder) FROM seats WHERE note=?", (note,)).fetchone()
+        result.update(seats=total, used=used, first_used=db.execute(
+            "SELECT holder IS NOT NULL FROM seats JOIN notes ON guest=invitation WHERE notes.id=?", (note,)).fetchone()[0] == 1)
+    return result
 
 
 def transact(req):
@@ -122,11 +183,34 @@ def transact(req):
         return handle(db, req)
 
 
+COOKIE = "__Host-Calepin"
+
+
+def browser_request(req, header):
+    """One persistent browser secret, never in URLs or script-visible storage."""
+    cookies = SimpleCookie()
+    try:
+        cookies.load(header or "")
+    except CookieError:
+        pass
+    cookie = cookies.get(COOKIE)
+    secret = cookie.value if cookie and re.fullmatch(r"[a-zA-Z0-9_-]{43}", cookie.value) else None
+    if req.get("op") == "browser":
+        secret = secret or secrets.token_urlsafe(32)
+        return f"{COOKIE}={secret}; Path=/; Max-Age=31536000; Secure; HttpOnly; SameSite=Strict"
+    if req.get("web") is True:
+        if not secret:
+            raise Error(428)
+        # Give each invitation a distinct identity, even in the same browser.
+        req["proof"] = hmac.new(secret.encode(), token(req, "key").encode(), "sha256").hexdigest()
+
+
 class API(BaseHTTPRequestHandler):
     # Caddy overwrites X-Forwarded-For. Only loopback can access this listener.
     counters = {}
 
     def do_POST(self):
+        cookie = None
         try:
             if self.path != "/api" or self.headers.get_content_type() != "application/json":
                 raise Error(400)
@@ -142,12 +226,13 @@ class API(BaseHTTPRequestHandler):
             if now != self.counters.get("minute"):
                 self.counters.clear()
                 self.counters["minute"] = now
-            create = req.get("op") == "create"
+            create = req.get("op") in ("create", "invite")
             bucket = (self.headers.get("X-Forwarded-For"), create)
             self.counters[bucket] = self.counters.get(bucket, 0) + 1
             if self.counters[bucket] > (10 if create else 180):
                 raise Error(429)
-            data = json.dumps(transact(req), ensure_ascii=False).encode()
+            cookie = browser_request(req, self.headers.get("Cookie"))
+            data = b"{}" if cookie else json.dumps(transact(req), ensure_ascii=False).encode()
             status = 200
         except (ValueError, RecursionError):
             status, data = 400, b"{}"
@@ -158,6 +243,8 @@ class API(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

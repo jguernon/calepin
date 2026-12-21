@@ -12,7 +12,7 @@ internal data class Registre(val liens: List<Lien>, val retires: Set<String>,
         val actifs = liens.associateByTo(linkedMapOf()) { it.invite }
         for (l in autre.liens) {
             val ancien = actifs[l.invite]
-            if (ancien == null || (ancien.key == ancien.invite && l.key != l.invite)) actifs[l.invite] = l
+            if (ancien == null || (ancien.key == ancien.invite && l.key != l.invite) || (ancien.source.isEmpty() && l.source.isNotEmpty())) actifs[l.invite] = l
         }
         val profil = if (autre.date > date || (autre.date == date && autre.nom > nom)) autre else this
         return profil.copy(liens = actifs.values.filterNot { it.invite in morts }, retires = morts)
@@ -33,7 +33,7 @@ internal data class Registre(val liens: List<Lien>, val retires: Set<String>,
             val liens = List(a.length()) { Lien.lire(a.getJSONObject(it)) }
             val retires = List(r.length()) { r.getString(it) }.toSet()
             require(retires.all { cle.matches(it) } && liens.all {
-                cle.matches(it.invite) && cle.matches(it.key) && (it.key == it.invite) == it.source.isEmpty()
+                cle.matches(it.invite) && cle.matches(it.key) && (it.source.isEmpty() || it.key != it.invite)
             })
             val nom = o.optString("name", "")
             val date = o.optLong("named", 0)

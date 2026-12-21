@@ -311,7 +311,8 @@ impl Store {
             "INSERT INTO meta(key,value) SELECT ?1,?2 WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key=?3)
              ON CONFLICT(key) DO UPDATE SET value=excluded.value
              WHERE (json_extract(meta.value,'$.key')=?4 AND ?5)
-                OR (json_extract(meta.value,'$.key')=?6 AND ?4<>?6)",
+                OR (json_extract(meta.value,'$.key')=?6 AND ?4<>?6)
+                OR (json_extract(meta.value,'$.source')='' AND json_extract(excluded.value,'$.source')<>'')",
             params![format!("share_link:{}",link.invite),serde_json::to_string(link)?,
                 format!("share_revoked:{}",link.invite),link.key,refresh,link.invite])?;
         Ok(())
@@ -320,6 +321,8 @@ impl Store {
     pub fn forget_share(&self, invite: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         self.set_meta(&format!("share_revoked:{invite}"), invite)?;
+        self.conn.execute("DELETE FROM meta WHERE key IN (?1,?2)",
+            params![format!("share_draft:{invite}"), format!("seat:{invite}")])?;
         self.conn.execute("DELETE FROM meta WHERE key=?1", [format!("share_link:{invite}")])?;
         tx.commit()?;
         Ok(())

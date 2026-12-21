@@ -17,72 +17,126 @@ const key = location.hash.slice(1);
 const article = document.querySelector('article');
 const valid = /^[a-zA-Z0-9_-]{43}$/.test(key);
 const uuid = () => crypto.randomUUID().replaceAll('-', '');
-let author = uuid(), name = '', busy = false, stopped = false, previous = '';
+let ready = false, name = '', busy = false, stopped = false, previous = '';
 try {
   name = localStorage.getItem('name') || '';
-  author = localStorage.getItem('author') || author;
-  localStorage.setItem('author', author);
 } catch {}
+const draft = el('draft');
+const storage = 'calepin-draft:' + key;
+let session = uuid(), dirty = false, saving, composing = false;
+try {
+  const pending = JSON.parse(sessionStorage.getItem(storage));
+  if (pending) {
+    session = pending.session;
+    draft.value = pending.text;
+    dirty = true;
+  }
+} catch {}
+function size() {
+  if (CSS.supports('field-sizing', 'content')) return;
+  draft.style.height = 'auto';
+  draft.style.height = draft.scrollHeight + 'px';
+}
+const ink = n => 'c'+(n ? 1+(n-1)%5 : 0);
 function show(note) {
-  el('welcome').hidden = true;
+  el('welcome').hidden = el('open').hidden = true;
   article.hidden = false;
   el('mode').textContent = note.mode === 'write' ? 'COLLABORATION' : 'LECTURE SEULE';
-  el('add').hidden = note.mode !== 'write';
+  draft.hidden = note.mode !== 'write';
   el('title').textContent = note.title || 'Sans titre';
   const people = new Set();
+  let section = el('content'), color;
+  section.replaceChildren();
+  el('after').replaceChildren();
   el('legend').replaceChildren();
-  el('content').replaceChildren();
   for (const p of [{color:0,name:note.name,text:note.body}, ...note.posts]) {
-    const label = document.createElement('b');
-    label.className = 'c'+(p.color ? 1+(p.color-1)%5 : 0);
-    label.textContent = p.name + (p.color ? '' : ' · propriétaire');
     if (!people.has(p.color)) {
-      el('legend').append(label.cloneNode(true));
+      const label = document.createElement('b');
+      label.className = ink(p.color);
+      label.textContent = p.name + (p.color ? '' : ' · propriétaire');
+      el('legend').append(label);
       people.add(p.color);
     }
-    const block = document.createElement('div');
-    block.className = label.className;
-    block.append(label,document.createTextNode(p.text));
-    el('content').append(block);
+    if (note.active && p.id === note.active) {
+      color = p.color;
+      section = el('after');
+    } else {
+      const block = document.createElement('div');
+      block.className = ink(p.color);
+      block.textContent = p.text;
+      section.append(block);
+    }
   }
+  draft.className = ink(color ?? people.size);
+  size();
 }
-let retry;
-async function load(add=false) {
+function schedule(ms) {
+  clearTimeout(saving);
+  saving = setTimeout(load, ms);
+}
+async function load() {
   if (busy || stopped || !name || !valid) return;
   busy = true;
-  const draft = el('draft'), text = draft.value;
-  if (add && retry?.text !== text) retry = {text,nonce:uuid()};
-  el('add').querySelector('button').disabled = true;
+  const text = draft.value, write = !draft.hidden && dirty && !composing;
   try {
-    const result = await fetch('/api',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(add ? {op:'append',key,name,author,...retry} : {op:'read',key}),
+    const options = {method:'POST',redirect:'error',credentials:'same-origin',headers:{'Content-Type':'application/json'}};
+    if (!ready) {
+      const init = await fetch('/api',{...options,body:JSON.stringify({op:'browser'}), signal:AbortSignal.timeout(15000)});
+      if (!init.ok) throw Error();
+      ready = true;
+    }
+    const result = await fetch('/api',{...options,
+      body:JSON.stringify({op:write?'write':'read',key,name,web:true,session,text:write?text:undefined}),
       signal:AbortSignal.timeout(15000)});
-    if (result.status === 404) {
+    if (result.status === 428) {
+      stopped = true;
+      el('error').textContent = 'Autorise les cookies pour ce site puis recharge la page. Aucune nouvelle place n’a été prise.';
+      return;
+    }
+    if (result.status === 404 || result.status === 409) {
       stopped = true;
       article.hidden = el('join').hidden = true;
       el('content').replaceChildren();
-      el('error').textContent = 'Lien invalide ou partage arrêté.';
+      el('after').replaceChildren();
+      el('open').hidden = true;
+      el('error').textContent = result.status === 409
+        ? 'Cette invitation a déjà été utilisée. Reviens dans le navigateur ou l’application du premier accès, ou demande un nouveau lien au propriétaire.'
+        : 'Lien invalide ou partage arrêté.';
       return;
     }
     if (!result.ok) throw Error();
     const data = await result.json();
-    if (add) {
-      if (draft.value === text) draft.value = '';
-      retry = undefined;
+    if (write && draft.value === text) {
+      dirty = false;
+      try { sessionStorage.removeItem(storage); } catch {}
     }
     const next = JSON.stringify(data);
     if (next !== previous && name) show(data);
     previous = next;
-    if (!retry) el('error').textContent = '';
+    el('error').textContent = '';
   } catch {
-    el('error').textContent = add ? 'Ajout non confirmé. Ton texte est conservé. Réessaie.' : 'Connexion interrompue. Nouvel essai automatique…';
+    el('error').textContent = dirty ? 'Texte non enregistré. Nouvel essai automatique…' : 'Connexion interrompue. Nouvel essai automatique…';
   } finally {
     busy = false;
-    el('add').querySelector('button').disabled = false;
+    if (dirty && !draft.hidden && !stopped) schedule(el('error').textContent ? 6000 : 800);
   }
 }
-el('add').onsubmit = e => { e.preventDefault(); if (el('draft').value.trim()) load(true); };
+draft.oncompositionstart = () => { composing = true; };
+draft.oncompositionend = () => { composing = false; schedule(800); };
+draft.oninput = () => {
+  dirty = true;
+  try { sessionStorage.setItem(storage, JSON.stringify({session,text:draft.value})); } catch {}
+  size();
+  schedule(800);
+};
+draft.onblur = () => { if (dirty) load(); };
+window.addEventListener('beforeunload', e => {
+  if (dirty && !stopped) { e.preventDefault(); e.returnValue = true; }
+});
+window.addEventListener('resize', size);
+document.addEventListener('visibilitychange', () => { if (dirty || !document.hidden) load(); });
 el('rename').onclick = () => {
+  if (busy || dirty) return;
   article.hidden = true;
   el('name').value = name;
   name = previous = '';
@@ -100,8 +154,8 @@ el('join').onsubmit = e => {
 if (valid) {
   el('open').href = 'calepin://shared/#'+key;
   el('open').hidden = false;
-  el('join').hidden = !!name;
-  load();
+  el('join').hidden = !!name || stopped;
+  if (!document.hidden) load();
   setInterval(() => { if (!document.hidden) load(); },6000);
 } else if (location.hash || location.pathname.startsWith('/n/')) {
   el('error').textContent = 'Lien incomplet. Demande un nouveau lien.';

@@ -15,8 +15,12 @@ input,textarea{caret-color:var(--accent)}
 a:hover{text-decoration:underline}
 #legend{padding-bottom:20px;border-bottom:1px solid #38383d;margin-bottom:24px;font-size:14px}
 #legend b:before{content:"● ";font-size:12px}
-#content div{white-space:pre-wrap;overflow-wrap:anywhere;padding:0 0 14px 16px;border-left:2px solid;margin-bottom:16px}
-#content b{display:block;font-size:13px;margin-bottom:4px}
+#content div,#after div{white-space:pre-wrap;overflow-wrap:anywhere}
+.bar{display:flex;align-items:center;justify-content:space-between}
+#draft{font:inherit;background:transparent;border:none;outline:none;resize:none;border-radius:0;margin:0;padding:0;min-height:1.55em;field-sizing:content;overflow:hidden}
+#draft[hidden]{display:none}
+#draft:has(+ #after:empty){min-height:8em}
+
 b{overflow-wrap:anywhere}
 .c0{color:#9bccff}.c1{color:#ffbd8b}.c2{color:#91e6cc}.c3{color:#d6b2ff}.c4{color:#ffd66a}.c5{color:#ffaccb}
 form{margin:30px 0}

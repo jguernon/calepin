@@ -11,6 +11,8 @@ import server
 
 def call(op, key="", **fields):
     req = dict(op=op, key=key, **fields)
+    req.setdefault("proof", "P" * 43)
+    req.setdefault("name", "Visitor")
     if os.getenv("CALEPIN_TEST_LIVE") == "1":
         r = urllib.request.Request("https://calepinnote.net/api", json.dumps(req).encode(),
                                    {"Content-Type":"application/json"})
@@ -55,6 +57,7 @@ class Sharing(unittest.TestCase):
 
     def test_collaboration(self):
         key, invite = self.create("write")
+        call("read", invite)
         msg = dict(name="B", text="Ajout", author=secrets.token_hex(24), nonce="1")
         for _ in range(2):
             view = call("append", invite, **msg)
@@ -75,6 +78,94 @@ class Sharing(unittest.TestCase):
             with self.assertRaises(server.Error) as err:
                 call("read", access)
             self.assertEqual(err.exception.status, 404)
+
+    def test_inline(self):
+        key, invite = self.create("write")
+        call("read", invite)
+        other = call("invite", key)["invite"]
+        call("read", other, proof="B"*43)
+        a = dict(session=secrets.token_hex(16), author=secrets.token_hex(16), name="A")
+        b = dict(a, author=secrets.token_hex(16), name="B", proof="B"*43)
+        first = call("write", invite, text="a", **a)
+        call("write", other, text="b", **b)
+        result = call("write", invite, text="a2", **a)
+        self.assertEqual(first["active"], result["active"])
+        self.assertEqual([p["text"] for p in result["posts"]], ["a2","b"])
+        self.assertEqual(call("read", invite, **a)["active"], first["active"])
+        self.assertIsNone(call("read", key)["active"])
+        self.assertNotIn(a["session"], json.dumps(result))
+        empty = call("write", invite, text="", **a)
+        self.assertEqual([p["text"] for p in empty["posts"]], ["b"])
+        _, view = self.create("read")
+        with self.assertRaises(server.Error) as e:
+            call("write", view, text="no", **a)
+        self.assertEqual(e.exception.status, 403)
+
+    @unittest.skipIf(os.getenv("CALEPIN_TEST_LIVE") == "1", "local cookie test")
+    def test_cookie(self):
+        header = server.browser_request({"op":"browser"}, None)
+        for flag in ("HttpOnly", "Secure", "SameSite=Strict", "Path=/", "Max-Age=31536000"):
+            self.assertIn(flag, header)
+        cookie = header.split(";")[0]
+        self.assertEqual(server.browser_request({"op":"browser"}, cookie), header)
+        _, link = self.create("write")
+        def open_with(c):
+            req = dict(web=True, op="read", key=link, name="Web")
+            server.browser_request(req, c)
+            return server.transact(req)
+        with self.assertRaises(server.Error) as err:
+            open_with("")
+        self.assertEqual(err.exception.status, 428)
+        self.assertEqual(open_with(cookie)["title"], open_with(cookie)["title"])
+        with self.assertRaises(server.Error) as err:
+            open_with(server.browser_request({"op":"browser"}, None).split(";")[0])
+        self.assertEqual(err.exception.status, 409)
+
+    @unittest.skipIf(os.getenv("CALEPIN_TEST_LIVE") == "1", "local database")
+    def test_existing_link_race(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        owner, invite = self.create("write")
+        with sqlite3.connect(server.DATABASE) as db:
+            db.execute("DROP TABLE seats")
+            db.executescript(server.SCHEMA)
+        start = Barrier(2)
+        def claim(proof):
+            start.wait()
+            try:
+                call("read", invite, proof=proof)
+                return 200
+            except server.Error as err:
+                return err.status
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sorted(pool.map(claim, ["X"*43, "Y"*43])), [200, 409])
+        with sqlite3.connect(server.DATABASE) as db:
+            db.executescript(server.SCHEMA)
+        self.assertEqual(call("read", owner)["used"], 1)
+
+    def test_unique_seats(self):
+        key, invite = self.create("write")
+        with self.assertRaises(server.Error):
+            call("read", invite, proof="")
+        self.assertEqual(call("read", key)["used"], 0)
+        call("read", invite)
+        call("read", invite)
+        self.assertTrue(call("read", key)["first_used"])
+        for op in ("read", "write", "append", "invite"):
+            with self.assertRaises(server.Error):
+                call(op, invite, proof="X"*43, text="test", session="Z"*32)
+        with self.assertRaises(server.Error):
+            call("invite", invite)
+        other = call("invite", key)["invite"]
+        self.assertNotEqual(invite, other)
+        self.assertEqual(call("read", key)["seats"], 2)
+        self.assertNotIn("seats", call("read", other, proof="X"*43))
+        self.assertEqual(call("read", key)["used"], 2)
+        call("revoke", key)
+        for link in (invite, other):
+            with self.assertRaises(server.Error) as e:
+                call("read", link)
+            self.assertEqual(e.exception.status, 404)
 
     def test_isolation(self):
         a, _ = self.create("write")

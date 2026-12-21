@@ -19,7 +19,7 @@ struct CiblePartage: Identifiable {
 private struct Lien: Codable, Identifiable {
     var id: String { invite }
     let invite: String
-    let key: String
+    var key: String
     let source: String
     var name: String
     var title: String
@@ -47,6 +47,10 @@ private struct Copie: Decodable {
     let body: String
     let name: String
     let posts: [Ajout]
+    let active: Int?
+    let seats: Int?
+    let used: Int?
+    let first_used: Bool?
     var legende: [Ajout] {
         var vus: Set<Int> = [0]
         return posts.filter { vus.insert($0.color).inserted }
@@ -100,7 +104,7 @@ final class Partages {
         func valide(_ s: String) -> Bool { invitation(basePartage + s) != nil }
         guard distant.kind == "shares-v1", distant.revoked.allSatisfy(valide),
               distant.links.allSatisfy({ valide($0.invite) && valide($0.key)
-                  && ($0.key == $0.invite) == $0.source.isEmpty }) else { return nil }
+                  && ($0.source.isEmpty || $0.key != $0.invite) }) else { return nil }
         let prefs = UserDefaults.standard
         var nom = prefs.string(forKey: "share_name") ?? ""
         var date = (prefs.object(forKey: "share_named") as? NSNumber)?.int64Value ?? (nom.isEmpty ? 0 : 1)
@@ -118,12 +122,12 @@ final class Partages {
         var change = resultat.count != liens.count
         for l in distant.links where !retires.contains(l.invite) {
             if let i = resultat.firstIndex(where: { $0.invite == l.invite }) {
-                if resultat[i].key == l.invite && l.key != l.invite { resultat[i] = l; change = true }
+                if (resultat[i].key == l.invite && l.key != l.invite) || (resultat[i].source.isEmpty && !l.source.isEmpty) { resultat[i] = l; change = true }
             } else { resultat.append(l); change = true }
         }
         if change { liens = resultat }
         guard date > stamp || nom != autre || !retires.isSubset(of: distant.revoked) || liens.contains(where: { l in
-            !distant.links.contains { $0.invite == l.invite && (l.key == l.invite || $0.key == l.key) }
+            !distant.links.contains { $0.invite == l.invite && (l.key == l.invite || $0.key == l.key || (l.source.isEmpty && !$0.source.isEmpty)) }
         }) else { return nil }
         return try c.sceller(JSONEncoder().encode(Registre(links: liens, revoked: retires, name: nom, named: date)))
     }
@@ -131,6 +135,7 @@ final class Partages {
     fileprivate func retenir(_ lien: Lien) {
         guard !retires.contains(lien.invite) else { return }
         if let i = liens.firstIndex(where: { $0.id == lien.id }) {
+            if !liens[i].source.isEmpty && lien.source.isEmpty { return }
             if liens[i].key != lien.invite && lien.key == lien.invite { return }
             if liens[i].key != lien.key || liens[i].title != lien.title || liens[i].name != lien.name { liens[i] = lien }
         } else { liens.insert(lien, at: 0) }
@@ -156,11 +161,14 @@ struct EcranPartage: View {
     @State private var page: Copie?
     @State private var erreur = ""
     @State private var texte = ""
-    @State private var nonce = UUID()
+    @State private var session = UUID().uuidString
+    @State private var modifie = false
+    private var cleBrouillon: String { "share_draft:" + (lien?.invite ?? "") }
     @State private var occupe = false
     @State private var disparu = false
     @State private var confirmer = false
     @State private var envoyer = false
+    @State private var invitationAEnvoyer = ""
 
     private var lien: Lien? {
         guard let cle = inviteCree ?? cible.invite else { return nil }
@@ -183,8 +191,16 @@ struct EcranPartage: View {
         defer { occupe = false }
         if op != "read" || page == nil { Partages.nommer(auteur) }
         var req: [String: Any] = ["op":op]
-        if op != "read" { req["name"] = auteur }
-        req["key"] = lien?.key
+        req["name"] = auteur
+        if let l = lien, l.source.isEmpty {
+            let prefs = UserDefaults.standard
+            let id = "seat:" + l.invite
+            let token = l.key != l.invite ? l.key : prefs.string(forKey: id)
+                ?? String((UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "").prefix(43))
+            prefs.set(token, forKey: id)
+            req["key"] = l.invite
+            req["proof"] = token
+        } else { req["key"] = lien?.key }
         switch op {
         case "create", "update":
             guard let note = op == "create" ? cible.note : Depot.shared.note(lien?.source) else {
@@ -196,11 +212,10 @@ struct EcranPartage: View {
             req["mode"] = mode
             req["title"] = note.title
             req["body"] = note.body
-        case "append":
-            guard !texte.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            req["text"] = texte
+        case "read", "write":
+            if op == "write" { req["text"] = texte }
             req["author"] = partages.auteur
-            req["nonce"] = nonce.uuidString
+            req["session"] = session
         case "remove": req["id"] = id
         default: break
         }
@@ -211,6 +226,13 @@ struct EcranPartage: View {
             request.httpBody = try JSONSerialization.data(withJSONObject: req)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode
+            if code == 409 {
+                erreur = fe("Cette invitation est déjà utilisée. Demande un nouveau lien au propriétaire.",
+                            "This invitation has already been used. Ask the owner for a new link.")
+                disparu = true
+                page = nil
+                return
+            }
             if code == 404 {
                 if let invite = lien?.invite { partages.retirer(invite) }
                 disparu = true
@@ -227,22 +249,40 @@ struct EcranPartage: View {
                 let acces = try JSONDecoder().decode(Acces.self, from: data)
                 partages.retenir(Lien(invite: acces.invite, key: acces.key, source: n.id, name: auteur, title: n.title))
                 inviteCree = acces.invite
+                invitationAEnvoyer = acces.invite
                 envoyer = true
+            } else if op == "invite" {
+                let rep = try JSONDecoder().decode([String:String].self, from: data)
+                if let code = rep["invite"] { invitationAEnvoyer = code; envoyer = true }
             } else if var l = lien {
                 if op == "revoke" {
+                    UserDefaults.standard.removeObject(forKey: cleBrouillon)
                     partages.retirer(l.invite)
                     partages.afficher()
                     return
                 }
                 let resultat = try JSONDecoder().decode(Copie.self, from: data)
+                if let proof = req["proof"] as? String { l.key = proof }
                 l.title = resultat.title
                 l.name = resultat.name
                 partages.retenir(l)
                 page = resultat
-                if op == "append", texte == req["text"] as? String { texte = ""; nonce = UUID() }
+                if op == "write", texte == req["text"] as? String {
+                    modifie = false
+                    UserDefaults.standard.removeObject(forKey: cleBrouillon)
+                }
             }
         } catch {
             if !Task.isCancelled { erreur = fe("Connexion impossible. Réessaie.", "Unable to connect. Try again.") }
+        }
+    }
+
+    private func fermer(liste: Bool) {
+        Task {
+            if modifie && page != nil && erreur.isEmpty { await agir("write") }
+            if !modifie || !erreur.isEmpty || disparu {
+                if liste { partages.afficher() } else { partages.destination = nil }
+            }
         }
     }
 
@@ -258,7 +298,7 @@ struct EcranPartage: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(18)
-                .disabled(occupe)
+                .disabled(occupe && page == nil)
             }
             .background(P.fil)
             .foregroundStyle(P.texte)
@@ -267,15 +307,15 @@ struct EcranPartage: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if lien != nil || cible.note != nil {
-                        Button(fe("Liste", "List")) { partages.afficher() }.disabled(occupe)
+                        Button(fe("Liste", "List")) { fermer(liste: true) }.disabled(occupe)
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(fe("Fermer", "Close")) { partages.destination = nil }.disabled(occupe)
+                    Button(fe("Fermer", "Close")) { fermer(liste: false) }.disabled(occupe)
                 }
             }
             .sheet(isPresented: $envoyer) {
-                if let lien, let url = URL(string: basePartage + lien.invite) { FeuilleLien(url: url) }
+                if let url = URL(string: basePartage + invitationAEnvoyer) { FeuilleLien(url: url) }
             }
         }
         .onChange(of: nomEnregistre) { ancien, nouveau in
@@ -287,10 +327,25 @@ struct EcranPartage: View {
         .interactiveDismissDisabled(occupe)
         .task(id: lien?.invite) {
             guard lien != nil else { return }
+            if let draft = UserDefaults.standard.dictionary(forKey: cleBrouillon),
+               let id = draft["session"] as? String, let text = draft["text"] as? String {
+                session = id
+                texte = text
+                modifie = true
+            }
             if !auteur.isEmpty { await agir("read") }
+            var tours = 0
             while !Task.isCancelled && !disparu {
-                do { try await Task.sleep(for: .seconds(6)) } catch { return }
-                if page != nil { await agir("read") }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard page != nil && !confirmer else { continue }
+                tours += 1
+                if modifie && (erreur.isEmpty || tours >= 6) {
+                    await agir("write")
+                    tours = 0
+                } else if tours >= 6 {
+                    await agir("read")
+                    tours = 0
+                }
             }
         }
     }
@@ -328,34 +383,52 @@ struct EcranPartage: View {
     }
 
     @ViewBuilder private func notePartagee(_ n: Copie) -> some View {
+        if n.mine {
+            HStack {
+                if n.first_used != true {
+                    Button { invitationAEnvoyer = lien?.invite ?? ""; envoyer = true } label: {
+                        Image(systemName: "square.and.arrow.up").accessibilityLabel(fe("Premier lien", "First link"))
+                    }
+                }
+                Button { Task { await agir("invite") } } label: {
+                    Label(fe("Inviter", "Invite"), systemImage: "person.badge.plus")
+                }.disabled(occupe)
+                Spacer()
+                Button(fe("Arrêter le partage", "Stop sharing"), role: .destructive) { confirmer = true }
+                    .disabled(occupe)
+                    .alert(fe("Arrêter le partage ?", "Stop sharing?"), isPresented: $confirmer) {
+                        Button(fe("Annuler", "Cancel"), role: .cancel) {}
+                        Button(fe("Arrêter le partage", "Stop sharing"), role: .destructive) {
+                            Task { await agir("revoke") }
+                        }
+                    } message: {
+                        Text(fe("Le lien, la copie et les contributions seront supprimés. La note originale sera conservée.",
+                                "The link, copy and contributions will be deleted. The original note will be kept."))
+                    }
+            }
+            Text("\(n.used ?? 0) / \(n.seats ?? 1) " + fe("places occupées · un lien par personne", "seats used · one link per person")).font(.caption)
+        }
         Text(n.title).font(.title.bold())
         Text("● " + n.name + fe(" · propriétaire", " · owner")).foregroundStyle(encre(0))
         ForEach(n.legende) { p in Text("● " + p.name).foregroundStyle(encre(p.color)) }
         Divider()
-        Text(n.body).foregroundStyle(encre(0))
-        ForEach(n.posts) { p in
-            VStack(alignment: .leading) {
-                Text(p.name).font(.caption.bold())
-                Text(p.text)
-            }.foregroundStyle(encre(p.color))
-            if n.mine {
-                Button(fe("Retirer cet ajout", "Remove contribution"), role: .destructive) {
-                    Task { await agir("remove", id: p.id) }
-                }
-            }
+        let index = n.posts.firstIndex { $0.id == n.active } ?? n.posts.count
+        let couleur = n.posts.first { $0.id == n.active }?.color ?? (n.mine ? 0 : n.legende.count + 1)
+        VStack(alignment: .leading, spacing: 2) {
+            if !n.body.isEmpty { Text(n.body).foregroundStyle(encre(0)) }
+            ForEach(Array(n.posts.prefix(index))) { p in Text(p.text).foregroundStyle(encre(p.color)) }
+            if n.mine || n.mode == "write" {
+                TextField(fe("Écris ici…", "Write here…"), text: Binding(get: { texte }, set: { valeur in
+                    guard valeur.unicodeScalars.count <= 4000 else { return }
+                    texte = valeur
+                    modifie = true
+                    UserDefaults.standard.set(["text":valeur,"session":session], forKey: cleBrouillon)
+                }), axis: .vertical)
+                .textFieldStyle(.plain).foregroundStyle(encre(couleur))
+                .lineLimit((index + 1 >= n.posts.count ? 5 : 1)...1000)
+            } else { Text(fe("Lecture seule", "Read only")).font(.caption) }
+            ForEach(Array(n.posts.dropFirst(index + 1))) { p in Text(p.text).foregroundStyle(encre(p.color)) }
         }
-        if n.mine || n.mode == "write" {
-            TextField(fe("Ton ajout", "Your contribution"), text: $texte, axis: .vertical)
-                .textFieldStyle(.roundedBorder).onChange(of: texte) { nonce = UUID() }
-            Button(fe("Ajouter", "Add")) { Task { await agir("append") } }.buttonStyle(.borderedProminent)
-        } else { Text(fe("Lecture seule", "Read only")) }
-        if n.mine {
-            Button(fe("Partager le lien", "Share link")) { envoyer = true }
-            Button(fe("Actualiser depuis ma note", "Update from my note")) { Task { await agir("update") } }
-            Button(fe("Arrêter le partage", "Stop sharing"), role: .destructive) { confirmer = true }
-                .confirmationDialog(fe("Supprimer la copie partagée ?", "Delete the shared copy?"), isPresented: $confirmer) {
-                    Button(fe("Supprimer", "Delete"), role: .destructive) { Task { await agir("revoke") } }
-                }
-        }
+        .font(.body)
     }
 }
