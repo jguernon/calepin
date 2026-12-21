@@ -130,6 +130,7 @@ fun EcranReglages() {
         Modifier.fillMaxSize().background(P.fil).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
     ) {
         // ---- language
+        NomPartage()
         TitreGroupe(t("Langue"))
         Groupe {
             ChoixRangee(Icones.langues, t("Automatique"), t("La langue du téléphone"), Langue.choix == "auto") { Langue.choisir("auto") }

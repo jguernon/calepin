@@ -924,6 +924,10 @@ private fun MenusNote(note: Note, edition: Edition, ajouterPhoto: () -> Unit, su
                     clic()
                 })
             }
+            action(Icones.partager, partageTexte("Partager", "Share")) {
+                edition.enregistrer()
+                Partages.creer(note.copy(title=edition.titre, body=edition.corps.text))
+            }
             action(Icones.etincelles, if (Langue.anglais) "Worth remembering" else "À retenir") { assistant = true }
             action(Icones.sablier, archive) { menuArchive = true }
             action(Icones.ajouterImage, t("Ajouter une photo"), ajouterPhoto)

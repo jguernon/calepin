@@ -6,6 +6,7 @@ struct AppView: View {
     @State private var depot = Depot.shared
     @State private var edition: Edition?
     @State private var vider: Confirmation?
+    @State private var partages = Partages.shared
 
     var body: some View {
         let note = depot.vue == .notes ? depot.note(depot.ouverte) : nil
@@ -55,6 +56,7 @@ struct AppView: View {
         }
         .confirmation($vider)
         .sheet(isPresented: $depot.noteRapideOuverte) { NoteRapide() }
+        .sheet(item: $partages.destination) { cible in EcranPartage(cible: cible).id(cible.id) }
         .onChange(of: depot.ouverte, initial: true) { _, id in suivreOuverte(id) }
         .onChange(of: depot.vue) { _, _ in suivreOuverte(depot.ouverte) }
         .onChange(of: depot.version) { _, _ in
@@ -294,6 +296,10 @@ struct Tiroir: View {
             }
             .scrollIndicators(.hidden)
             Rectangle().fill(P.traitFin).frame(height: 1).padding(.vertical, 4)
+            ElementTiroir(icone: "person.2", libelle: fe("Partagé", "Shared"), compte: nil, actif: false) {
+                depot.tiroir = false
+                Partages.shared.afficher()
+            }
             ElementTiroir(icone: "archivebox", libelle: "Archive", compte: depot.archives.count,
                           actif: v == .notes && depot.filtre == .archive) { aller(.notes, .archive) }
             ElementTiroir(icone: Icone.corbeille, libelle: fe("Notes supprimées", "Deleted notes"), compte: depot.corbeille.isEmpty ? nil : depot.corbeille.count,

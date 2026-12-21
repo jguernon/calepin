@@ -366,3 +366,13 @@ final class AssistantTests: XCTestCase {
         XCTAssertEqual(Suggestion.rappel, 10_800_000)
     }
 }
+
+final class InvitationTests: XCTestCase {
+    func testLiens() {
+        let cle = String(repeating: "a", count: 43)
+        XCTAssertEqual(invitation("https://calepinnote.net/n/#" + cle), cle)
+        XCTAssertEqual(invitation("calepin://shared/#" + cle), cle)
+        XCTAssertNil(invitation("https://example.org/n/#" + cle))
+        XCTAssertNil(invitation("https://calepinnote.net/n/#" + cle + "/"))
+    }
+}

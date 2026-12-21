@@ -28,6 +28,10 @@ class MainActivity : ComponentActivity() {
 
     /** From a widget: the note or the screen it asks for. */
     private fun aller(i: Intent) {
+        if (i.action == Intent.ACTION_VIEW) {
+            ca.calepin.ui.Partages.ouvrir(i.dataString.orEmpty())
+            return
+        }
         val note = i.getStringExtra(NOTE)
         val ecran = i.getStringExtra(ECRAN)
         if (note == null && ecran == null) return

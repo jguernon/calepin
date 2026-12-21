@@ -149,11 +149,19 @@ fn cli() -> Option<i32> {
     }
 }
 
+static INVITATION: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 fn main() {
     if let Some(code) = cli() {
         std::process::exit(code);
     }
-    gpui_platform::application().with_assets(Assets).run(|cx: &mut App| {
+    *INVITATION.lock().unwrap() = std::env::args().skip(1).find(|a| a.starts_with("calepin://shared/#"));
+    let application = gpui_platform::application().with_assets(Assets);
+    application.on_open_urls(|urls| {
+        if let Some(link) = urls.into_iter().find(|s| s.starts_with("calepin://shared/#")) {
+            *INVITATION.lock().unwrap() = Some(link);
+        }
+    });
+    application.run(|cx: &mut App| {
         gpui_component::init(cx);
         // Dark until the window reads the « theme » setting (Calepin::new).
         ui::theme::apply_theme(ui::theme::Theme::Sombre, cx);

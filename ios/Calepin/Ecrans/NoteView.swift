@@ -281,6 +281,13 @@ struct BarreNote: View {
                 }.accessibilityLabel(fe("Archivage", "Archive settings"))
             }
             Menu {
+                Button(fe("Partager", "Share"), systemImage: "square.and.arrow.up") {
+                    edition.enregistrer()
+                    var copie = note
+                    copie.title = edition.titre
+                    copie.body = edition.corps
+                    Partages.shared.afficher(note: copie)
+                }
                 Button(fe("À retenir", "Worth remembering"), systemImage: "sparkles") { assistant = true }
                 Menu { choixArchive } label: { Label(fe("Archivage", "Archive settings"), systemImage: "hourglass") }
                 Button(t("Ajouter une photo"), systemImage: Icone.ajouterImage) { choisirPhoto = true }

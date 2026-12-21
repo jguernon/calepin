@@ -55,3 +55,8 @@ Name: "{autodesktop}\Calepin"; Filename: "{app}\calepin.exe"; Tasks: bureau
 
 [Run]
 Filename: "{app}\calepin.exe"; Description: "{cm:LaunchProgram,Calepin}"; Flags: nowait postinstall skipifsilent
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\calepin"; ValueType: string; ValueData: "URL:Calepin"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\calepin"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\calepin\shell\open\command"; ValueType: string; ValueData: """{app}\calepin.exe"" ""%1"""

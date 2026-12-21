@@ -10,3 +10,6 @@ signing/
 *.jks
 *.keystore
 ios/AppStore/captures/*/bruts/
+
+/partage/*.sqlite3*
+/partage/__pycache__/

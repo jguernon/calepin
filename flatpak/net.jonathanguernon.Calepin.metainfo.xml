@@ -45,7 +45,7 @@
     <binary>calepin</binary>
   </provides>
 
-  <url type="homepage">https://jonathanguernon.net/calepin/</url>
+  <url type="homepage">https://calepinnote.net/</url>
   <url type="bugtracker">https://github.com/jguernon/calepin/issues</url>
   <url type="vcs-browser">https://github.com/jguernon/calepin</url>
 
@@ -53,17 +53,17 @@
     <screenshot type="default">
       <caption>Notes, folders and due tasks</caption>
       <caption xml:lang="fr">Les notes, les dossiers et les échéances</caption>
-      <image type="source" width="1320" height="840">https://jonathanguernon.net/calepin/img/accueil-en.webp</image>
+      <image type="source" width="1320" height="840">https://calepinnote.net/img/accueil-en.webp</image>
     </screenshot>
     <screenshot>
       <caption>The timeline</caption>
       <caption xml:lang="fr">La ligne du temps</caption>
-      <image type="source" width="1320" height="650">https://jonathanguernon.net/calepin/img/ligne-du-temps-en.webp</image>
+      <image type="source" width="1320" height="650">https://calepinnote.net/img/ligne-du-temps-en.webp</image>
     </screenshot>
     <screenshot>
       <caption>Passwords hidden behind a blur</caption>
       <caption xml:lang="fr">Les mots de passe cachés derrière un flou</caption>
-      <image type="source" width="1040" height="800">https://jonathanguernon.net/calepin/img/mots-de-passe-en.webp</image>
+      <image type="source" width="1040" height="800">https://calepinnote.net/img/mots-de-passe-en.webp</image>
     </screenshot>
   </screenshots>
 
@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.13" date="2026-12-21">
+      <description>
+        <p>Share a copy by link for viewing or collaboration. Only the owner can remove contributions or stop sharing.</p>
+        <p xml:lang="fr">Partagez une copie par lien en lecture ou en collaboration. Seul le propriétaire peut retirer des ajouts ou arrêter le partage.</p>
+      </description>
+    </release>
     <release version="0.1.12" date="2026-12-18">
       <description>
         <p>Archive notes manually or on a schedule and restore them to their original folder. The toolbar now adapts to the note.</p>

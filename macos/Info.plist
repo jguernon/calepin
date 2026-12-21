@@ -3,6 +3,8 @@
 <!-- Calepin.app: @VERSION@ and @BUILD@ replaced by macos/construire.sh. -->
 <plist version="1.0">
 <dict>
+    <key>CFBundleURLTypes</key>
+    <array><dict><key>CFBundleURLSchemes</key><array><string>calepin</string></array></dict></array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>fr_CA</string>
 	<key>CFBundleDisplayName</key>

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Calepin · Note partagée</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+<header><strong>Calepin</strong><a id="open" hidden>Ouvrir dans Calepin ↗</a></header>
+<main>
+<section id="welcome">
+ <small>PARTAGÉ</small>
+ <h1>Une note, plusieurs voix.</h1>
+ <form id="join" hidden>
+  <label for="name">Ton nom dans la note</label>
+  <input required maxlength="40" id="name" autocomplete="nickname" placeholder="Prénom ou pseudo">
+  <button>Afficher la note</button>
+  <p>Ton nom reste sur cet appareil et accompagne tes ajouts. Toute personne ayant le lien peut les lire.</p>
+ </form>
+</section>
+<article hidden>
+ <small id="mode"></small>
+ <h1 id="title"></h1>
+ <div id="legend"></div>
+ <div id="content"></div>
+ <form id="add" hidden>
+  <textarea id="draft" required rows="3" maxlength="4000" placeholder="Écris un ajout…" aria-label="Nouvel ajout"></textarea>
+  <button>Ajouter</button><span>Seul le propriétaire peut effacer.</span>
+ </form>
+ <button id="rename">Changer de nom</button>
+</article>
+<p id="error" role="alert"></p>
+<footer><a id="download">Télécharger Calepin</a><a href="/privacy.html">Confidentialité</a></footer>
+</main>
+</html>

@@ -265,6 +265,19 @@ impl Store {
         Ok(())
     }
 
+    // Link secrets are local capabilities. Never export or synchronize them as notes.
+    // Store one per row so an invitation opened in another process cannot overwrite
+    // a newer list (or erase the owner's key).
+    pub fn shared_links(&self) -> Result<Vec<String>> {
+        let mut q = self.conn.prepare("SELECT value FROM meta WHERE key GLOB 'share_link:*' ORDER BY rowid DESC")?;
+        Ok(q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn forget_share(&self, invite: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM meta WHERE key=?1", [format!("share_link:{invite}")])?;
+        Ok(())
+    }
+
     // ---- notes
 
     /// All live notes, most recently modified first.

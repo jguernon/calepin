@@ -61,6 +61,19 @@ final class EcranTests: XCTestCase {
         attendre(app.staticTexts["Rien à afficher pour le moment."])
     }
 
+    func testPartager() {
+        lancer(["-essaiNouvelle", "Liste partagée¶Pain et lait"])
+        attendre(app.buttons["Actions de la note"])
+        app.buttons["Actions de la note"].tap()
+        attendre(app.buttons["Partager"])
+        app.buttons["Partager"].tap()
+        attendre(app.textFields["Ton nom"])
+        attendre(app.buttons["Visionner"])
+        attendre(app.buttons["Collaborer · ajouter sans effacer"])
+        app.buttons["Fermer"].tap()
+        attendre(app.buttons["Actions de la note"])
+    }
+
     func testArchive() {
         lancer(["-essaiNouvelle", "Épicerie¶- [ ] Pain¶- [ ] Lait"])
         attendre(app.buttons["Archivage"])

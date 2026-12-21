@@ -22,6 +22,8 @@ use calepin::totals;
 
 #[path = "archive.rs"]
 mod archive;
+#[path = "sharing.rs"]
+mod sharing;
 #[path = "ai.rs"]
 mod ai;
 #[path = "inline.rs"]
@@ -50,6 +52,7 @@ const REVEAL_FOR: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
+    Shared,
     Notes,
     Tasks,
     Loops,
@@ -103,6 +106,7 @@ struct Insights {
 }
 
 pub struct Calepin {
+    sharing: sharing::Sharing,
     store: Store,
     data_version: i64,
     notes: Vec<Note>,
@@ -417,6 +421,7 @@ impl Calepin {
         .detach();
 
         let mut this = Calepin {
+            sharing: sharing::Sharing::new(&store, window, cx),
             data_version: store.data_version(),
             store,
             notes: vec![],
@@ -609,6 +614,7 @@ impl Calepin {
                 cx.background_executor().timer(Duration::from_millis(1000)).await;
                 let alive = this
                     .update_in(cx, |this, window, cx| {
+                        this.poll_share(window, cx);
                         let applied = this.sync.as_ref().map_or(0, |n| n.applied_total());
                         let now = calepin::store::now_ms();
                         if this.store.data_version() != this.data_version || applied != this.sync_applied
@@ -1574,6 +1580,7 @@ impl Calepin {
             View::Loops => tr("Boucles ouvertes", "Open loops").into(),
             View::Photos => tr("Photos", "Photos").into(),
             View::Trash => tr("Corbeille", "Trash").into(),
+            View::Shared => tr("Partagé", "Shared").into(),
             View::Settings => tr("Réglages", "Settings").into(),
             View::Notes => match &self.filter {
                 Filter::All => "Calepin".into(),
@@ -1795,6 +1802,9 @@ impl Calepin {
         }
         rail = rail.child(lists).child(
             div().pb(px(8.)).child(
+                self.nav_item("nav-shared", "share-2", tr("Partagé", "Shared").into(), None, v == View::Shared)
+                    .on_click(cx.listener(|this, _, w, cx| this.share_screen(None, None, w, cx))),
+            ).child(
                 self.nav_item("nav-archive", "archive", "Archive".into(), Some(self.archived.len()), v == View::Notes && self.filter == Filter::Archive)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !this.save_now(cx) { return; }
@@ -3393,6 +3403,7 @@ impl Calepin {
                     .pt(px(24.)).pb(px(UNDER_BAR))
                     .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).text_color(th().text_strong).child(tr("Réglages", "Settings")))
                     .child(langue)
+                    .child(self.sharing_settings(cx))
                     .child(themes)
                     .child(taille)
                     .child(taches)
@@ -3757,6 +3768,7 @@ impl Render for Calepin {
             View::Loops => self.render_loops(cx),
             View::Photos => self.render_photos(cx),
             View::Trash => self.render_trash(cx),
+            View::Shared => self.render_sharing(cx),
             View::Settings => self.render_settings(cx),
             View::Notes if compact && self.phone_note && self.selected.is_some() => div().size_full().pb(px(UNDER_BAR)).child(self.render_editor(window, cx)).into_any_element(),
             View::Notes if compact => self.render_list(cx).into_any_element(),

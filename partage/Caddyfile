@@ -1,0 +1,42 @@
+www.calepinnote.net {
+ redir https://calepinnote.net{uri} permanent
+}
+
+calepinnote.net {
+ header {
+  Referrer-Policy "no-referrer"
+  X-Content-Type-Options nosniff
+  Strict-Transport-Security max-age=31536000
+ }
+ header /.well-known/apple-app-site-association Content-Type application/json
+ handle /api {
+  request_body {
+   max_size 256KB
+  }
+  reverse_proxy 127.0.0.1:8371
+ }
+ @sharing path /n/ /style.css /app.js /.well-known/*
+ handle @sharing {
+  header {
+   Content-Security-Policy "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'"
+   X-Robots-Tag noindex
+  }
+  root * /opt/calepin/web
+  rewrite /n/ /index.html
+  file_server
+ }
+ handle {
+  root * /opt/calepin/site
+  header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'"
+  header /flatpak/* Cache-Control no-cache
+  header /flatpak/*.flatpakref Content-Type application/vnd.flatpak.ref
+  header /flatpak/*.flatpakrepo Content-Type application/vnd.flatpak.repo
+  header /flatpak/*.gpg Content-Type application/pgp-keys
+  header /telecharger/calepin* Content-Disposition attachment
+  redir /download/windows /telecharger/calepin-windows-x86_64-setup.exe
+  redir /download/mac /telecharger/calepin-macos-arm64.dmg
+  file_server {
+   hide .htaccess
+  }
+ }
+}

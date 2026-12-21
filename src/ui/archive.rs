@@ -103,6 +103,8 @@ impl Calepin {
             .items_center()
             .gap(px(4.))
             .mr(px(12.))
+            .child(tool("share-note", "share-2", tr("Partager", "Share"), false)
+                .on_click(cx.listener(|this, _, w, cx| this.share_screen(this.selected.clone(), None, w, cx))))
             .child(
                 tool(
                     "faire-total",

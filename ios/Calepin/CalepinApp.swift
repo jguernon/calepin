@@ -15,6 +15,9 @@ struct CalepinApp: App {
     var body: some Scene {
         WindowGroup {
             Racine().onOpenURL { Depot.shared.suivre($0) }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let url = activity.webpageURL { Depot.shared.suivre(url) }
+                }
         }
         .onChange(of: phase) { _, p in
             switch p {

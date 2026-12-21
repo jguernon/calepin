@@ -75,6 +75,7 @@ import java.time.LocalDateTime
 /** The phone layout of the desktop (src/ui/app.rs, `compact`): one column, the rail in a drawer. */
 @Composable
 fun App() {
+    EcranPartage()
     LaunchedEffect(Depot.notes) {
         val prochaine = Depot.notes.mapNotNull { it.echeanceArchive }.minOrNull() ?: return@LaunchedEffect
         while (true) {
@@ -376,6 +377,10 @@ private fun androidx.compose.foundation.layout.ColumnScope.ContenuTiroir() {
         }
     }
     HorizontalDivider(color = P.traitFin, modifier = Modifier.padding(vertical = 4.dp))
+    ElementTiroir(Icones.partager, partageTexte("Partagé", "Shared"), null, false) {
+        Depot.tiroir = false
+        Partages.liste()
+    }
     ElementTiroir(Icones.archive, "Archive", Depot.archives.size, v == Vue.NOTES && Depot.filtre == Filtre.Archive) {
         aller(Vue.NOTES, Filtre.Archive)
     }

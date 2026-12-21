@@ -66,6 +66,7 @@ struct DocumentZip: FileDocument {
 }
 
 struct EcranReglages: View {
+    @AppStorage("share_name") private var nomPartage = ""
     @State private var depot = Depot.shared
     @State private var langue = Langue.shared
     @State private var apparence = Apparence.shared
@@ -83,6 +84,8 @@ struct EcranReglages: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 // ---- language
+                TitreGroupe(texte: fe("Nom de partage", "Sharing name"))
+                Groupe { ChampTexte(texte: $nomPartage, indication: fe("Ton nom", "Your name")) }
                 TitreGroupe(texte: t("Langue"))
                 Groupe {
                     ChoixRangee(icone: Icone.langues, titre: t("Automatique"), detail: t("La langue du téléphone"), actif: langue.choix == "auto") { langue.choisir("auto") }

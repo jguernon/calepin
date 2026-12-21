@@ -35,6 +35,7 @@ object Icones {
     }
 
     val etincelles by lazy { icone("etincelles", plein = listOf("M11,2C11.6,7.6 13.4,9.4 19,10C13.4,10.6 11.6,12.4 11,18C10.4,12.4 8.6,10.6 3,10C8.6,9.4 10.4,7.6 11,2Z M19,14C19.3,16 20,16.7 22,17C20,17.3 19.3,18 19,20C18.7,18 18,17.3 16,17C18,16.7 18.7,16 19,14Z M5,17C5.2,18.3 5.7,18.8 7,19C5.7,19.2 5.2,19.7 5,21C4.8,19.7 4.3,19.2 3,19C4.3,18.8 4.8,18.3 5,17Z")) }
+    val partager by lazy { icone("share", cercle(18f,5f,3f), cercle(6f,12f,3f), cercle(18f,19f,3f), "M9 11L15 7 M9 13L15 17") }
     val menu by lazy { icone("menu", "M4 5h16", "M4 12h16", "M4 19h16") }
     val retour by lazy { icone("chevron-left", "m15 18-6-6 6-6") }
     val plus by lazy { icone("plus", "M5 12h14", "M12 5v14") }

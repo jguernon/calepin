@@ -65,7 +65,7 @@ targets:
         PRODUCT_NAME: CalepinWidgets
         INFOPLIST_FILE: CalepinWidgets/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        CODE_SIGN_ENTITLEMENTS: Calepin.entitlements
+        CODE_SIGN_ENTITLEMENTS: Widgets.entitlements
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         APPLICATION_EXTENSION_API_ONLY: YES

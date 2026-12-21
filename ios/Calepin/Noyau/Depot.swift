@@ -222,6 +222,11 @@ final class Depot {
 
     /// A link from a widget or the icon's menu: `calepin://note-rapide`, `echeances`, `boucles`, `note/<id>`.
     func suivre(_ lien: URL) {
+        if let cle = invitation(lien.absoluteString) {
+            tiroir = false
+            Partages.shared.afficher(invite: cle)
+            return
+        }
         guard lien.scheme == "calepin" else { return }
         tiroir = false
         switch lien.host() {
