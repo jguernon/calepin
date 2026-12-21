@@ -149,6 +149,14 @@ impl Sharing {
             next_screen: None,
         }
     }
+    pub(super) fn has_detail(&self) -> bool {
+        self.current.is_some() || self.source.is_some()
+    }
+
+    pub(super) fn is_owner(&self) -> bool {
+        self.page.as_ref().is_some_and(|page| page.mine)
+    }
+
     pub(super) fn is_open(&self, link: &Link) -> bool {
         self.current
             .as_ref()
@@ -765,7 +773,7 @@ impl Calepin {
             .flex_col()
             .gap(px(10.))
             .px(px(14.))
-            .pt(px(if self.compact { 66. } else { 14. }))
+            .pt(px(14.))
             .pb(px(10.))
             .child(
                 div()
@@ -920,7 +928,7 @@ impl Calepin {
 
     pub(super) fn render_sharing(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let split = window.viewport_size().width >= px(910.) && self.sharing.source.is_none();
-        let list_only = self.sharing.current.is_none() && self.sharing.source.is_none();
+        let list_only = !self.sharing.has_detail();
         if !split && list_only {
             return self.shared_list(false, cx);
         }
@@ -938,11 +946,136 @@ impl Calepin {
                 .child(tr("Choisis une note partagée", "Choose a shared note"))
                 .into_any_element()
         } else {
-            self.shared_detail(split, cx)
+            let detail = self.shared_detail(split, cx);
+            if self.compact
+                && self.more_tools
+                && self.sharing.is_owner()
+                && let Some(link) = &self.sharing.current
+            {
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .bg(th().main)
+                    .child(
+                        self.owner_actions(link, cx)
+                            .flex_none()
+                            .px(px(16.))
+                            .pt(px(12.)),
+                    )
+                    .child(div().flex_1().min_h(px(0.)).child(detail))
+                    .into_any_element()
+            } else {
+                detail
+            }
         };
         layout
             .child(div().flex_1().min_w(px(0.)).h_full().child(detail))
             .into_any_element()
+    }
+
+    fn share_tool(
+        id: &'static str,
+        glyph: &'static str,
+        label: &'static str,
+        tint: gpui::Hsla,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px_2()
+            .py_1()
+            .text_size(px(13.))
+            .text_color(tint)
+            .cursor_pointer()
+            .rounded(radius(7.))
+            .hover(|d| d.bg(th().hover))
+            .child(icon(glyph, 15., tint))
+            .child(label)
+    }
+
+    fn owner_actions(&self, link: &Link, cx: &mut Context<Self>) -> gpui::Div {
+        let original = link.source.clone();
+        let target = link.invite.clone();
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_3()
+            .when(!original.is_empty(), |row| {
+                row.child(
+                    Self::share_tool(
+                        "private",
+                        "notebook",
+                        tr("Original privé", "Private original"),
+                        th().text,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.open(&original, window, cx)),
+                    ),
+                )
+            })
+            .child(
+                Self::share_tool(
+                    "share-more",
+                    "user-plus",
+                    tr("Inviter", "Invite"),
+                    th().accent,
+                )
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.share_request("invite", json!({}), cx)),
+                ),
+            )
+            .child(
+                Self::share_tool(
+                    "revoke",
+                    "unlink",
+                    tr("Arrêter le partage", "Stop sharing"),
+                    th().danger,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.sharing.busy {
+                        this.toast(tr("Enregistrement en cours", "Saving"));
+                        return;
+                    }
+                    let target = target.clone();
+                    cx.set_prompt_builder(|_, _, _, _, handle, window, cx| {
+                        let view = cx.new(|cx| SharePrompt {
+                            focus: cx.focus_handle(),
+                            confirm: false,
+                            link: None,
+                        });
+                        handle.with_view(view, window, cx)
+                    });
+                    let answer = window.prompt(
+                        gpui::PromptLevel::Warning,
+                        tr("Arrêter le partage ?", "Stop sharing?"),
+                        None,
+                        &[
+                            tr("Annuler", "Cancel"),
+                            tr("Arrêter le partage", "Stop sharing"),
+                        ],
+                        cx,
+                    );
+                    cx.reset_prompt_builder();
+                    cx.spawn(async move |this, cx| {
+                        if answer.await == Ok(1) {
+                            let _ = this.update(cx, |this, cx| {
+                                if this
+                                    .sharing
+                                    .current
+                                    .as_ref()
+                                    .is_some_and(|l| l.invite == target)
+                                {
+                                    this.share_request("revoke", json!({}), cx);
+                                }
+                            });
+                        }
+                    })
+                    .detach();
+                })),
+            )
     }
 
     fn shared_detail(&self, split: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -953,13 +1086,13 @@ impl Calepin {
             .overflow_y_scroll()
             .bg(th().main)
             .px(px(if self.compact { 16. } else { 28. }))
-            .pt(px(if self.compact { 64. } else { 18. }))
+            .pt(px(if self.compact { 12. } else { 18. }))
             .pb(px(110.))
             .flex()
             .flex_col()
             .gap_3()
             .text_color(th().text);
-        if !split {
+        if !split && !self.compact {
             panel = panel.child(
                 div().flex().child(
                     div()
@@ -1023,106 +1156,9 @@ impl Calepin {
         } else if let Some(link) = &s.current {
             if let Some(page) = &s.page {
                 if page.mine {
-                    let original = link.source.clone();
-                    let target = link.invite.clone();
-                    let tool =
-                        |id: &'static str, glyph: &'static str, label: &'static str, tint| {
-                            div()
-                                .id(id)
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .px_2()
-                                .py_1()
-                                .text_size(px(13.))
-                                .text_color(tint)
-                                .cursor_pointer()
-                                .rounded(radius(7.))
-                                .hover(|d| d.bg(th().hover))
-                                .child(icon(glyph, 15., tint))
-                                .child(label)
-                        };
-                    panel = panel.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_3()
-                            .when(!original.is_empty(), |row| {
-                                row.child(
-                                    tool(
-                                        "private",
-                                        "notebook",
-                                        tr("Original privé", "Private original"),
-                                        th().text,
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| this.open(&original, window, cx),
-                                    )),
-                                )
-                            })
-                            .child(
-                                tool(
-                                    "share-more",
-                                    "user-plus",
-                                    tr("Inviter", "Invite"),
-                                    th().accent,
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| this.share_request("invite", json!({}), cx),
-                                )),
-                            )
-                            .child(
-                                tool(
-                                    "revoke",
-                                    "unlink",
-                                    tr("Arrêter le partage", "Stop sharing"),
-                                    th().danger,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        if this.sharing.busy {
-                                            this.toast(tr("Enregistrement en cours", "Saving"));
-                                            return;
-                                        }
-                                        let target = target.clone();
-                                        cx.set_prompt_builder(|_, _, _, _, handle, window, cx| {
-                                            let view = cx.new(|cx| SharePrompt {
-                                                focus: cx.focus_handle(),
-                                                confirm: false,
-                                                link: None,
-                                            });
-                                            handle.with_view(view, window, cx)
-                                        });
-                                        let answer = window.prompt(
-                                            gpui::PromptLevel::Warning,
-                                            tr("Arrêter le partage ?", "Stop sharing?"),
-                                            None,
-                                            &[
-                                                tr("Annuler", "Cancel"),
-                                                tr("Arrêter le partage", "Stop sharing"),
-                                            ],
-                                            cx,
-                                        );
-                                        cx.reset_prompt_builder();
-                                        cx.spawn(async move |this, cx| {
-                                            if answer.await == Ok(1) {
-                                                let _ = this.update(cx, |this, cx| {
-                                                    if this
-                                                        .sharing
-                                                        .current
-                                                        .as_ref()
-                                                        .is_some_and(|l| l.invite == target)
-                                                    {
-                                                        this.share_request("revoke", json!({}), cx);
-                                                    }
-                                                });
-                                            }
-                                        })
-                                        .detach();
-                                    },
-                                )),
-                            ),
-                    );
+                    if !self.compact {
+                        panel = panel.child(self.owner_actions(link, cx));
+                    }
                     panel = panel.child(
                         div()
                             .flex()
@@ -1140,30 +1176,39 @@ impl Calepin {
                                 page.used,
                                 page.seats,
                                 if page.seats == 1 {
-                                    tr("place occupée · un lien par personne", "seat used · one link per person")
+                                    tr(
+                                        "place occupée · un lien par personne",
+                                        "seat used · one link per person",
+                                    )
                                 } else {
-                                    tr("places occupées · un lien par personne", "seats used · one link per person")
+                                    tr(
+                                        "places occupées · un lien par personne",
+                                        "seats used · one link per person",
+                                    )
                                 }
                             ))
-                            .when(page.seats > page.used, |row| {
-                                row.child(
-                                    tool(
-                                        "new-seat",
-                                        "user-plus",
-                                        tr("Nouvelle place", "New seat"),
-                                        th().text,
+                            .when(
+                                page.seats > page.used && (!self.compact || self.more_tools),
+                                |row| {
+                                    row.child(
+                                        Self::share_tool(
+                                            "new-seat",
+                                            "user-plus",
+                                            tr("Nouvelle place", "New seat"),
+                                            th().text,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.share_request(
+                                                    "invite",
+                                                    json!({"additional":true}),
+                                                    cx,
+                                                )
+                                            }),
+                                        ),
                                     )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.share_request(
-                                                "invite",
-                                                json!({"additional":true}),
-                                                cx,
-                                            )
-                                        },
-                                    )),
-                                )
-                            }),
+                                },
+                            ),
                     );
                 }
                 panel = panel.child(
@@ -1249,7 +1294,8 @@ impl Calepin {
                                 },
                             );
                             // Keep the author stripe independent of the row’s hover radius.
-                            panel = panel.child(div().border_l_2().border_color(color(index)).child(row));
+                            panel = panel
+                                .child(div().border_l_2().border_color(color(index)).child(row));
                         }
                         return panel.into_any_element();
                     }

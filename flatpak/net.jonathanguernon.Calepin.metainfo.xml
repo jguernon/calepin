@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.22" date="2026-12-21">
+      <description>
+        <p>Shared notes use the standard fixed header in narrow desktop windows.</p>
+        <p xml:lang="fr">Les notes partagées reprennent l’en-tête fixe des notes ordinaires dans les fenêtres étroites sur ordinateur.</p>
+      </description>
+    </release>
     <release version="0.1.21" date="2026-12-21">
       <description>
         <p>Shared notes on mobile now use the standard status bar and aligned controls.</p>

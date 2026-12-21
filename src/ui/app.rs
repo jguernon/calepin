@@ -1579,6 +1579,7 @@ impl Calepin {
     /// Phone layout: ☰ (or ‹ back from a note), where you are, and +.
     fn render_phone_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let in_note = self.view == View::Notes && self.phone_note && self.selected.is_some();
+        let in_share = self.view == View::Shared && self.sharing.has_detail();
         let title: SharedString = match self.view {
             View::Tasks => tr("Tâches", "Tasks").into(),
             View::Loops => tr("Boucles ouvertes", "Open loops").into(),
@@ -1613,22 +1614,16 @@ impl Calepin {
             .h(px(52.))
             .px(px(8.))
             .id("phone-header")
-            .map(|bar| if self.view == View::Shared {
-                bar.occlude().absolute().top_0().left_0().right_0()
-                    .bg(gpui::linear_gradient(180.,
-                        gpui::linear_color_stop(alpha(th().surface, 0.97), 0.),
-                        gpui::linear_color_stop(alpha(th().surface, 0.86), 1.)))
-                    .child(div().absolute().top(px(52.)).left(px(-8.)).right(px(-8.)).h(px(12.))
-                        .bg(gpui::linear_gradient(180.,
-                            gpui::linear_color_stop(alpha(th().surface, 0.80), 0.),
-                            gpui::linear_color_stop(alpha(th().surface, 0.), 1.))))
-                    .shadow(shadow_lg())
-            } else {
-                bar.bg(th().rail).border_b_1().border_color(th().rule)
-            })
-            .child(if in_note {
+            .bg(th().rail)
+            .border_b_1()
+            .border_color(th().rule)
+            .child(if in_note || in_share {
                 square("retour", "chevron-left")
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if in_share {
+                            this.share_screen(None, None, window, cx);
+                            return;
+                        }
                         if !this.save_now(cx) { return; }
                         this.phone_note = false;
                         cx.notify();
@@ -1653,6 +1648,9 @@ impl Calepin {
                     .child(if in_note { tr("Notes", "Notes").into() } else { title }),
             )
             .when(in_note, |d| d.child(self.note_tools(false, cx)))
+            .when(in_share && self.sharing.is_owner(), |d| {
+                d.child(div().flex().mr(px(12.)).child(self.actions_toggle(cx)))
+            })
             .into_any_element()
     }
 
@@ -3836,9 +3834,7 @@ impl Render for Calepin {
         if std::env::var_os("CALEPIN_DEBUG_RENDERS").is_some() {
             eprintln!("render {:?} in {:?}", self.view, started.elapsed());
         }
-        let floating = compact && self.view == View::Shared;
-        let top_bar = (compact && !floating).then(|| self.render_phone_bar(cx));
-        let shared_bar = floating.then(|| self.render_phone_bar(cx));
+        let top_bar = compact.then(|| self.render_phone_bar(cx));
         let app = div()
             .id("calepin")
             .key_context("Calepin")
@@ -3869,7 +3865,6 @@ impl Render for Calepin {
                     .min_h(px(0.))
                     .child(div().relative().size_full().overflow_hidden().bg(th().main).child(main).children(viewer))
                     .when(!(self.view == View::Notes && self.phone_note && self.selected.is_some()), |d| d.child(self.render_glass_plus(cx)))
-                    .children(shared_bar)
                     .when_some(rail, |d, rail| {
                         d.child(
                             div()

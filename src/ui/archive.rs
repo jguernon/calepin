@@ -6,28 +6,31 @@ use calepin::{
 };
 
 impl Calepin {
-    pub(super) fn note_tools(&self, manual: bool, cx: &mut Context<Self>) -> AnyElement {
-        let Some(note) = self.current() else {
-            return div().into_any_element();
-        };
-        let tool = |id: &'static str, name: &'static str, help: &'static str, active: bool| {
-            div()
-                .id(id)
-                .flex_none()
-                .p(px(6.))
-                .rounded(radius(6.))
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .hover(|s| s.bg(th().hover))
-                .tooltip(zoom::tip(help))
-                .when(active, |d| d.bg(th().selected))
-                .child(icon(
-                    name,
-                    16.,
-                    if active { th().accent } else { th().icon },
-                ))
-        };
-        let toggle = tool(
+    fn action_icon(
+        id: &'static str,
+        name: &'static str,
+        help: &'static str,
+        active: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .flex_none()
+            .p(px(6.))
+            .rounded(radius(6.))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .hover(|s| s.bg(th().hover))
+            .tooltip(zoom::tip(help))
+            .when(active, |d| d.bg(th().selected))
+            .child(icon(
+                name,
+                16.,
+                if active { th().accent } else { th().icon },
+            ))
+    }
+
+    pub(super) fn actions_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
+        Self::action_icon(
             "note-menu",
             "ellipsis",
             tr("Actions de la note", "Note actions"),
@@ -38,7 +41,16 @@ impl Calepin {
             this.archive_menu = false;
             this.confirm_delete = false;
             cx.notify();
-        }));
+        }))
+        .into_any_element()
+    }
+
+    pub(super) fn note_tools(&self, manual: bool, cx: &mut Context<Self>) -> AnyElement {
+        let Some(note) = self.current() else {
+            return div().into_any_element();
+        };
+        let tool = Self::action_icon;
+        let toggle = self.actions_toggle(cx);
         // Keep the toggle at the same right edge and the editor at the same height.
         if !manual && (self.compact || !self.more_tools) {
             let total = self.suggested_total(note);
@@ -103,8 +115,13 @@ impl Calepin {
             .items_center()
             .gap(px(4.))
             .mr(px(12.))
-            .child(tool("share-note", "share-2", tr("Partager", "Share"), false)
-                .on_click(cx.listener(|this, _, w, cx| this.share_screen(this.selected.clone(), None, w, cx))))
+            .child(
+                tool("share-note", "share-2", tr("Partager", "Share"), false).on_click(
+                    cx.listener(|this, _, w, cx| {
+                        this.share_screen(this.selected.clone(), None, w, cx)
+                    }),
+                ),
+            )
             .child(
                 tool(
                     "faire-total",
