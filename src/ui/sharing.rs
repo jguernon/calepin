@@ -1,5 +1,4 @@
 use super::*;
-use gpui_component::input::{Textarea, TextareaState};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -36,11 +35,10 @@ struct Page {
     used: usize,
     #[serde(default)]
     seats: usize,
-    #[serde(default)]
-    first_used: bool,
 }
 pub(super) struct Sharing {
     links: Vec<Link>,
+    previews: HashMap<String, String>,
     current: Option<Link>,
     source: Option<String>,
     page: Option<Page>,
@@ -48,7 +46,8 @@ pub(super) struct Sharing {
     url: Entity<InputState>,
     search: Entity<InputState>,
     show_link: bool,
-    draft: Entity<TextareaState>,
+    pub(super) tasks: bool,
+    draft: Entity<EditorState>,
     busy: bool,
     last: Instant,
     error: String,
@@ -90,21 +89,32 @@ impl Sharing {
         )
         .detach();
         let draft = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(5, 80)
+            EditorState::new(window, cx)
+                .line_number(false)
+                .soft_wrap(true)
                 .placeholder(tr("Écris ici…", "Write here…"))
         });
         cx.subscribe_in(
             &draft,
             window,
-            |this: &mut Calepin, draft, event: &InputEvent, _, cx| {
+            |this: &mut Calepin, draft, event: &InputEvent, window, cx| {
                 let s = &mut this.sharing;
                 if matches!(event, InputEvent::Change)
                     && s.page.as_ref().is_some_and(|p| p.mine || p.mode == "write")
                     && let Some(link) = &s.current
                 {
-                    s.dirty = true;
+                    Calepin::continue_tasks(&draft, window, cx);
                     let text = draft.read(cx).value().to_string();
+                    if !s.dirty
+                        && s.page.as_ref().is_some_and(|p| {
+                            p.posts
+                                .iter()
+                                .any(|post| Some(post.id) == p.active && post.text == text)
+                        })
+                    {
+                        return;
+                    }
+                    s.dirty = true;
                     let _ = this.store.set_meta(
                         &format!("share_draft:{}", link.invite),
                         &json!([s.session, text]).to_string(),
@@ -119,10 +129,12 @@ impl Sharing {
             .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
         Self {
             links,
+            previews: HashMap::new(),
             name,
             url,
             search,
             show_link: false,
+            tasks: false,
             draft,
             author,
             saved_name: store.meta("share_name").unwrap_or_default(),
@@ -145,6 +157,11 @@ impl Sharing {
 
     pub(super) fn count(&self) -> usize {
         self.links.len()
+    }
+
+    pub(super) fn preview_body(&self, note: &Note, shared: Option<&Link>) -> Option<&str> {
+        let link = shared.or_else(|| self.for_note(&note.id))?;
+        self.previews.get(&link.invite).map(String::as_str)
     }
 
     pub(super) fn for_note(&self, id: &str) -> Option<&Link> {
@@ -184,24 +201,26 @@ fn color(index: usize) -> gpui::Hsla {
 }
 
 // Use GPUI's modal focus and response handling, with Calepin's palette and type.
-struct StopSharing {
+struct SharePrompt {
     focus: gpui::FocusHandle,
     confirm: bool,
+    link: Option<String>,
 }
 
-impl gpui::EventEmitter<gpui::PromptResponse> for StopSharing {}
+impl gpui::EventEmitter<gpui::PromptResponse> for SharePrompt {}
 
-impl gpui::Focusable for StopSharing {
+impl gpui::Focusable for SharePrompt {
     fn focus_handle(&self, _: &App) -> gpui::FocusHandle {
         self.focus.clone()
     }
 }
 
-impl Render for StopSharing {
+impl Render for SharePrompt {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let compact = viewport.width < px(400.);
         let width = (viewport.width - px(32.)).min(px(438.)).max(px(0.));
+        let invite = self.link.is_some();
         let red = if th().light { 0xc42b35 } else { 0xcf3542 };
         let action = |index: usize, label| {
             let destructive = index == 1;
@@ -218,7 +237,11 @@ impl Render for StopSharing {
                 .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .bg(if destructive {
-                    crate::ui::theme::c(red)
+                    if invite {
+                        th().accent
+                    } else {
+                        crate::ui::theme::c(red)
+                    }
                 } else {
                     th().selected
                 })
@@ -246,13 +269,35 @@ impl Render for StopSharing {
             .gap_2()
             .justify_end()
             .when(compact, |d| d.flex_col())
-            .child(action(0, tr("Annuler", "Cancel")))
-            .child(action(1, tr("Arrêter le partage", "Stop sharing")));
+            .child(action(
+                0,
+                if invite {
+                    tr("Fermer", "Close")
+                } else {
+                    tr("Annuler", "Cancel")
+                },
+            ))
+            .child(action(
+                1,
+                if invite {
+                    tr("Copier", "Copy")
+                } else {
+                    tr("Arrêter le partage", "Stop sharing")
+                },
+            ));
         let card = div().id("stop-card").w(width).max_h((viewport.height-px(32.)).max(px(0.)))
             .overflow_y_scroll().bg(th().menu).rounded(radius(16.)).shadow(shadow_lg())
             .border_1().border_color(th().rule).cursor_default()
             .font_family(crate::ui::theme::font()).text_color(th().text).whitespace_normal()
             .p(px(if compact {16.} else {24.}))
+            .when_some(self.link.clone(), |card, url| {
+                let width = if compact { 17 } else { 26 };
+                card.child(div().text_xl().mb_3().text_color(th().text_strong).child(tr("Lien d’invitation","Invitation link")))
+                    .child(tr("Une place pour la première personne qui ouvre ce lien.","One seat for the first person to open this link."))
+                    .child(div().my_4().p_3().rounded(radius(8.)).bg(th().selected).text_color(th().accent).text_sm()
+                        .children(url.as_bytes().chunks(width).map(|part| div().child(String::from_utf8_lossy(part).into_owned()))))
+            })
+            .when(!invite, |card| card
             .child(div().flex().items_center().gap_3().mb_4()
                 .child(div().flex_none().size(px(38.)).flex().items_center().justify_center()
                     .rounded(radius(11.)).bg(alpha(th().danger,0.12))
@@ -266,6 +311,7 @@ impl Render for StopSharing {
             .child(div().w_full().text_size(px(15.)).line_height(px(22.)).mb_6()
                 .text_color(th().text_strong).font_weight(FontWeight::MEDIUM)
                 .child(tr("Ta note originale restera intacte.","Your original note will stay intact.")))
+            )
             .child(actions);
         div()
             .id("stop-overlay")
@@ -293,6 +339,37 @@ impl Render for StopSharing {
 }
 
 impl Calepin {
+    fn show_invitation(code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let url = format!("{BASE}{code}");
+        let link = url.clone();
+        cx.set_prompt_builder(move |_, _, _, _, handle, window, cx| {
+            let view = cx.new(|cx| SharePrompt {
+                focus: cx.focus_handle(),
+                confirm: true,
+                link: Some(link.clone()),
+            });
+            handle.with_view(view, window, cx)
+        });
+        let answer = window.prompt(
+            gpui::PromptLevel::Info,
+            tr("Invitation", "Invitation"),
+            None,
+            &[tr("Fermer", "Close"), tr("Copier", "Copy")],
+            cx,
+        );
+        cx.reset_prompt_builder();
+        cx.spawn(async move |this, cx| {
+            if answer.await == Ok(1) {
+                let _ = this.update(cx, |this, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(url));
+                    this.toast(tr("Lien copié", "Link copied"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn share_screen(
         &mut self,
         source: Option<String>,
@@ -335,6 +412,7 @@ impl Calepin {
         self.more_tools = false;
         let s = &mut self.sharing;
         s.show_link = false;
+        s.tasks = false;
         s.url.update(cx, |u, cx| u.set_value("", window, cx));
         s.current = link;
         s.page = None;
@@ -449,6 +527,10 @@ impl Calepin {
         }
         req["name"] = json!(name);
         req["op"] = json!(op);
+        if op == "invite" {
+            req["first"] = json!(s.current.as_ref().map(|l| &l.invite));
+            req["expected"] = json!(s.page.as_ref().map(|p| p.seats));
+        }
         if let Some(link) = &mut s.current {
             if link.source.is_empty() {
                 if link.key == link.invite {
@@ -500,7 +582,7 @@ impl Calepin {
             req["title"] = json!(n.title);
             req["body"] = json!(n.body);
         }
-        if matches!(op, "read" | "write") {
+        if matches!(op, "read" | "write" | "task") {
             req["session"] = json!(s.session);
             req["author"] = json!(s.author);
         }
@@ -546,6 +628,7 @@ impl Calepin {
                             name,
                             title: req["title"].as_str().unwrap_or_default().into(),
                         };
+                        Self::show_invitation(&link.invite,window,cx);
                         s.links.insert(0, link.clone());
                         s.current = Some(link);
                         s.remember(&this.store);
@@ -554,13 +637,16 @@ impl Calepin {
                     }
                     Ok((data,_)) if op == "invite" => {
                         if let Some(code) = data["invite"].as_str() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(format!("{BASE}{code}")));
-                            if let Some(p) = &mut s.page { p.seats += 1; }
-                            this.toast(tr("Nouvelle invitation copiée · 1 place", "New invitation copied · 1 seat"));
+                            if let Some(p) = &mut s.page {
+                                p.seats = data["seats"].as_u64().unwrap_or(p.seats as u64) as usize;
+                                p.used = data["used"].as_u64().unwrap_or(p.used as u64) as usize;
+                            }
+                            Self::show_invitation(code,window,cx);
                         }
                     }
                     Ok(_) if op == "revoke" => {
                         let link = s.current.take().unwrap();
+                        s.previews.remove(&link.invite);
                         let _ = this.store.forget_share(&link.invite);
                         if let Some(sync) = &this.sync { sync.sync_now(); }
                         s.links = Sharing::load(&this.store);
@@ -589,6 +675,18 @@ impl Calepin {
                                 s.remember(&this.store);
                         if let Some(sync) = &this.sync { sync.sync_now(); }
                             }
+                            if !s.dirty && let Some(post) = page.posts.iter().find(|p| Some(p.id)==page.active)
+                                && post.text != s.draft.read(cx).value().as_ref() {
+                                s.draft.update(cx, |d,cx| d.set_value(post.text.clone(),window,cx));
+                            }
+                            if let Some(link) = &s.current {
+                                let mut preview = page.body.clone();
+                                for post in &page.posts {
+                                    preview.push('\n');
+                                    preview.push_str(&post.text);
+                                }
+                                s.previews.insert(link.invite.clone(), preview);
+                            }
                             s.page = Some(page);
                         }
                     }
@@ -599,6 +697,7 @@ impl Calepin {
                     }
                     Err(404) => {
                         if let Some(old) = s.current.take() {
+                            s.previews.remove(&old.invite);
                             let _ = this.store.forget_share(&old.invite);
                             s.links = Sharing::load(&this.store);
                         }
@@ -880,12 +979,17 @@ impl Calepin {
             );
         }
         if s.busy && s.page.is_none() {
-            panel = panel.child(tr("Connexion…", "Connecting…"));
+            return panel
+                .child(tr("Connexion…", "Connecting…"))
+                .into_any_element();
         }
         if !s.error.is_empty() {
             panel = panel.child(div().text_color(th().danger).child(s.error.clone()));
         }
-        if s.page.is_none() && (s.source.is_some() || s.current.is_some()) {
+        if s.page.is_none()
+            && (s.saved_name.is_empty() || !s.error.is_empty())
+            && (s.source.is_some() || s.current.is_some())
+        {
             panel = panel
                 .child(tr("Ton nom dans la note", "Your name in the note"))
                 .child(field().child(Input::new(&s.name)));
@@ -919,7 +1023,7 @@ impl Calepin {
         } else if let Some(link) = &s.current {
             if let Some(page) = &s.page {
                 if page.mine {
-                    let url = format!("{BASE}{}", link.invite);
+                    let original = link.source.clone();
                     let target = link.invite.clone();
                     let tool =
                         |id: &'static str, glyph: &'static str, label: &'static str, tint| {
@@ -943,22 +1047,16 @@ impl Calepin {
                             .flex()
                             .flex_wrap()
                             .gap_3()
-                            .when(!page.first_used, |row| {
+                            .when(!original.is_empty(), |row| {
                                 row.child(
                                     tool(
-                                        "share-copy",
-                                        "link-2",
-                                        tr("Copier le lien", "Copy link"),
+                                        "private",
+                                        "notebook",
+                                        tr("Original privé", "Private original"),
                                         th().text,
                                     )
                                     .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                url.clone(),
-                                            ));
-                                            this.toast(tr("Lien copié", "Link copied"));
-                                            cx.notify();
-                                        },
+                                        move |this, _, window, cx| this.open(&original, window, cx),
                                     )),
                                 )
                             })
@@ -988,9 +1086,10 @@ impl Calepin {
                                         }
                                         let target = target.clone();
                                         cx.set_prompt_builder(|_, _, _, _, handle, window, cx| {
-                                            let view = cx.new(|cx| StopSharing {
+                                            let view = cx.new(|cx| SharePrompt {
                                                 focus: cx.focus_handle(),
                                                 confirm: false,
+                                                link: None,
                                             });
                                             handle.with_view(view, window, cx)
                                         });
@@ -1024,15 +1123,43 @@ impl Calepin {
                                 )),
                             ),
                     );
-                    panel = panel.child(div().text_sm().text_color(th().text_pale).child(format!(
-                        "{} / {} {}",
-                        page.used,
-                        page.seats,
-                        tr(
-                            "places occupées · un lien par personne",
-                            "seats used · one link per person"
-                        )
-                    )));
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_2()
+                            .text_sm()
+                            .text_color(th().text_pale)
+                            .child(format!(
+                                "{} / {} {}",
+                                page.used,
+                                page.seats,
+                                tr(
+                                    "places occupées · un lien par personne",
+                                    "seats used · one link per person"
+                                )
+                            ))
+                            .when(page.seats > page.used, |row| {
+                                row.child(
+                                    tool(
+                                        "new-seat",
+                                        "user-plus",
+                                        tr("Nouvelle place", "New seat"),
+                                        th().text,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.share_request(
+                                                "invite",
+                                                json!({"additional":true}),
+                                                cx,
+                                            )
+                                        },
+                                    )),
+                                )
+                            }),
+                    );
                 }
                 panel = panel.child(
                     div()
@@ -1075,18 +1202,63 @@ impl Calepin {
                             .child(tr("Enregistrement…", "Saving…")),
                     );
                 }
-                panel = panel
-                    .child(legend)
-                    .child(div().text_color(color(0)).child(page.body.clone()));
+                panel = panel.child(legend);
+                let draft = s.draft.read(cx).value().to_string();
+                let mut tasks = Vec::new();
+                let mut collect = |id, index, text: &str| {
+                    tasks.extend(
+                        analysis::tasks(text)
+                            .into_iter()
+                            .map(|task| (id, index, task)),
+                    );
+                };
+                collect(0, 0, &page.body);
+                for p in &page.posts {
+                    collect(
+                        p.id,
+                        p.color,
+                        if Some(p.id) == page.active {
+                            &draft
+                        } else {
+                            &p.text
+                        },
+                    );
+                }
+                if page.active.is_none() {
+                    collect(usize::MAX, seen.len(), &draft);
+                }
+                if !tasks.is_empty() {
+                    let done = tasks.iter().filter(|(_, _, t)| t.done).count();
+                    panel = panel.child(self.note_switch((done, tasks.len()), cx));
+                    if s.tasks {
+                        for (i, (post, index, t)) in tasks.into_iter().enumerate() {
+                            let row = task_row(("shared-task", i), &t, self.task_scale())
+                                .border_l_2()
+                                .border_color(color(index));
+                            let req =
+                                json!({"post":post,"line":t.line,"done":!t.done,"label":t.text});
+                            panel = panel.child(row.when(
+                                (page.mine || page.mode == "write") && !s.dirty && !s.busy,
+                                |r| {
+                                    r.on_click(cx.listener(move |this, _, _, cx| {
+                                        this.share_request("task", req.clone(), cx)
+                                    }))
+                                },
+                            ));
+                        }
+                        return panel.into_any_element();
+                    }
+                }
+                panel = panel.child(div().text_color(color(0)).child(page.body.clone()));
                 let mut editing = false;
                 let editor = |index| {
-                    Textarea::new(&s.draft)
+                    Editor::new(&s.draft)
                         .appearance(false)
-                        .bordered(false)
+                        .font_family(crate::ui::theme::font())
+                        .h(px(260.))
                         .w_full()
-                        .p_0()
-                        .text_size(px(15.))
-                        .line_height(px(24.))
+                        .text_size(px(self.text_size))
+                        .line_height(px(zoom::line(self.text_size)))
                         .text_color(color(index))
                 };
                 for p in &page.posts {

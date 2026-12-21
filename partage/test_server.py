@@ -37,6 +37,26 @@ class Sharing(unittest.TestCase):
         self.addCleanup(self.cleanup, link["key"])
         return link["key"], link["invite"]
 
+    def test_collaborative_tasks(self):
+        owner, invite = self.create("write")
+        call("update", owner, title="Test", body="α\n  + [ ] Café\n")
+        call("read", invite)
+        task = dict(post=0, line=1, label="Café", done=True)
+        self.assertEqual(call("task", invite, **task)["body"], "α\n  + [x] Café\n")
+        with self.assertRaises(server.Error) as stale:
+            call("task", invite, **dict(task, label="Autre"))
+        self.assertEqual(stale.exception.status, 412)
+        session = secrets.token_urlsafe(32)
+        post = call("write", invite, session=session, text="* [X] Thé")["active"]
+        task = dict(post=post, line=0, label="Thé", done=False)
+        self.assertEqual(call("task", owner, **task)["posts"][0]["text"], "* [ ] Thé")
+        other, reader = self.create("read")
+        call("read", reader)
+        for key, status in ((other,412), (reader,403)):
+            with self.assertRaises(server.Error) as denied:
+                call("task", key, **task)
+            self.assertEqual(denied.exception.status, status)
+
     def cleanup(self, key):
         try:
             call("revoke", key)
@@ -142,6 +162,24 @@ class Sharing(unittest.TestCase):
         with sqlite3.connect(server.DATABASE) as db:
             db.executescript(server.SCHEMA)
         self.assertEqual(call("read", owner)["used"], 1)
+
+    def test_reopen_invitation(self):
+        owner, first = self.create("write")
+        self.assertEqual(call("invite", owner, first=first)["invite"], first)
+        self.assertEqual(call("read", owner)["seats"], 1)
+        args = dict(first=first, additional=True, expected=1)
+        second = call("invite", owner, **args)
+        self.assertTrue(second["created"])
+        self.assertNotEqual(second["invite"], first)
+        self.assertEqual(call("invite", owner, **args)["invite"], second["invite"])
+        self.assertEqual(call("invite", owner, first=first)["invite"], second["invite"])
+        self.assertEqual(call("read", owner)["seats"], 2)
+        call("read", second["invite"])
+        self.assertEqual(call("invite", owner, first=first)["invite"], first)
+        call("read", first)
+        third = call("invite", owner, first=first)
+        self.assertEqual(third["seats"], 3)
+        self.assertEqual(call("invite", owner, first=first)["invite"], third["invite"])
 
     def test_unique_seats(self):
         key, invite = self.create("write")

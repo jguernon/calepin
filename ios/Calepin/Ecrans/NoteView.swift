@@ -51,18 +51,28 @@ final class Edition {
     /// The split banner waits a little after opening (the cut lines show right away).
     var banniereSujets = false
 
-    init(_ n: Note) {
+    let partage: Bool
+
+    init(_ n: Note, partage: Bool = false) {
+        self.partage = partage
         id = n.id
         titre = n.title
         corps = n.body
         taille = TailleTexte.shared.de(n.id, Depot.shared.m)
-        nouvelle = n.title.isEmpty && Depot.shared.m.note(n.id) == nil
+        nouvelle = !partage && n.title.isEmpty && Depot.shared.m.note(n.id) == nil
         #if DEBUG
         vueTaches = Essai.tachesNote
         #endif
     }
 
+    func recevoir(_ texte: String) {
+        guard partage, texte != corps else { return }
+        corps = texte
+        remplacements += 1
+    }
+
     func enregistrer() {
+        guard !partage else { return }
         minuterie?.cancel()
         guard sale else { return }
         sale = false
@@ -71,6 +81,7 @@ final class Edition {
 
     /// Typed: saved 500 ms after the last change.
     func modifie() {
+        guard !partage else { return }
         sale = true
         minuterie?.cancel()
         minuterie = Task { [weak self] in
@@ -164,7 +175,7 @@ final class Edition {
 
     /// The topics to show (cut lines, banner), or nil.
     func sujets() -> [Analyse.Section]? {
-        guard let s = Analyse.suggestionSeparer(corps), !sujetsEcartes.contains(cleSujets(s)) else { return nil }
+        guard !partage, let s = Analyse.suggestionSeparer(corps), !sujetsEcartes.contains(cleSujets(s)) else { return nil }
         return s
     }
 
@@ -478,7 +489,7 @@ struct RangeeTache: View {
         TacheGlissante(faite: tache.faite, basculer: action, auBas: auBas) { rangee }
     }
 
-    private var rangee: some View {
+    var rangee: some View {
         let k = TailleTexte.shared.echelle
         let due = tache.faite ? nil : Echeances.dansTexte(tache.texte, Jour.aujourdhui)
         return Button(action: action) {

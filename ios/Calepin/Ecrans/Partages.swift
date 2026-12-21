@@ -48,9 +48,8 @@ private struct Copie: Decodable {
     let name: String
     let posts: [Ajout]
     let active: Int?
-    let seats: Int?
-    let used: Int?
-    let first_used: Bool?
+    var seats: Int?
+    var used: Int?
     var legende: [Ajout] {
         var vus: Set<Int> = [0]
         return posts.filter { vus.insert($0.color).inserted }
@@ -60,6 +59,10 @@ private struct Copie: Decodable {
 @MainActor @Observable
 final class Partages {
     static let shared = Partages()
+    fileprivate var apercus: [String: String] = [:]
+    func apercu(_ id: String) -> String? {
+        liens.first { !$0.source.isEmpty && $0.source == id }.flatMap { apercus[$0.invite] }
+    }
     static func nommer(_ nom: String) {
         let prefs = UserDefaults.standard
         guard prefs.string(forKey: "share_name") != nom else { return }
@@ -153,6 +156,13 @@ private struct FeuilleLien: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
+private struct InvitationPartage: Decodable, Identifiable {
+    let invite: String
+    let seats: Int
+    let used: Int
+    var id: String { invite }
+}
+
 private struct Acces: Decodable { let invite: String; let key: String }
 
 struct EcranPartage: View {
@@ -163,15 +173,15 @@ struct EcranPartage: View {
     @State private var inviteCree: String?
     @State private var page: Copie?
     @State private var erreur = ""
-    @State private var texte = ""
+    @State private var edition = Edition(.nouvelle(), partage: true)
+    private var texte: String { edition.corps }
     @State private var session = UUID().uuidString
     @State private var modifie = false
     private var cleBrouillon: String { "share_draft:" + (lien?.invite ?? "") }
     @State private var occupe = false
     @State private var disparu = false
     @State private var confirmer = false
-    @State private var envoyer = false
-    @State private var invitationAEnvoyer = ""
+    @State private var invitationAEnvoyer: InvitationPartage?
 
     private var lien: Lien? {
         guard let cle = inviteCree ?? cible.invite else { return nil }
@@ -187,7 +197,7 @@ struct EcranPartage: View {
 
     private var auteur: String { nom.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    @MainActor private func agir(_ op: String, mode: String = "", id: Int = 0) async {
+    @MainActor private func agir(_ op: String, mode: String = "", id: Int = 0, nouvelle: Bool = false, tache: Analyse.Tache? = nil) async {
         guard !occupe, !disparu, !auteur.isEmpty else { return }
         guard auteur.count <= 40 else { erreur = fe("Nom trop long", "Name too long"); return }
         occupe = true
@@ -195,6 +205,11 @@ struct EcranPartage: View {
         if op != "read" || page == nil { Partages.nommer(auteur) }
         var req: [String: Any] = ["op":op]
         req["name"] = auteur
+        if op == "invite" {
+            req["first"] = lien?.invite
+            req["additional"] = nouvelle
+            req["expected"] = page?.seats
+        }
         if let l = lien, l.source.isEmpty {
             let prefs = UserDefaults.standard
             let id = "seat:" + l.invite
@@ -215,7 +230,13 @@ struct EcranPartage: View {
             req["mode"] = mode
             req["title"] = note.title
             req["body"] = note.body
-        case "read", "write":
+        case "read", "write", "task":
+            if let tache {
+                req["post"] = id
+                req["line"] = tache.ligne
+                req["label"] = tache.texte
+                req["done"] = !tache.faite
+            }
             if op == "write" { req["text"] = texte }
             req["author"] = partages.auteur
             req["session"] = session
@@ -252,11 +273,12 @@ struct EcranPartage: View {
                 let acces = try JSONDecoder().decode(Acces.self, from: data)
                 partages.retenir(Lien(invite: acces.invite, key: acces.key, source: n.id, name: auteur, title: n.title))
                 inviteCree = acces.invite
-                invitationAEnvoyer = acces.invite
-                envoyer = true
+                invitationAEnvoyer = InvitationPartage(invite: acces.invite, seats: 1, used: 0)
             } else if op == "invite" {
-                let rep = try JSONDecoder().decode([String:String].self, from: data)
-                if let code = rep["invite"] { invitationAEnvoyer = code; envoyer = true }
+                let rep = try JSONDecoder().decode(InvitationPartage.self, from: data)
+                page?.seats = rep.seats
+                page?.used = rep.used
+                invitationAEnvoyer = rep
             } else if var l = lien {
                 if op == "revoke" {
                     UserDefaults.standard.removeObject(forKey: cleBrouillon)
@@ -270,6 +292,10 @@ struct EcranPartage: View {
                 l.name = resultat.name
                 partages.retenir(l)
                 page = resultat
+                partages.apercus[l.invite] = ([resultat.body] + resultat.posts.map(\.text)).joined(separator: "\n")
+                if !modifie, let actif = resultat.posts.first(where: { $0.id == resultat.active }) {
+                    edition.recevoir(actif.text)
+                }
                 if op == "write", texte == req["text"] as? String {
                     modifie = false
                     UserDefaults.standard.removeObject(forKey: cleBrouillon)
@@ -280,11 +306,12 @@ struct EcranPartage: View {
         }
     }
 
-    private func fermer(liste: Bool) {
+    private func fermer(liste: Bool, original: String? = nil) {
         Task {
             if modifie && page != nil && erreur.isEmpty { await agir("write") }
             if !modifie || !erreur.isEmpty || disparu {
                 if liste { partages.afficher() } else { partages.destination = nil }
+                if let original { Depot.shared.ouvrir(original) }
             }
         }
     }
@@ -296,6 +323,7 @@ struct EcranPartage: View {
                     if !erreur.isEmpty { Text(erreur).foregroundStyle(P.texte) }
                     if !disparu {
                         if let page { notePartagee(page) }
+                        else if lien != nil && !nomEnregistre.isEmpty && erreur.isEmpty { ProgressView() }
                         else if cible.note != nil || lien != nil { invitationView }
                         else { liste }
                     }
@@ -317,8 +345,8 @@ struct EcranPartage: View {
                     Button(fe("Fermer", "Close")) { fermer(liste: false) }.disabled(occupe)
                 }
             }
-            .sheet(isPresented: $envoyer) {
-                if let url = URL(string: basePartage + invitationAEnvoyer) { FeuilleLien(url: url) }
+            .sheet(item: $invitationAEnvoyer) { partage in
+                if let url = URL(string: basePartage + partage.invite) { FeuilleLien(url: url) }
             }
         }
         .onChange(of: nomEnregistre) { ancien, nouveau in
@@ -334,7 +362,7 @@ struct EcranPartage: View {
             if let draft = UserDefaults.standard.dictionary(forKey: cleBrouillon),
                let id = draft["session"] as? String, let text = draft["text"] as? String {
                 session = id
-                texte = text
+                edition.recevoir(text)
                 modifie = true
             }
             if !auteur.isEmpty { await agir("read") }
@@ -362,7 +390,7 @@ struct EcranPartage: View {
             ForEach(partages.liens) { l in
                 let source = Depot.shared.note(l.source)
                 let auteur = l.source.isEmpty ? l.name : fe("moi", "me")
-                CarteNote(n: source ?? Note.nouvelle(l.title),
+                CarteNote(n: source ?? Note.nouvelle(l.title, partages.apercus[l.invite] ?? ""),
                           partage: fe("Partagée par ", "Shared by ") + auteur,
                           dateVisible: source != nil, ouvrir: { partages.afficher(invite: l.invite) })
             }
@@ -370,7 +398,9 @@ struct EcranPartage: View {
     }
 
     @ViewBuilder private var invitationView: some View {
-        TextField(fe("Ton nom", "Your name"), text: $nom).textFieldStyle(.roundedBorder)
+        if nomEnregistre.isEmpty || !erreur.isEmpty {
+            TextField(fe("Ton nom", "Your name"), text: $nom).textFieldStyle(.roundedBorder)
+        }
         if let note = cible.note, lien == nil {
             Text(note.titreAffiche).font(.title2.bold())
             Text(fe("Le titre et le texte seront copiés sur calepinnote.net. Toute personne ayant le lien pourra les lire. Les photos restent privées.",
@@ -387,11 +417,6 @@ struct EcranPartage: View {
     @ViewBuilder private func notePartagee(_ n: Copie) -> some View {
         if n.mine {
             HStack {
-                if n.first_used != true {
-                    Button { invitationAEnvoyer = lien?.invite ?? ""; envoyer = true } label: {
-                        Image(systemName: "square.and.arrow.up").accessibilityLabel(fe("Premier lien", "First link"))
-                    }
-                }
                 Button { Task { await agir("invite") } } label: {
                     Label(fe("Inviter", "Invite"), systemImage: "person.badge.plus")
                 }.disabled(occupe)
@@ -408,26 +433,74 @@ struct EcranPartage: View {
                                 "The link, copy and contributions will be deleted. The original note will be kept."))
                     }
             }
-            Text("\(n.used ?? 0) / \(n.seats ?? 1) " + fe("places occupées · un lien par personne", "seats used · one link per person")).font(.caption)
+            HStack {
+                Text("\(n.used ?? 0) / \(n.seats ?? 1) " + fe("places occupées", "seats used")).font(.caption)
+                Spacer()
+                if (n.used ?? 0) < (n.seats ?? 1) {
+                    Button(fe("+ Nouvelle place", "+ New seat")) { Task { await agir("invite", nouvelle: true) } }
+                        .disabled(occupe)
+                }
+            }
         }
         Text(n.title).font(.title.bold())
         Text("● " + n.name + fe(" · propriétaire", " · owner")).foregroundStyle(encre(0))
         ForEach(n.legende) { p in Text("● " + p.name).foregroundStyle(encre(p.color)) }
         Divider()
+        if n.mine, let source = lien?.source, Depot.shared.note(source) != nil {
+            Button(fe("Original privé", "Private original")) { fermer(liste: false, original: source) }.disabled(occupe)
+        }
+        let taches = listeTaches(n)
+        if !taches.isEmpty {
+            let faites = taches.filter { $0.tache.faite }.count
+            Segments {
+                Segment(icone: Icone.carnet, libelle: t("Note"), choisi: !edition.vueTaches) { edition.vueTaches = false }
+                Segment(icone: Icone.taches, libelle: fe("Tâches ", "Tasks ") + "\(faites)/\(taches.count)", choisi: edition.vueTaches) {
+                    edition.vueTaches = true
+                }
+            }
+        }
+        if edition.vueTaches && !taches.isEmpty {
+            ForEach(taches) { ligne in
+                RangeeTache(tache: ligne.tache, auBas: {}) {
+                    Task { await agir("task", id: ligne.post, tache: ligne.tache) }
+                }.rangee
+                .overlay(alignment: .leading) { encre(ligne.couleur).frame(width: 2) }
+                .disabled(occupe || modifie || ligne.post < 0 || (!n.mine && n.mode != "write"))
+            }
+        } else { editeurPartage(n) }
+    }
+
+    private struct Ligne: Identifiable {
+        let post: Int
+        let couleur: Int
+        let tache: Analyse.Tache
+        var id: String { "\(post)-\(tache.ligne)" }
+    }
+
+    private func listeTaches(_ n: Copie) -> [Ligne] {
+        var resultat: [Ligne] = []
+        func ajouter(_ post: Int, _ couleur: Int, _ bloc: String) {
+            resultat += Analyse.taches(bloc).map { Ligne(post: post, couleur: couleur, tache: $0) }
+        }
+        ajouter(0, 0, n.body)
+        for p in n.posts { ajouter(p.id, p.color, p.id == n.active ? texte : p.text) }
+        if n.active == nil { ajouter(-1, n.mine ? 0 : n.legende.count + 1, texte) }
+        return resultat
+    }
+
+    @ViewBuilder private func editeurPartage(_ n: Copie) -> some View {
         let index = n.posts.firstIndex { $0.id == n.active } ?? n.posts.count
         let couleur = n.posts.first { $0.id == n.active }?.color ?? (n.mine ? 0 : n.legende.count + 1)
         VStack(alignment: .leading, spacing: 2) {
             if !n.body.isEmpty { Text(n.body).foregroundStyle(encre(0)) }
             ForEach(Array(n.posts.prefix(index))) { p in Text(p.text).foregroundStyle(encre(p.color)) }
             if n.mine || n.mode == "write" {
-                TextField(fe("Écris ici…", "Write here…"), text: Binding(get: { texte }, set: { valeur in
-                    guard valeur.unicodeScalars.count <= 4000 else { return }
-                    texte = valeur
+                EditeurNote(edition: edition, secretsOui: [], secretsNon: [], taille: edition.taille,
+                            teinte: UIColor(encre(couleur)), contribution: { valeur in
                     modifie = true
                     UserDefaults.standard.set(["text":valeur,"session":session], forKey: cleBrouillon)
-                }), axis: .vertical)
-                .textFieldStyle(.plain).foregroundStyle(encre(couleur))
-                .lineLimit((index + 1 >= n.posts.count ? 5 : 1)...1000)
+                }, revelerCodes: true)
+                .frame(minHeight: index + 1 >= n.posts.count ? 220 : 30, alignment: .topLeading)
             } else { Text(fe("Lecture seule", "Read only")).font(.caption) }
             ForEach(Array(n.posts.dropFirst(index + 1))) { p in Text(p.text).foregroundStyle(encre(p.color)) }
         }

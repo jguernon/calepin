@@ -12,12 +12,16 @@ struct EditeurNote: UIViewRepresentable {
     let secretsOui: [String]
     let secretsNon: [String]
     let taille: Int
+    var teinte: UIColor?
+    var contribution: ((String) -> Void)?
     var revelerCodes = false
 
     func makeCoordinator() -> Coordinateur { Coordinateur(edition) }
 
     func makeUIView(context: Context) -> ConteneurEditeur {
         let v = ConteneurEditeur()
+        v.teinte = teinte
+        context.coordinator.contribution = contribution
         v.texte.delegate = context.coordinator
         v.taille = taille
         v.texte.text = edition.corps
@@ -36,7 +40,9 @@ struct EditeurNote: UIViewRepresentable {
     func updateUIView(_ v: ConteneurEditeur, context: Context) {
         let c = context.coordinator
         c.edition = edition
-        if v.taille != taille {
+        c.contribution = contribution
+        if v.taille != taille || v.teinte != teinte {
+            v.teinte = teinte
             v.taille = taille
             v.styler()
             v.invalidateIntrinsicContentSize()
@@ -80,6 +86,7 @@ struct EditeurNote: UIViewRepresentable {
     @MainActor
     final class Coordinateur: NSObject, UITextViewDelegate {
         var edition: Edition
+        var contribution: ((String) -> Void)?
         weak var vue: ConteneurEditeur?
         var remplacements = 0
 
@@ -91,6 +98,7 @@ struct EditeurNote: UIViewRepresentable {
             edition.corps = tv.text
             noterSelection(tv)
             edition.modifie()
+            contribution?(tv.text)
             v.sujets = edition.sujets()
             v.invalidateIntrinsicContentSize()
             v.setNeedsLayout()
@@ -100,11 +108,14 @@ struct EditeurNote: UIViewRepresentable {
         /// Return after "- item" under a task: that line becomes "- [ ] item"
         /// too, then the new line is inserted (one change, the cursor after it).
         func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText s: String) -> Bool {
+            if edition.partage && (tv.text as NSString).replacingCharacters(in: range, with: s).unicodeScalars.count > 4000 { return false }
             guard s == "\n", range.length == 0, tv.markedTextRange == nil,
                   let (ligne, nouvelle) = Analyse.avantRetour(tv.text, range.location) else { return true }
             let ns = tv.text as NSString
             let suite = ns.substring(from: range.location)
-            tv.text = ns.substring(to: ligne.location) + nouvelle + "\n" + suite
+            let remplacement = ns.substring(to: ligne.location) + nouvelle + "\n" + suite
+            if edition.partage && remplacement.unicodeScalars.count > 4000 { return true }
+            tv.text = remplacement
             let curseur = ligne.location + (nouvelle as NSString).length + 1
             tv.selectedRange = NSRange(location: curseur, length: 0)
             textViewDidChange(tv)
@@ -133,7 +144,7 @@ struct EditeurNote: UIViewRepresentable {
                     edition.taille = n
                     Depot.shared.annoncer("\(t("Taille du texte")) : \(n)")
                 }
-            case .ended, .cancelled: TailleTexte.shared.garder(edition.id, edition.taille, Depot.shared.m)
+            case .ended, .cancelled: if !edition.partage { TailleTexte.shared.garder(edition.id, edition.taille, Depot.shared.m) }
             default: break
             }
         }
@@ -170,6 +181,7 @@ final class ConteneurEditeur: UIView, UIGestureRecognizerDelegate {
     var couper: (Analyse.Section) -> Void = { _ in }
     private var coupes: [LigneCoupe] = []
     /// The text's size, and the height of its lines.
+    var teinte: UIColor?
     var taille = TailleTexte.normale
     private var LIGNE: CGFloat { TailleTexte.ligne(taille) }
     var pincer: (UIPinchGestureRecognizer) -> Void = { _ in }
@@ -228,7 +240,7 @@ final class ConteneurEditeur: UIView, UIGestureRecognizerDelegate {
         p.minimumLineHeight = LIGNE
         p.maximumLineHeight = LIGNE
         let police = P.U.police(CGFloat(taille))
-        return [.font: police, .foregroundColor: P.U.texte, .paragraphStyle: p, .baselineOffset: (LIGNE - police.lineHeight) / 4]
+        return [.font: police, .foregroundColor: teinte ?? P.U.texte, .paragraphStyle: p, .baselineOffset: (LIGNE - police.lineHeight) / 4]
     }
 
     /// Hashtags in the tag color, picture lines pale (the desktop's text decorations).

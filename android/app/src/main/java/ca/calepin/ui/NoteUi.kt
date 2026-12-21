@@ -478,9 +478,14 @@ fun EcranNote(note: Note, edition: Edition) {
 /** A task row (the desktop's `task_row`): checkbox (or a row that slides), text that wraps under its first line, due chip. */
 @Composable
 fun RangeeTache(tache: Analyse.Tache, auBas: () -> Unit, onClick: () -> Unit) = ALaTailleDeDepart { TacheGlissante(tache.faite, onClick, auBas) {
-    val due = remember(tache.texte) { if (tache.faite) null else ca.calepin.Echeances.dansTexte(tache.texte, java.time.LocalDate.now()) }
+    ContenuTache(tache, !GesteTaches.glisser, onClick)
+} }
+
+@Composable
+internal fun ContenuTache(tache: Analyse.Tache, actif: Boolean, onClick: () -> Unit) {
+    val due = remember(tache.texte, tache.faite) { if (tache.faite) null else ca.calepin.Echeances.dansTexte(tache.texte, java.time.LocalDate.now()) }
     Row(
-        Modifier.fillMaxWidth().clip(forme(8.dp)).clickable(enabled = !GesteTaches.glisser, onClick = onClick).padding(horizontal = 8.dp, vertical = 7.dp),
+        Modifier.fillMaxWidth().clip(forme(8.dp)).clickable(enabled = actif, onClick = onClick).padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Top,
     ) {
         MarqueTache(tache.faite, Modifier.padding(top = 1.dp))
@@ -493,7 +498,7 @@ fun RangeeTache(tache: Analyse.Tache, auBas: () -> Unit, onClick: () -> Unit) = 
             if (due != null) PuceEcheance(due)
         }
     }
-} }
+}
 
 /** The smart banners (the desktop's `render_banners`): password question, bullets → tasks. */
 @Composable
@@ -620,27 +625,11 @@ private fun Editeur(note: Note, edition: Edition) {
         if (texte.isEmpty()) {
             Text(t("Écris… #hashtag pour classer, - pour une liste"), color = P.textePale, fontSize = edition.taille.sp, lineHeight = TailleTexte.ligne(edition.taille))
         }
-        BasicTextField(
-            edition.corps,
-            {
-                var v = it
-                if (v.text != edition.corps.text) {
-                    edition.sale = true
-                    // Enter after "- item" under a task: that line becomes a task too.
-                    if (v.text.length > edition.corps.text.length && v.selection.collapsed) {
-                        Analyse.apresEntree(v.text, v.selection.start)?.let { (t, c) ->
-                            v = TextFieldValue(t, TextRange(c))
-                        }
-                    }
-                }
-                edition.corps = v
-            },
-            textStyle = TextStyle(color = P.texte, fontSize = edition.taille.sp, lineHeight = TailleTexte.ligne(edition.taille)),
-            cursorBrush = SolidColor(P.accent),
-            visualTransformation = TransfoNote,
-            onTextLayout = { mise = it },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 320.dp).focusRequester(focus),
-        )
+        ChampNote(edition.corps, edition.taille, P.texte,
+            Modifier.fillMaxWidth().heightIn(min = 320.dp).focusRequester(focus), { mise = it }) {
+            if (it.text != edition.corps.text) edition.sale = true
+            edition.corps = it
+        }
         val m = mise
         if (m != null && m.layoutInput.text.text == texte) {
             if (!edition.revelerCodes) Superpositions(note, texte, m)
@@ -982,4 +971,29 @@ private fun EtatArchive(note: Note, edition: Edition) {
             }
         }
     }
+}
+
+@Composable
+internal fun ChampNote(corps: TextFieldValue, taille: Int, couleur: androidx.compose.ui.graphics.Color,
+                       modifier: Modifier, mise: (TextLayoutResult) -> Unit = {}, changer: (TextFieldValue) -> Unit) {
+    BasicTextField(
+        corps,
+        {
+            var v = it
+            if (v.text != corps.text) {
+                // Enter after "- item" under a task: that line becomes a task too.
+                if (v.text.length > corps.text.length && v.selection.collapsed) {
+                    Analyse.apresEntree(v.text, v.selection.start)?.let { (t, c) ->
+                        v = TextFieldValue(t, TextRange(c))
+                    }
+                }
+            }
+            changer(v)
+        },
+        textStyle = TextStyle(color = couleur, fontSize = taille.sp, lineHeight = TailleTexte.ligne(taille)),
+        cursorBrush = SolidColor(P.accent),
+        visualTransformation = TransfoNote,
+        onTextLayout = mise,
+        modifier = modifier,
+    )
 }

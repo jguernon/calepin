@@ -1,4 +1,5 @@
 """Calepin's public copy service. Bind to loopback behind the TLS proxy."""
+import base64
 import hashlib
 import hmac
 from http.cookies import SimpleCookie, CookieError
@@ -29,6 +30,10 @@ CREATE TABLE IF NOT EXISTS seats (
  holder TEXT
 );
 CREATE INDEX IF NOT EXISTS seats_by_note ON seats(note);
+CREATE TABLE IF NOT EXISTS invite_seeds (
+ invitation TEXT PRIMARY KEY REFERENCES seats(invitation) ON DELETE CASCADE,
+ seed TEXT NOT NULL
+);
 INSERT OR IGNORE INTO seats(invitation, note) SELECT guest, id FROM notes;
 """
 
@@ -90,7 +95,7 @@ def handle(db, req):
         seat = db.execute("SELECT note,holder FROM seats WHERE invitation=?", (key,)).fetchone()
         if not seat:
             raise Error(404)
-        if op not in ("read", "append", "write"):
+        if op not in ("read", "append", "write", "task"):
             raise Error(403)
         if not req.get("proof"):
             raise Error(426)
@@ -110,9 +115,53 @@ def handle(db, req):
         raise Error(404)
     note, owner, name, title, body, mode = row
     if op == "invite" and mine:
-        invitation = secrets.token_urlsafe(32)
-        db.execute("INSERT INTO seats(invitation,note) VALUES (?,?)", (token({"i":invitation},"i"),note))
-        return {"invite":invitation}
+        # Derive repeatable links from the submitted owner key and a public random
+        # seed. The database still holds no usable invitation or owner secret.
+        def derive(seed):
+            raw = hmac.new(req["key"].encode(), ("calepin/invite/v1/" + seed).encode(), "sha256").digest()
+            return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+        total, used = db.execute("SELECT COUNT(*),COUNT(holder) FROM seats WHERE note=?", (note,)).fetchone()
+        extra = req.get("additional") is True and req.get("expected") == total
+        pending = db.execute("SELECT seed FROM seats JOIN invite_seeds USING(invitation) "
+                             "WHERE note=? AND holder IS NULL ORDER BY seats.rowid DESC LIMIT 1", (note,)).fetchone()
+        if not extra:
+            if pending:
+                return dict(invite=derive(pending[0]), seats=total, used=used, created=False)
+            if req.get("first"):
+                first = token(req, "first")
+                if db.execute("SELECT 1 FROM seats WHERE note=? AND invitation=? AND holder IS NULL",
+                              (note, first)).fetchone():
+                    return dict(invite=req["first"], seats=total, used=used, created=False)
+        seed = secrets.token_urlsafe(32)
+        invitation = derive(seed)
+        digest = token({"i":invitation}, "i")
+        db.execute("INSERT INTO seats(invitation,note) VALUES (?,?)", (digest,note))
+        db.execute("INSERT INTO invite_seeds VALUES (?,?)", (digest,seed))
+        return dict(invite=invitation, seats=total+1, used=used, created=True)
+    if op == "task":
+        if not mine and mode != "write":
+            raise Error(403)
+        post, line, done = (req.get(k) for k in ("post", "line", "done"))
+        if (type(post) is not int or not 0 <= post < 2**63 or
+                type(line) is not int or line < 0 or type(done) is not bool):
+            raise Error(400)
+        block = (body,) if not post else db.execute(
+            "SELECT content FROM posts WHERE note=? AND id=?", (note, post)).fetchone()
+        if not block:
+            raise Error(412)
+        lines = block[0].split("\n")
+        match = line < len(lines) and re.fullmatch(r"(\s*[-+*] \[)([ xX])(\].*)", lines[line])
+        if not match or match[3][1:].strip() != req.get("label"):
+            raise Error(412)
+        lines[line] = match[1] + ("x" if done else " ") + match[3]
+        updated = "\n".join(lines)
+        if post:
+            db.execute("UPDATE posts SET content=? WHERE note=? AND id=?", (updated, note, post))
+        else:
+            body = updated
+            db.execute("UPDATE notes SET body=? WHERE id=?", (body, note))
+        op = "read"
     # A random editing session can only revise its own paragraph. Never expose
     # its capability to readers or accept a public post id as authorization.
     active = None

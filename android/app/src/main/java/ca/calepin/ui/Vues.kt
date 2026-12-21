@@ -252,9 +252,10 @@ fun EcranLigneDuTemps(montrees: List<Note>, bas: Dp) {
  */
 @Composable
 fun CarteNote(n: Note, petite: Boolean = false, partage: String? = null, dateVisible: Boolean = true,
-    ouvrir: () -> Unit = { Depot.ouvrir(n.id) }) {
-    val apercu = remember(n.title, n.body, n.secretsYes) { Secrets.masquer(Analyse.apercuLigne(n.titreAffiche, n.body), n.secretsYes) }
-    val taches = remember(n.body) { Analyse.taches(n.body) }
+    ouvrir: () -> Unit = { if (Partages.partagee(n.id)) Partages.consulter(n.id) else Depot.ouvrir(n.id) }) {
+    val corps = Partages.apercu(n.id) ?: n.body
+    val apercu = remember(n.title, corps, n.secretsYes) { Secrets.masquer(Analyse.apercuLigne(n.titreAffiche, corps), n.secretsYes) }
+    val taches = remember(corps) { Analyse.taches(corps) }
     val faites = taches.count { it.faite }
     val photos = Depot.images[n.id].orEmpty().filter { !it.deleted }
     val cote = if (petite) 34.dp else 40.dp

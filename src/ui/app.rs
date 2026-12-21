@@ -377,7 +377,7 @@ impl Calepin {
 
         cx.subscribe_in(&editor, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::Change) && !this.loading {
-                this.continue_tasks(window, cx);
+                Self::continue_tasks(&this.editor, window, cx);
                 this.edited(cx);
             }
         })
@@ -978,9 +978,9 @@ impl Calepin {
     /// Enter at the end of a "- item" line typed under a task: that line
     /// becomes "- [ ] item" too (see `analysis::continue_tasks`). The edit
     /// is one undo step, and the cursor stays at the start of the new line.
-    fn continue_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn continue_tasks(editor: &Entity<EditorState>, window: &mut Window, cx: &mut Context<Self>) {
         let (text, cur) = {
-            let e = self.editor.read(cx);
+            let e = editor.read(cx);
             (e.value().to_string(), e.cursor())
         };
         if cur == 0 || cur > text.len() || text.as_bytes()[cur - 1] != b'\n' {
@@ -994,7 +994,7 @@ impl Calepin {
         let prev_start = text[..start - 1].rfind('\n').map_or(0, |i| i + 1);
         let Some(new) = analysis::continue_tasks(&text[prev_start..start - 1], &text[start..end]) else { return };
         let after = cur - (end - start) + new.len();
-        self.editor.update(cx, |s, cx| {
+        editor.update(cx, |s, cx| {
             s.set_selected_range(start..end, cx);
             s.replace(new, window, cx);
             s.set_selected_range(after..after, cx);
@@ -2090,9 +2090,10 @@ impl Calepin {
             };
             let id = n.id.clone();
             // The first line of real text (not the title again, not the tasks: counted apart).
-            let preview = analysis::preview_line(&n.title, &n.body);
+            let body = self.sharing.preview_body(n, shared.as_ref()).unwrap_or(&n.body);
+            let preview = analysis::preview_line(&n.title, body);
             let preview = calepin::mcp::redact(&Note { body: preview, ..n.clone() });
-            let tasks = analysis::tasks(&n.body);
+            let tasks = analysis::tasks(body);
             let done = tasks.iter().filter(|t| t.done).count();
             // Its pictures, as small thumbnails (four at most, then « +n »).
             let pics: Vec<ImageInfo> = self.images.get(&n.id).cloned().unwrap_or_default().into_iter().filter(|p| !p.deleted).collect();
@@ -2250,6 +2251,8 @@ impl Calepin {
                             if !this.sharing.is_open(l) {
                                 this.share_screen(None,Some(l.clone()),window,cx);
                             }
+                        } else if let Some(link) = this.sharing.for_note(&id).cloned() {
+                            this.share_screen(None, Some(link), window, cx);
                         } else { this.open(&id,window,cx); }
                     })),
         )
@@ -2663,7 +2666,7 @@ impl Calepin {
 
     /// Phone layout: switch between a note's text and its tasks.
     fn note_switch(&self, (done, total): (usize, usize), cx: &mut Context<Self>) -> AnyElement {
-        let on_tasks = self.phone_tasks;
+        let on_tasks = if self.view == View::Shared { self.sharing.tasks } else { self.phone_tasks };
         let seg = |id: &'static str, ic: &'static str, label: SharedString, on: bool| {
             div()
                 .id(id)
@@ -2687,12 +2690,13 @@ impl Calepin {
             .rounded(radius(10.))
             .bg(th().surface).shadow(frame(false))
             .child(seg("bascule-note", "notebook", tr("Note", "Note").into(), !on_tasks).on_click(cx.listener(|this, _, _, cx| {
-                this.phone_tasks = false;
+                if this.view == View::Shared { this.sharing.tasks = false; } else { this.phone_tasks = false; }
                 cx.notify();
             })))
             .child(
                 seg("bascule-taches", "list-checks", trs(format!("Tâches {done}/{total}"), format!("Tasks {done}/{total}")).into(), on_tasks)
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if this.view == View::Shared { this.sharing.tasks = true; cx.notify(); return; }
                         if !this.save_now(cx) { return; }
                         this.phone_tasks = true;
                         cx.notify();

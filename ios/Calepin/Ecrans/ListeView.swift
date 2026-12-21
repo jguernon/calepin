@@ -105,13 +105,16 @@ struct CarteNote: View {
     @State private var depot = Depot.shared
 
     var body: some View {
-        let apercu = Secrets.masquer(Analyse.apercuLigne(n.titreAffiche, n.body), n.secretsYes)
-        let taches = Analyse.taches(n.body)
+        let corps = Partages.shared.apercu(n.id) ?? n.body
+        let apercu = Secrets.masquer(Analyse.apercuLigne(n.titreAffiche, corps), n.secretsYes)
+        let taches = Analyse.taches(corps)
         let faites = taches.filter(\.faite).count
         let photos = (depot.images[n.id] ?? []).filter { !$0.deleted }
         let cote: CGFloat = petite ? 34 : 40
         Button {
-            if let ouvrir { ouvrir() } else { depot.ouvrir(n.id) }
+            if let ouvrir { ouvrir() }
+            else if Partages.shared.partagee(n.id) { Partages.shared.consulter(n.id) }
+            else { depot.ouvrir(n.id) }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
