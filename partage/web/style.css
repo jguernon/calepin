@@ -1,16 +1,17 @@
-:root{color-scheme:dark;font:16px/1.55 system-ui,sans-serif;background:#171719;color:#eeeef0}
+:root{--accent:#2f6bff;accent-color:var(--accent);color-scheme:dark;font:16px/1.55 system-ui,sans-serif;background:#171719;color:#eeeef0}
 *{box-sizing:border-box}
 body,h1{margin:0}
 header,footer,#legend{display:flex;align-items:center;flex-wrap:wrap;gap:10px 20px}
 header,footer{justify-content:space-between;font-size:14px}
 header{background:#101012;border-bottom:1px solid #343438;padding:16px 5%}
-strong{font-size:19px;letter-spacing:-.6px}
-strong:before{content:"";display:inline-block;width:12px;height:16px;border:2px solid #b9b6ff;border-left-width:5px;border-radius:4px;margin:0 10px -3px 0}
+strong{display:flex;align-items:center;gap:9px;font-size:19px;letter-spacing:-.6px}
 main{margin:auto;width:min(720px,90%);padding:clamp(36px,7vw,84px) 0}
 h1{font-size:clamp(26px,5vw,38px);line-height:1.18;margin:10px 0 22px;letter-spacing:-.04em;overflow-wrap:anywhere}
 small,span,p,#rename{color:#b3b3bd;font-size:14px}
 small{letter-spacing:.12em;font-size:12px;font-weight:600}
-a{color:#c4c1ff;text-decoration:none}
+a{color:var(--accent);color:color-mix(in srgb,var(--accent) 75%,white);text-decoration:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+input,textarea{caret-color:var(--accent)}
 a:hover{text-decoration:underline}
 #legend{padding-bottom:20px;border-bottom:1px solid #38383d;margin-bottom:24px;font-size:14px}
 #legend b:before{content:"● ";font-size:12px}
@@ -21,7 +22,7 @@ b{overflow-wrap:anywhere}
 form{margin:30px 0}
 input,textarea,button{font:inherit;border-radius:10px;padding:10px 16px}
 input,textarea{display:block;background:#212124;width:100%;border:1px solid #47474d;margin:10px 0 14px;resize:vertical}
-button{border:0;color:#181824;background:#c4c1ff;cursor:pointer;font-weight:600;margin-right:12px}
+button{border:0;color:white;background:var(--accent);cursor:pointer;font-weight:600;margin-right:12px}
 button:disabled{opacity:.5}
 #rename{background:none;padding:0}
 #error{color:#ffaaaa}
