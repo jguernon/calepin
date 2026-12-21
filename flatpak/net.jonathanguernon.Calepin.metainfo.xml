@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.17" date="2026-12-21">
+      <description>
+        <p>The stop sharing dialog now follows the app theme and fits narrow windows.</p>
+        <p xml:lang="fr">La confirmation d’arrêt du partage suit le thème de Calepin et s’adapte aux fenêtres étroites.</p>
+      </description>
+    </release>
     <release version="0.1.16" date="2026-12-21">
       <description>
         <p>Write directly in shared notes. Author names appear only in the color legend.</p>

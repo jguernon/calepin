@@ -174,10 +174,11 @@ object Synchro {
         }
     }
 
-    private fun envoyer(url: String, corps: JSONObject) {
+    private fun envoyer(url: String, corps: JSONObject, delai: Int = 60000) {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 4000
-        c.readTimeout = 60000
+        c.connectTimeout = minOf(4000, delai)
+        c.readTimeout = delai
+        c.instanceFollowRedirects = false
         c.requestMethod = "POST"
         c.doOutput = true
         c.setRequestProperty("Content-Type", "application/json")
@@ -214,6 +215,11 @@ object Synchro {
         val bonjour = obtenir("$base/hello")
         val appareil = bonjour.optString("device", "")
         if (appareil.isEmpty() || appareil == moi) return 0
+        if (bonjour.has("shares")) runCatching {
+            val retour = Partages.recevoir(m.contexteApp, c, bonjour.getString("shares"))
+            if (retour != null && bonjour.optBoolean("push"))
+                envoyer("$base/shares", JSONObject().put("blob", retour))
+        }
         val cleCurseur = "sync_cursor:$appareil"
         var depuis = m.meta(cleCurseur)?.toLongOrNull() ?: 0L
         var appliques = 0
@@ -240,11 +246,6 @@ object Synchro {
             if (recs.length() == 0 || !rep.optBoolean("more", false)) break
         }
         if (bonjour.optBoolean("push", false)) pousserVers(m, c, base, appareil)
-        if (bonjour.has("shares")) runCatching {
-            val retour = Partages.recevoir(m.contexteApp, c, bonjour.getString("shares"))
-            if (retour != null && bonjour.optBoolean("push"))
-                envoyer("$base/shares", JSONObject().put("blob", retour))
-        }
         // Optional extension. A failed assistant request must not block note sync.
         if (bonjour.optBoolean("assistant")) {
             runCatching {
@@ -427,6 +428,20 @@ object Synchro {
                     "err ${e.message}"
                 }
             }
+        }
+    }
+
+    /** Give the relay the sealed registry before the share sheet can suspend us.
+     * The normal round retries, including when the server is offline or an older peer. */
+    fun publierPartages(m: Magasin) {
+        val c = coffre(m) ?: return
+        maintenant()
+        change(m)
+        val adresse = pairsManuels(m).firstOrNull() ?: return
+        runCatching {
+            val base = "${Coffre.url(adresse)}/v1/${c.idCoffre()}"
+            val blob = Partages.instantane(m.contexteApp, c)
+            envoyer("$base/shares", JSONObject().put("blob", blob), 1200)
         }
     }
 

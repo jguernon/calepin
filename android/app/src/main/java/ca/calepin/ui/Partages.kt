@@ -19,6 +19,7 @@ import ca.calepin.Depot
 import ca.calepin.Langue
 import ca.calepin.Note
 import ca.calepin.Secrets
+import ca.calepin.Synchro
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,6 +49,7 @@ internal object Partages {
         if (nom == ctx.stock().getString("nom", "")) return
         ctx.stock().edit().putString("nom", nom).putLong("named", System.currentTimeMillis()).apply()
         nomSynchro = nom
+        Synchro.maintenant()
     }
     val nombre get() = liens.size
 
@@ -183,8 +185,12 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
     var confirmer by remember { mutableStateOf(false) }
     var disparu by remember { mutableStateOf(false) }
 
-    fun memoriser(l: Lien?) {
+    suspend fun memoriser(l: Lien?) {
+        val avant = Partages.liens
         Partages.memoriser(ctx, l, dest.invite)
+        if (Partages.liens != avant) withContext(Dispatchers.IO) {
+            Synchro.publierPartages(Depot.m)
+        }
     }
 
     suspend fun agir(op: String, mode: String = "", id: Int = 0) {
@@ -266,6 +272,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
         } finally { occupe = false; bloquer(false) }
     }
     LaunchedEffect(dest, Partages.nomSynchro) {
+        Synchro.maintenant()
         if (lien != null && nom.isNotBlank()) agir("read")
         var tours = 0
         while (lien != null && !disparu) {

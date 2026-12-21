@@ -151,6 +151,115 @@ fn color(index: usize) -> gpui::Hsla {
     crate::ui::theme::c(colors[if index == 0 { 0 } else { 1 + (index - 1) % 5 }])
 }
 
+// Use GPUI's modal focus and response handling, with Calepin's palette and type.
+struct StopSharing {
+    focus: gpui::FocusHandle,
+    confirm: bool,
+}
+
+impl gpui::EventEmitter<gpui::PromptResponse> for StopSharing {}
+
+impl gpui::Focusable for StopSharing {
+    fn focus_handle(&self, _: &App) -> gpui::FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for StopSharing {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let compact = viewport.width < px(400.);
+        let width = (viewport.width - px(32.)).min(px(438.)).max(px(0.));
+        let red = if th().light { 0xc42b35 } else { 0xcf3542 };
+        let action = |index: usize, label| {
+            let destructive = index == 1;
+            div()
+                .id(("stop-action", index))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(compact, |d| d.w_full())
+                .px(px(16.))
+                .py(px(10.))
+                .rounded(radius(9.))
+                .cursor_pointer()
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(if destructive {
+                    crate::ui::theme::c(red)
+                } else {
+                    th().selected
+                })
+                .text_color(if destructive {
+                    gpui::white()
+                } else {
+                    th().text_strong
+                })
+                .border_1()
+                .border_color(if self.confirm == destructive {
+                    th().accent
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(|s| s.opacity(0.85))
+                .child(label)
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(gpui::PromptResponse(index));
+                }))
+        };
+        let actions = div()
+            .flex()
+            .w_full()
+            .gap_2()
+            .justify_end()
+            .when(compact, |d| d.flex_col())
+            .child(action(0, tr("Annuler", "Cancel")))
+            .child(action(1, tr("Arrêter le partage", "Stop sharing")));
+        let card = div().id("stop-card").w(width).max_h((viewport.height-px(32.)).max(px(0.)))
+            .overflow_y_scroll().bg(th().menu).rounded(radius(16.)).shadow(shadow_lg())
+            .border_1().border_color(th().rule).cursor_default()
+            .font_family(crate::ui::theme::font()).text_color(th().text).whitespace_normal()
+            .p(px(if compact {16.} else {24.}))
+            .child(div().flex().items_center().gap_3().mb_4()
+                .child(div().flex_none().size(px(38.)).flex().items_center().justify_center()
+                    .rounded(radius(11.)).bg(alpha(th().danger,0.12))
+                    .child(icon("unlink",20.,th().danger)))
+                .child(div().flex_1().min_w(px(0.)).font_weight(FontWeight::SEMIBOLD)
+                    .text_color(th().text_strong).text_size(px(19.))
+                    .child(tr("Arrêter le partage ?","Stop sharing?"))))
+            .child(div().w_full().text_size(px(15.)).line_height(px(22.)).mb_2()
+                .child(tr("Tous les liens seront désactivés. La copie partagée et les contributions seront supprimées.",
+                    "All links will stop working. The shared copy and all contributions will be deleted.")))
+            .child(div().w_full().text_size(px(15.)).line_height(px(22.)).mb_6()
+                .text_color(th().text_strong).font_weight(FontWeight::MEDIUM)
+                .child(tr("Ta note originale restera intacte.","Your original note will stay intact.")))
+            .child(actions);
+        div()
+            .id("stop-overlay")
+            .size_full()
+            .occlude()
+            .track_focus(&self.focus)
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(alpha(gpui::black(), if th().light { 0.32 } else { 0.58 }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                cx.stop_propagation();
+                match event.keystroke.key.as_str() {
+                    "escape" => cx.emit(gpui::PromptResponse(0)),
+                    "tab" | "left" | "right" => {
+                        this.confirm = !this.confirm;
+                        cx.notify();
+                    }
+                    "enter" | "space" => cx.emit(gpui::PromptResponse(usize::from(this.confirm))),
+                    _ => {}
+                }
+            }))
+            .child(card)
+    }
+}
+
 impl Calepin {
     pub(super) fn share_screen(
         &mut self,
@@ -161,6 +270,9 @@ impl Calepin {
     ) {
         if self.sharing.busy || !self.save_now(cx) {
             return;
+        }
+        if let Some(sync) = &self.sync {
+            sync.sync_now();
         }
         self.sharing.return_to_list = false;
         self.sharing.links = Sharing::load(&self.store);
@@ -174,6 +286,7 @@ impl Calepin {
                 .or(link);
         }
         self.view = View::Shared;
+        self.sharing.last = Instant::now();
         self.drawer = false;
         self.more_tools = false;
         let s = &mut self.sharing;
@@ -239,6 +352,17 @@ impl Calepin {
             && let Some(url) = crate::INVITATION.lock().unwrap().take()
         {
             self.open_share(&url, window, cx);
+        }
+        if self.view == View::Shared
+            && self.sharing.current.is_none()
+            && self.sharing.source.is_none()
+            && self.sharing.last.elapsed().as_secs() >= 5
+        {
+            self.sharing.last = Instant::now();
+            if let Some(sync) = &self.sync {
+                sync.sync_now();
+            }
+            self.sharing.refresh(&self.store);
         }
         let s = &self.sharing;
         if s.dirty
@@ -379,6 +503,7 @@ impl Calepin {
                         s.links.insert(0, link.clone());
                         s.current = Some(link);
                         s.remember(&this.store);
+                        if let Some(sync) = &this.sync { sync.sync_now(); }
                         this.share_request("read", json!({}), cx);
                     }
                     Ok((data,_)) if op == "invite" => {
@@ -391,6 +516,7 @@ impl Calepin {
                     Ok(_) if op == "revoke" => {
                         let link = s.current.take().unwrap();
                         let _ = this.store.forget_share(&link.invite);
+                        if let Some(sync) = &this.sync { sync.sync_now(); }
                         s.links = Sharing::load(&this.store);
                         s.dirty = false;
                         s.page = None;
@@ -415,6 +541,7 @@ impl Calepin {
                                 s.links.retain(|l| l.invite != changed.invite);
                                 s.links.insert(0, changed);
                                 s.remember(&this.store);
+                        if let Some(sync) = &this.sync { sync.sync_now(); }
                             }
                             s.page = Some(page);
                         }
@@ -556,34 +683,83 @@ impl Calepin {
                 if page.mine {
                     let url = format!("{BASE}{}", link.invite);
                     let target = link.invite.clone();
-                    panel = panel.child(div().flex().flex_wrap().gap_3()
-                        .when(!page.first_used, |row| row.child(button("share-copy", tr("Copier le premier lien","Copy first link"),false)
-                            .on_click(cx.listener(move |this,_,_,cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-                                this.toast(tr("Lien copié","Link copied"));
-                                cx.notify();
-                            }))))
-                        .child(button("share-more",tr("Inviter une personne","Invite one person"),false)
-                            .on_click(cx.listener(|this,_,_,cx| this.share_request("invite",json!({}),cx))))
-                        .child(button("revoke", tr("Arrêter le partage","Stop sharing"),false)
-                            .on_click(cx.listener(move |this,_,window,cx| {
-                                if this.sharing.busy { this.toast(tr("Enregistrement en cours", "Saving")); return; }
-                                let target = target.clone();
-                                let answer = window.prompt(gpui::PromptLevel::Warning,
-                                    tr("Arrêter le partage ?", "Stop sharing?"),
-                                    Some(tr("Le lien, la copie et les contributions seront supprimés. La note originale sera conservée.",
-                                            "The link, copy and contributions will be deleted. The original note will be kept.")),
-                                    &[tr("Annuler","Cancel"),tr("Arrêter le partage","Stop sharing")],cx);
-                                cx.spawn(async move |this,cx| {
-                                    if answer.await == Ok(1) {
-                                        let _ = this.update(cx, |this,cx| {
-                                            if this.sharing.current.as_ref().is_some_and(|l| l.invite==target) {
-                                                this.share_request("revoke",json!({}),cx);
-                                            }
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_3()
+                            .when(!page.first_used, |row| {
+                                row.child(
+                                    button(
+                                        "share-copy",
+                                        tr("Copier le premier lien", "Copy first link"),
+                                        false,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                url.clone(),
+                                            ));
+                                            this.toast(tr("Lien copié", "Link copied"));
+                                            cx.notify();
+                                        },
+                                    )),
+                                )
+                            })
+                            .child(
+                                button(
+                                    "share-more",
+                                    tr("Inviter une personne", "Invite one person"),
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| this.share_request("invite", json!({}), cx),
+                                )),
+                            )
+                            .child(
+                                button("revoke", tr("Arrêter le partage", "Stop sharing"), false)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if this.sharing.busy {
+                                            this.toast(tr("Enregistrement en cours", "Saving"));
+                                            return;
+                                        }
+                                        let target = target.clone();
+                                        cx.set_prompt_builder(|_, _, _, _, handle, window, cx| {
+                                            let view = cx.new(|cx| StopSharing {
+                                                focus: cx.focus_handle(),
+                                                confirm: false,
+                                            });
+                                            handle.with_view(view, window, cx)
                                         });
-                                    }
-                                }).detach();
-                            }))));
+                                        let answer = window.prompt(
+                                            gpui::PromptLevel::Warning,
+                                            tr("Arrêter le partage ?", "Stop sharing?"),
+                                            None,
+                                            &[
+                                                tr("Annuler", "Cancel"),
+                                                tr("Arrêter le partage", "Stop sharing"),
+                                            ],
+                                            cx,
+                                        );
+                                        cx.reset_prompt_builder();
+                                        cx.spawn(async move |this, cx| {
+                                            if answer.await == Ok(1) {
+                                                let _ = this.update(cx, |this, cx| {
+                                                    if this
+                                                        .sharing
+                                                        .current
+                                                        .as_ref()
+                                                        .is_some_and(|l| l.invite == target)
+                                                    {
+                                                        this.share_request("revoke", json!({}), cx);
+                                                    }
+                                                });
+                                            }
+                                        })
+                                        .detach();
+                                    })),
+                            ),
+                    );
                     panel = panel.child(div().text_sm().text_color(th().text_pale).child(format!(
                         "{} / {} {}",
                         page.used,

@@ -71,7 +71,10 @@ final class Partages {
         guard let d = UserDefaults.standard.data(forKey: "share_links") else { return [] }
         return (try? JSONDecoder().decode([Lien].self, from: d)) ?? []
     }() {
-        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(liens), forKey: "share_links") }
+        didSet {
+            UserDefaults.standard.set(try? JSONEncoder().encode(liens), forKey: "share_links")
+            Synchroniseur.shared.maintenant()
+        }
     }
     let auteur: String = {
         if let id = UserDefaults.standard.string(forKey: "share_author") { return id }
@@ -326,6 +329,7 @@ struct EcranPartage: View {
         }
         .interactiveDismissDisabled(occupe)
         .task(id: lien?.invite) {
+            Synchroniseur.shared.maintenant()
             guard lien != nil else { return }
             if let draft = UserDefaults.standard.dictionary(forKey: cleBrouillon),
                let id = draft["session"] as? String, let text = draft["text"] as? String {
