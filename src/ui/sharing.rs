@@ -91,6 +91,7 @@ impl Sharing {
         let draft = cx.new(|cx| {
             EditorState::new(window, cx)
                 .line_number(false)
+                .folding(false)
                 .soft_wrap(true)
                 .placeholder(tr("Écris ici…", "Write here…"))
         });
@@ -1300,24 +1301,38 @@ impl Calepin {
                         return panel.into_any_element();
                     }
                 }
-                panel = panel.child(div().text_color(color(0)).child(page.body.clone()));
-                let mut editing = false;
-                let editor = |index| {
-                    Editor::new(&s.draft)
-                        .appearance(false)
-                        .font_family(crate::ui::theme::font())
-                        .h(px(260.))
-                        .w_full()
+                let block = |index, text: String| {
+                    div()
+                        .text_color(color(index))
                         .text_size(px(self.text_size))
                         .line_height(px(zoom::line(self.text_size)))
-                        .text_color(color(index))
+                        .child(text)
+                };
+                panel = panel.child(block(0, page.body.clone()));
+                let mut editing = false;
+                let editor = |index| {
+                    // GPUI 0.11 adds a 6 px inner inset even with the gutter disabled.
+                    // Offset the whole input so caret, selection and text share one origin.
+                    div().ml(px(-6.)).child(
+                        Editor::new(&s.draft)
+                            .gutter_style(
+                                gpui_component::input::GutterStyle::default().with_gap(px(0.)),
+                            )
+                            .appearance(false)
+                            .font_family(crate::ui::theme::font())
+                            .h(px(260.))
+                            .w_full()
+                            .text_size(px(self.text_size))
+                            .line_height(px(zoom::line(self.text_size)))
+                            .text_color(color(index)),
+                    )
                 };
                 for p in &page.posts {
                     if Some(p.id) == page.active {
                         editing = true;
                         panel = panel.child(editor(p.color));
                     } else {
-                        panel = panel.child(div().text_color(color(p.color)).child(p.text.clone()));
+                        panel = panel.child(block(p.color, p.text.clone()));
                     }
                 }
                 if !editing && (page.mine || page.mode == "write") {

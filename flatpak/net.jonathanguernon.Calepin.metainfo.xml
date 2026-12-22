@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.23" date="2026-12-21">
+      <description>
+        <p>Align the shared editor and its placeholder with previous contributions.</p>
+        <p xml:lang="fr">Le curseur et le texte des notes partagées s’alignent sur les contributions précédentes.</p>
+      </description>
+    </release>
     <release version="0.1.22" date="2026-12-21">
       <description>
         <p>Shared notes use the standard fixed header in narrow desktop windows.</p>
