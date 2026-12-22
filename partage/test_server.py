@@ -57,6 +57,34 @@ class Sharing(unittest.TestCase):
                 call("task", key, **task)
             self.assertEqual(denied.exception.status, status)
 
+    def test_tasks_continue_between_people(self):
+        owner, invite = self.create("write")
+        call("update", owner, title="Courses", body="- [ ] Pains\n- [ ] Cuicui\n\n")
+        call("read", invite)
+        session = secrets.token_urlsafe(32)
+        raw = "\n- Test\n- Test 2\n"
+        result = call("write", invite, session=session, text=raw)
+        post = result["active"]
+        expected = "\n- [ ] Test\n- [ ] Test 2\n"
+        self.assertEqual(result["posts"][0]["text"], expected)
+        self.assertEqual(call("read", owner)["posts"][0]["text"], expected)
+        if os.getenv("CALEPIN_TEST_LIVE") != "1":
+            with sqlite3.connect(server.DATABASE) as db:
+                self.assertEqual(db.execute("SELECT content FROM posts WHERE id=?", (post,)).fetchone()[0], raw)
+        result = call("task", owner, post=post, line=2, label="Test 2", done=True)
+        self.assertEqual(result["posts"][0]["text"], expected.replace("[ ] Test 2", "[x] Test 2"))
+        next_session = secrets.token_urlsafe(32)
+        result = call("write", owner, session=next_session, text="• Lait\n  + Café\n\n- exemple")
+        self.assertEqual(result["posts"][1]["text"], "- [ ] Lait\n  - [ ] Café\n\n- exemple")
+        result = call("write", invite, session=secrets.token_urlsafe(32), text="- puce ordinaire")
+        self.assertEqual(result["posts"][2]["text"], "- puce ordinaire")
+        original = "Texte\n- Test\n- Test 2"
+        result = call("write", invite, session=session, text=original)
+        self.assertEqual(result["posts"][0]["text"], original)
+        with self.assertRaises(server.Error) as stale:
+            call("task", owner, post=post, line=1, label="Test", done=True)
+        self.assertEqual(stale.exception.status, 412)
+
     def cleanup(self, key):
         try:
             call("revoke", key)

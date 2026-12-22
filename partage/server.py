@@ -73,6 +73,37 @@ def snapshot(req):
     return author_name(req), title, body
 
 
+CHECKBOX = re.compile(r"(\s*[-+*] \[)([ xX])(\].*)")
+BULLET = re.compile(r"(\s*)[-+*•](\s+)(\S.*)")
+
+
+def shared_blocks(db, note, body):
+    """Carry a checklist across authors without rewriting stored contributions."""
+    last = body.rstrip().rsplit("\n", 1)[-1]
+    continuing = bool(CHECKBOX.fullmatch(last))
+    for pid, author, name, raw in db.execute(
+            "SELECT id,author,name,content FROM posts WHERE note=? ORDER BY id", (note,)):
+        lines = raw.split("\n")
+        # Blank lines at block boundaries are common after pressing Enter.
+        # Inside a contribution they deliberately break a list.
+        size = len(raw)
+        previous = None
+        for i, line in enumerate(lines):
+            if not line.strip():
+                continue
+            if previous is not None and i > previous + 1:
+                continuing = False
+            previous = i
+            if CHECKBOX.fullmatch(line):
+                continuing = True
+            elif continuing and size + 4 <= 4000 and (item := BULLET.fullmatch(line)):
+                lines[i] = item[1] + "- [ ]" + item[2] + item[3]
+                size += 4
+            else:
+                continuing = False
+        yield pid, author, name, raw, "\n".join(lines)
+
+
 def handle(db, req):
     if not isinstance(req, dict):
         raise Error(400)
@@ -146,12 +177,16 @@ def handle(db, req):
         if (type(post) is not int or not 0 <= post < 2**63 or
                 type(line) is not int or line < 0 or type(done) is not bool):
             raise Error(400)
-        block = (body,) if not post else db.execute(
-            "SELECT content FROM posts WHERE note=? AND id=?", (note, post)).fetchone()
-        if not block:
-            raise Error(412)
-        lines = block[0].split("\n")
-        match = line < len(lines) and re.fullmatch(r"(\s*[-+*] \[)([ xX])(\].*)", lines[line])
+        raw = visible = body
+        if post:
+            for pid, _, _, raw, visible in shared_blocks(db, note, body):
+                if pid == post:
+                    break
+            else:
+                raise Error(412)
+        # Validate against exactly what the app saw. Persist only the selected line.
+        lines = raw.split("\n")
+        match = line < len(lines) and CHECKBOX.fullmatch(visible.split("\n")[line])
         if not match or match[3][1:].strip() != req.get("label"):
             raise Error(412)
         lines[line] = match[1] + ("x" if done else " ") + match[3]
@@ -212,8 +247,7 @@ def handle(db, req):
 
     authors = {owner: 0}
     posts = []
-    for pid, author, label, text in db.execute(
-            "SELECT id,author,name,content FROM posts WHERE note=? ORDER BY id", (note,)):
+    for pid, author, label, _, text in shared_blocks(db, note, body):
         index = authors.setdefault(author, len(authors))
         posts.append(dict(id=pid, color=index, name=label if index else name, text=text))
     result = dict(mine=mine, active=active, mode=mode, name=name, title=title, body=body, posts=posts)

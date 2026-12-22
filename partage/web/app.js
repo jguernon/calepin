@@ -38,6 +38,32 @@ function size() {
   draft.style.height = draft.scrollHeight + 'px';
 }
 const ink = n => 'c'+(n ? 1+(n-1)%5 : 0);
+// Server-side list continuation inserts a checkbox after the bullet.
+// Keep the caret on the same word, including when several rows changed.
+function syncDraft(note) {
+  if (dirty || composing || !note.active) return;
+  const text = note.posts.find(p => p.id === note.active)?.text;
+  if (text === undefined || text === draft.value) return;
+  const before = draft.value.split('\n'), after = text.split('\n');
+  function offset(position) {
+    let start = 0, delta = 0;
+    for (let i = 0; i < before.length && i < after.length; i++) {
+      const change = after[i].length - before[i].length;
+      if (position <= start + before[i].length) {
+        if (position > start + before[i].search(/\S/)) delta += change;
+        break;
+      }
+      delta += change;
+      start += before[i].length + 1;
+    }
+    return position + delta;
+  }
+  const start = offset(draft.selectionStart), end = offset(draft.selectionEnd);
+  const direction = draft.selectionDirection;
+  draft.value = text;
+  draft.setSelectionRange(start, end, direction);
+  size();
+}
 function show(note) {
   el('welcome').hidden = el('open').hidden = true;
   article.hidden = false;
@@ -110,6 +136,7 @@ async function load() {
       dirty = false;
       try { sessionStorage.removeItem(storage); } catch {}
     }
+    syncDraft(data);
     const next = JSON.stringify(data);
     if (next !== previous && name) show(data);
     previous = next;
