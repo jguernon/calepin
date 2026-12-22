@@ -48,6 +48,7 @@ pub(super) struct Sharing {
     show_link: bool,
     pub(super) tasks: bool,
     draft: Entity<EditorState>,
+    selection: Option<(usize, Entity<EditorState>)>,
     busy: bool,
     last: Instant,
     error: String,
@@ -137,6 +138,7 @@ impl Sharing {
             show_link: false,
             tasks: false,
             draft,
+            selection: None,
             author,
             saved_name: store.meta("share_name").unwrap_or_default(),
             current: None,
@@ -422,6 +424,7 @@ impl Calepin {
         let s = &mut self.sharing;
         s.show_link = false;
         s.tasks = false;
+        s.selection = None;
         s.url.update(cx, |u, cx| u.set_value("", window, cx));
         s.current = link;
         s.page = None;
@@ -591,7 +594,7 @@ impl Calepin {
             req["title"] = json!(n.title);
             req["body"] = json!(n.body);
         }
-        if matches!(op, "read" | "write" | "task") {
+        if matches!(op, "read" | "write" | "task" | "erase") {
             req["session"] = json!(s.session);
             req["author"] = json!(s.author);
         }
@@ -684,6 +687,12 @@ impl Calepin {
                                 s.remember(&this.store);
                         if let Some(sync) = &this.sync { sync.sync_now(); }
                             }
+                            if op == "erase" {
+                                s.selection = None;
+                            }
+                            if !s.dirty && s.page.as_ref().and_then(|p| p.active).is_some() && page.active.is_none() {
+                                s.draft.update(cx, |d, cx| d.set_value("", window, cx));
+                            }
                             if !s.dirty && let Some(post) = page.posts.iter().find(|p| Some(p.id)==page.active)
                                 && post.text != s.draft.read(cx).value().as_ref() {
                                 s.draft.update(cx, |d,cx| d.set_value(post.text.clone(),window,cx));
@@ -717,6 +726,11 @@ impl Calepin {
                             "Sharing stopped or invalid link",
                         )
                         .into()
+                    }
+                    Err(412) => {
+                        s.selection = None;
+                        s.error = tr("Le texte a changé. Sélectionne-le à nouveau.",
+                                     "Text changed. Select it again.").into();
                     }
                     Err(400 | 413) => {
                         s.error = tr(
@@ -1301,14 +1315,57 @@ impl Calepin {
                         return panel.into_any_element();
                     }
                 }
-                let block = |index, text: String| {
-                    div()
+                let block = |id: usize, index, text: String| -> AnyElement {
+                    let content = div()
                         .text_color(color(index))
                         .text_size(px(self.text_size))
-                        .line_height(px(zoom::line(self.text_size)))
-                        .child(text)
+                        .line_height(px(zoom::line(self.text_size)));
+                    if !page.mine || text.is_empty() {
+                        return content.child(text).into_any_element();
+                    }
+                    if let Some((post, state)) = &s.selection
+                        && *post == id && state.read(cx).value().as_ref() == text
+                    {
+                        let editor = Editor::new(state).readonly(true).appearance(false)
+                            .gutter_style(gpui_component::input::GutterStyle::default().with_gap(px(0.)))
+                            .font_family(crate::ui::theme::font())
+                            .text_size(px(self.text_size)).text_color(color(index))
+                            .line_height(px(zoom::line(self.text_size)))
+                            .h(px(160.)).w_full();
+                        let tools = div().flex().gap_3()
+                            .child(Self::share_tool("erase-selection", "trash-2",
+                                tr("Effacer la sélection", "Erase selection"), th().danger)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let Some((post, state)) = &this.sharing.selection else { return };
+                                    if *post != id || this.sharing.busy { return; }
+                                    let range = state.read(cx).selected_range();
+                                    let before = state.read(cx).value().to_string();
+                                    if range.is_empty() {
+                                        this.toast(tr("Sélectionne le texte à effacer", "Select the text to erase"));
+                                        cx.notify();
+                                        return;
+                                    }
+                                    let mut after = before.clone();
+                                    after.replace_range(range, "");
+                                    this.share_request("erase", json!({"post":id,"before":before,"text":after}), cx);
+                                })))
+                            .child(Self::share_tool("cancel-selection", "x", tr("Annuler", "Cancel"), th().text)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.sharing.selection = None;
+                                    cx.notify();
+                                })));
+                        return content.child(div().ml(px(-6.)).child(editor)).child(tools).into_any_element();
+                    }
+                    content.id(("shared-block", id)).cursor_text().child(text.clone())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let state = cx.new(|cx| EditorState::new(window, cx)
+                                .line_number(false).folding(false).soft_wrap(true));
+                            state.update(cx, |e, cx| e.set_value(text.clone(), window, cx));
+                            this.sharing.selection = Some((id, state));
+                            cx.notify();
+                        })).into_any_element()
                 };
-                panel = panel.child(block(0, page.body.clone()));
+                panel = panel.child(block(0, 0, page.body.clone()));
                 let mut editing = false;
                 let editor = |index| {
                     // GPUI 0.11 adds a 6 px inner inset even with the gutter disabled.
@@ -1332,7 +1389,7 @@ impl Calepin {
                         editing = true;
                         panel = panel.child(editor(p.color));
                     } else {
-                        panel = panel.child(block(p.color, p.text.clone()));
+                        panel = panel.child(block(p.id, p.color, p.text.clone()));
                     }
                 }
                 if !editing && (page.mine || page.mode == "write") {

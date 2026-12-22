@@ -197,7 +197,7 @@ struct EcranPartage: View {
 
     private var auteur: String { nom.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    @MainActor private func agir(_ op: String, mode: String = "", id: Int = 0, nouvelle: Bool = false, tache: Analyse.Tache? = nil) async {
+    @MainActor private func agir(_ op: String, mode: String = "", id: Int = 0, nouvelle: Bool = false, tache: Analyse.Tache? = nil, suppression: (String, String)? = nil) async {
         guard !occupe, !disparu, !auteur.isEmpty else { return }
         guard auteur.count <= 40 else { erreur = fe("Nom trop long", "Name too long"); return }
         occupe = true
@@ -230,7 +230,12 @@ struct EcranPartage: View {
             req["mode"] = mode
             req["title"] = note.title
             req["body"] = note.body
-        case "read", "write", "task":
+        case "read", "write", "task", "erase":
+            if let (avant, apres) = suppression {
+                req["post"] = id
+                req["before"] = avant
+                req["text"] = apres
+            }
             if let tache {
                 req["post"] = id
                 req["line"] = tache.ligne
@@ -264,6 +269,10 @@ struct EcranPartage: View {
                 erreur = fe("Lien invalide ou partage arrêté.", "Invalid link or sharing stopped.")
                 return
             }
+            if code == 412 {
+                erreur = fe("Le texte a changé. Sélectionne-le à nouveau.", "Text changed. Select it again.")
+                return
+            }
             guard code == 200 else {
                 erreur = fe("Demande refusée. Vérifie le nom et le texte.", "Request declined. Check name and text.")
                 return
@@ -291,6 +300,7 @@ struct EcranPartage: View {
                 l.title = resultat.title
                 l.name = resultat.name
                 partages.retenir(l)
+                if !modifie && page?.active != nil && resultat.active == nil { edition.recevoir("") }
                 page = resultat
                 partages.apercus[l.invite] = ([resultat.body] + resultat.posts.map(\.text)).joined(separator: "\n")
                 if !modifie, let actif = resultat.posts.first(where: { $0.id == resultat.active }) {
@@ -317,7 +327,15 @@ struct EcranPartage: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            BarreHaut(gauche: AnyView(IconeBouton(icone: Icone.retour, description: t("Retour"), taille: 22) {
+                fermer(liste: lien != nil)
+            })) {
+                Text(fe("Notes partagées", "Shared notes"))
+                    .font(P.police(22, weight: .bold)).foregroundStyle(P.texteFort).lineLimit(1)
+            } actions: { EmptyView() }
+            .disabled(occupe)
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if !erreur.isEmpty { Text(erreur).foregroundStyle(P.texte) }
@@ -328,26 +346,13 @@ struct EcranPartage: View {
                         else { liste }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(cible.note == nil && lien == nil ? 14 : 18)
                 .disabled(occupe && page == nil)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { BarreScore() }
             .background(P.fil)
             .foregroundStyle(P.texte)
-            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .navigationTitle(fe("Notes partagées", "Shared notes"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if lien != nil || cible.note != nil {
-                        Button(fe("Liste", "List")) { fermer(liste: true) }.disabled(occupe)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(fe("Fermer", "Close")) { fermer(liste: false) }.disabled(occupe)
-                }
-            }
             .sheet(item: $invitationAEnvoyer) { partage in
                 if let url = URL(string: basePartage + partage.invite) { FeuilleLien(url: url) }
             }
@@ -492,12 +497,23 @@ struct EcranPartage: View {
         return resultat
     }
 
+    @ViewBuilder private func bloc(_ n: Copie, _ id: Int, _ contenu: String, _ couleur: Int) -> some View {
+        if n.mine {
+            TexteProprietaire(texte: contenu, couleur: UIColor(encre(couleur))) { apres in
+                Task {
+                    while occupe { try await Task.sleep(for: .milliseconds(50)) }
+                    await agir("erase", id: id, suppression: (contenu, apres))
+                }
+            }
+        } else { Text(contenu).foregroundStyle(encre(couleur)) }
+    }
+
     @ViewBuilder private func editeurPartage(_ n: Copie) -> some View {
         let index = n.posts.firstIndex { $0.id == n.active } ?? n.posts.count
         let couleur = n.posts.first { $0.id == n.active }?.color ?? (n.mine ? 0 : n.legende.count + 1)
         VStack(alignment: .leading, spacing: 2) {
-            if !n.body.isEmpty { Text(n.body).foregroundStyle(encre(0)) }
-            ForEach(Array(n.posts.prefix(index))) { p in Text(p.text).foregroundStyle(encre(p.color)) }
+            if !n.body.isEmpty { bloc(n, 0, n.body, 0) }
+            ForEach(Array(n.posts.prefix(index))) { p in bloc(n, p.id, p.text, p.color) }
             if n.mine || n.mode == "write" {
                 EditeurNote(edition: edition, secretsOui: [], secretsNon: [], taille: edition.taille,
                             teinte: UIColor(encre(couleur)), contribution: { valeur in
@@ -506,8 +522,50 @@ struct EcranPartage: View {
                 }, revelerCodes: true)
                 .frame(minHeight: index + 1 >= n.posts.count ? 220 : 30, alignment: .topLeading)
             } else { Text(fe("Lecture seule", "Read only")).font(.caption) }
-            ForEach(Array(n.posts.dropFirst(index + 1))) { p in Text(p.text).foregroundStyle(encre(p.color)) }
+            ForEach(Array(n.posts.dropFirst(index + 1))) { p in bloc(n, p.id, p.text, p.color) }
         }
         .font(.body)
+    }
+}
+
+private struct TexteProprietaire: UIViewRepresentable {
+    let texte: String
+    let couleur: UIColor
+    let effacer: (String) -> Void
+
+    final class Selection: NSObject, UITextViewDelegate {
+        var action: ((String) -> Void)?
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+                      suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard range.length > 0, let texte = textView.text, let selection = Range(range, in: texte),
+                  let action else { return nil }
+            let suppression = UIAction(title: fe("Effacer", "Erase"), attributes: .destructive) { _ in
+                action(texte.replacingCharacters(in: selection, with: ""))
+            }
+            return UIMenu(children: [suppression] + suggestedActions)
+        }
+    }
+    func makeCoordinator() -> Selection { Selection() }
+    func makeUIView(context: Context) -> UITextView {
+        let vue = UITextView()
+        vue.isEditable = false
+        vue.isSelectable = true
+        vue.isScrollEnabled = false
+        vue.textContainerInset = .zero
+        vue.textContainer.lineFragmentPadding = 0
+        vue.backgroundColor = .clear
+        vue.font = .preferredFont(forTextStyle: .body)
+        vue.adjustsFontForContentSizeCategory = true
+        vue.delegate = context.coordinator
+        return vue
+    }
+    func updateUIView(_ vue: UITextView, context: Context) {
+        context.coordinator.action = effacer
+        if vue.text != texte { vue.text = texte }
+        vue.textColor = couleur
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        return uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
     }
 }

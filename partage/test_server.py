@@ -37,6 +37,26 @@ class Sharing(unittest.TestCase):
         self.addCleanup(self.cleanup, link["key"])
         return link["key"], link["invite"]
 
+    def test_owner_erase(self):
+        key, link = self.create("write")
+        call("read", link)
+        session = secrets.token_urlsafe(32)
+        pid = call("write", link, text="Pains et lait", session=session)["active"]
+        args = dict(post=pid, before="Pains et lait", text="Pains")
+        other, _ = self.create("read")
+        for who, change, code in [(link, {}, 403), (other, {}, 412),
+                                  (key, {"before": "Pains"}, 412),
+                                  (key, {"text": "Café"}, 400)]:
+            with self.assertRaises(server.Error) as err:
+                call("erase", who, **{**args, **change})
+            self.assertEqual(err.exception.status, code)
+        result = call("erase", key, **args)
+        self.assertEqual(result["posts"][0]["text"], "Pains")
+        self.assertEqual(result["posts"][0]["name"], "Visitor")
+        self.assertEqual(call("erase", key, post=0, before="α\n🍏", text="🍏")["body"], "🍏")
+        self.assertFalse(call("erase", key, post=pid, before="Pains", text="")["posts"])
+        self.assertFalse(call("read", link, session=session)["posts"])
+
     def test_collaborative_tasks(self):
         owner, invite = self.create("write")
         call("update", owner, title="Test", body="α\n  + [ ] Café\n")

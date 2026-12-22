@@ -85,6 +85,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.1.24" date="2026-12-21">
+      <description>
+        <p>Owners can erase selected text in shared notes, including contributions from guests.</p>
+        <p xml:lang="fr">Le propriétaire peut effacer le texte sélectionné dans une note partagée, y compris les contributions des invités.</p>
+      </description>
+    </release>
     <release version="0.1.23" date="2026-12-21">
       <description>
         <p>Align the shared editor and its placeholder with previous contributions.</p>

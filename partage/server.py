@@ -170,6 +170,30 @@ def handle(db, req):
         db.execute("INSERT INTO seats(invitation,note) VALUES (?,?)", (digest,note))
         db.execute("INSERT INTO invite_seeds VALUES (?,?)", (digest,seed))
         return dict(invite=invitation, seats=total+1, used=used, created=True)
+    if op == "erase":
+        # Guest requests are rejected above, before a seat can be claimed.
+        post = req.get("post")
+        if type(post) is not int or not 0 <= post < 2**63 or "text" not in req:
+            raise Error(400)
+        visible = body
+        if post:
+            visible = next((text for pid, _, _, _, text in shared_blocks(db, note, body)
+                            if pid == post), None)
+        if visible is None or req.get("before") != visible:
+            raise Error(412)
+        # Only deletion is allowed, never insert words under someone else's name.
+        text = field(req, "text", len(visible), optional=True)
+        remaining = iter(visible)
+        if len(text) >= len(visible) or not all(c in remaining for c in text):
+            raise Error(400)
+        if not post:
+            body = text
+            db.execute("UPDATE notes SET body=? WHERE id=?", (body, note))
+        elif text.strip():
+            db.execute("UPDATE posts SET content=? WHERE note=? AND id=?", (text, note, post))
+        else:
+            db.execute("DELETE FROM posts WHERE note=? AND id=?", (note, post))
+        op = "read"
     if op == "task":
         if not mine and mode != "write":
             raise Error(403)

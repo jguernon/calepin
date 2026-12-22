@@ -2,6 +2,14 @@ package ca.calepin.ui
 
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import ca.calepin.t
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.Alignment
@@ -202,7 +210,8 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
         }
     }
 
-    suspend fun agir(op: String, mode: String = "", id: Int = 0, nouvelle: Boolean = false, tache: Analyse.Tache? = null) {
+    suspend fun agir(op: String, mode: String = "", id: Int = 0, nouvelle: Boolean = false, tache: Analyse.Tache? = null,
+                     suppression: Pair<String, String>? = null) {
         if (occupe || nom.isBlank() || disparu) return
         occupe = true
         if (op != "read") bloquer(true)
@@ -224,7 +233,10 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                     if (Secrets.detecter(n.body).any { it.genre == Secrets.Genre.MOT_DE_PASSE && Secrets.empreinte(it.valeur) in n.secretsYes }) throw Rejet(403)
                     req.put("title", n.title).put("body", n.body).put("mode", mode)
                 }
-                "read", "write", "task" -> {
+                "read", "write", "task", "erase" -> {
+                    suppression?.let { (avant, apres) ->
+                        req.put("post", id).put("before", avant).put("text", apres)
+                    }
                     if (tache != null) req.put("post", id).put("line", tache.ligne)
                         .put("label", tache.texte).put("done", !tache.faite)
                     req.put("session", session).put("author", auteur)
@@ -255,6 +267,8 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                     val actuel = lien!!.copy(key = req.optString("proof", lien.key), nom = res.getString("name"), titre = res.getString("title"))
                     if (page == null || page?.optString("title") != actuel.titre || page?.optString("name") != actuel.nom)
                         memoriser(actuel)
+                    if (!modifie && (page?.optInt("active", -1) ?: -1) >= 0 && res.optInt("active", -1) < 0)
+                        champ = TextFieldValue()
                     page = res
                     Partages.apercus[actuel.invite] = buildString {
                         append(res.getString("body"))
@@ -291,6 +305,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                     partageTexte("Lien invalide ou partage arrêté.", "Invalid link or sharing stopped.")
                 }
                 403 -> partageTexte("Retire les mots de passe avant de partager.", "Remove passwords before sharing.")
+                412 -> partageTexte("Le texte a changé. Sélectionne-le à nouveau.", "Text changed. Select it again.")
                 410 -> partageTexte("Note originale introuvable.", "Original note unavailable.")
                 400,413 -> partageTexte("Vérifie le nom et la longueur du texte.", "Check your name and text length.")
                 else -> partageTexte("Échec de la demande. Réessaie.", "Request failed. Try again.")
@@ -340,7 +355,10 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
             dismissButton = { TextButton(onClick = { confirmer = false }) { Text(partageTexte("Annuler", "Cancel")) } })
     }
     val flou = rememberHazeState()
-    val marge = 18.dp
+    val liste = dest == Destination()
+    val marge = if (liste) 14.dp else 18.dp
+    val retour = { if (!occupe) quitter(dest.invite != null) }
+    BackHandler(onBack = retour)
     Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
         Box(Modifier.fillMaxSize().sourceFlou(flou, FLOU_FOND, z = 0f).background(P.fond))
         CompositionLocalProvider(LocalFlou provides flou) {
@@ -348,21 +366,24 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                 containerColor = androidx.compose.ui.graphics.Color.Transparent,
                 contentWindowInsets = WindowInsets(0),
                 topBar = {
-                    Row(Modifier.fillMaxWidth().barreFloutee(leger = true).padding(horizontal = marge),
-                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        if (dest == Destination()) Text(partageTexte("Notes partagées", "Shared notes"),
-                            style = MaterialTheme.typography.titleLarge, color = P.texteFort, modifier = Modifier.weight(1f))
-                        else ActionPartage(partageTexte("Notes partagées", "Shared notes"), !occupe) { quitter(true) }
-                        ActionPartage(partageTexte("Fermer", "Close"), !occupe, droite = true) { quitter(false) }
-                    }
+                    BarreHaut(
+                        navigationIcon = {
+                            IconeBouton(Icones.retour, t("Retour"), P.iconeBarre, taille = 26.dp, onClick = retour)
+                        },
+                        title = {
+                            Text(partageTexte("Notes partagées", "Shared notes"), fontWeight = FontWeight.Bold,
+                                fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                    )
                 },
                 bottomBar = { BarreScore() },
             ) { barres ->
-                // The scroll viewport extends behind both bars. Only its content is inset.
+                // Seul le pied de page laisse défiler le contenu derrière lui.
                 Column(
-                    Modifier.fillMaxSize().sourceFlou(flou, FLOU_LISTE)
-                        .verticalScroll(rememberScrollState()).padding(barres)
-                        .padding(start = marge, end = marge, bottom = 32.dp),
+                    Modifier.fillMaxSize().padding(top = barres.calculateTopPadding())
+                        .background(if (liste) P.fil else P.fond).sourceFlou(flou, FLOU_LISTE)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = marge, end = marge, top = 14.dp, bottom = barres.calculateBottomPadding() + 32.dp),
                 ) {
                     if (page?.optBoolean("mine") == true) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -387,7 +408,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (erreur.isNotEmpty()) Text(erreur, color = P.texte)
                         if (disparu) return@Column
-                        if (dest == Destination()) {
+                        if (liste) {
                             if (liens.isEmpty()) Text(partageTexte("Partage une note depuis son menu « … ».", "Share a note from its “…” menu."), color = P.texte)
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 liens.forEach { item ->
@@ -457,8 +478,28 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                             }
                             val style = MaterialTheme.typography.bodyLarge
                             Column(Modifier.fillMaxWidth()) {
-                                Text(n.getString("body"), color = encre(0), style = style)
-                                posts.take(avant).forEach { Text(it.getString("text"), color = encre(it.getInt("color")), style = style) }
+                                @Composable fun bloc(id: Int, contenu: String, couleur: Int) {
+                                    if (!mine) {
+                                        Text(contenu, color = encre(couleur), style = style)
+                                        return
+                                    }
+                                    var valeur by remember(id, contenu) { mutableStateOf(TextFieldValue(contenu)) }
+                                    BasicTextField(valeur, { valeur = it }, readOnly = true,
+                                        textStyle = style.copy(color = encre(couleur)),
+                                        modifier = Modifier.fillMaxWidth().appendTextContextMenuComponents {
+                                            val plage = valeur.selection
+                                            if (!plage.collapsed) item("erase", partageTexte("Effacer", "Erase")) {
+                                                close()
+                                                val apres = contenu.removeRange(plage.min, plage.max)
+                                                scope.launch {
+                                                    while (occupe) delay(50)
+                                                    agir("erase", id = id, suppression = contenu to apres)
+                                                }
+                                            }
+                                        })
+                                }
+                                bloc(0, n.getString("body"), 0)
+                                posts.take(avant).forEach { bloc(it.getInt("id"), it.getString("text"), it.getInt("color")) }
                                 if (mine || n.getString("mode") == "write") {
                                     val couleur = encre(posts.getOrNull(actif)?.getInt("color") ?: if (mine) 0 else
                                         1 + posts.map { it.getInt("color") }.filter { it != 0 }.distinct().size)
@@ -477,7 +518,7 @@ private fun ContenuPartage(dest: Destination, bloquer: (Boolean) -> Unit) {
                                         }
                                     }
                                 } else Text(partageTexte("Lecture seule", "Read only"), color = P.textePale)
-                                posts.drop(avant + 1).forEach { Text(it.getString("text"), color = encre(it.getInt("color")), style = style) }
+                                posts.drop(avant + 1).forEach { bloc(it.getInt("id"), it.getString("text"), it.getInt("color")) }
                             }
                         }
                     }

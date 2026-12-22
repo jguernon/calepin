@@ -41,8 +41,8 @@ const ink = n => 'c'+(n ? 1+(n-1)%5 : 0);
 // Server-side list continuation inserts a checkbox after the bullet.
 // Keep the caret on the same word, including when several rows changed.
 function syncDraft(note) {
-  if (dirty || composing || !note.active) return;
-  const text = note.posts.find(p => p.id === note.active)?.text;
+  if (dirty || composing) return;
+  const text = note.active ? note.posts.find(p => p.id === note.active)?.text : "";
   if (text === undefined || text === draft.value) return;
   const before = draft.value.split('\n'), after = text.split('\n');
   function offset(position) {
